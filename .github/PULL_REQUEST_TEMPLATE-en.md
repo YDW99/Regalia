@@ -1,6 +1,6 @@
 <!--
   Thank you for contributing to Regalia!
-  Please read CONTRIBUTING.md before submitting this PR to ensure your
+  Please read CONTRIBUTING-en.md before submitting this PR to ensure your
   contribution aligns with project standards.
 -->
 
@@ -94,6 +94,14 @@
 
 ---
 
+## 🤖 AI Code Review Notice
+
+<!-- Do not put personal data, customer data, NDA-covered material or credentials in the PR title, description, diff or changed files. -->
+
+- [ ] I understand that for PRs from branches in this repository, the PR's title, description, full diff and the full text of changed files are sent to the Moonshot open platform (`https://api.moonshot.cn/v1`) for AI code review (fork PRs do not run the review); AI-generated comments and check annotations are advisory and not professional advice. If I do not agree, I have opted out as described in `CONTRIBUTING-en.md` ("AI code review and opt-out") (ask a maintainer to add the `no-ai-review` label, or include the documented opt-out marker in the PR description).
+
+---
+
 ## Pre-Submission Checklist
 
 <!-- Ensure all items are checked before submitting -->
@@ -101,7 +109,7 @@
 - [ ] Code follows the project style guide (Java / JavaScript)
 - [ ] All changes tested on a **physical Android device**
 - [ ] Commit history is clean and follows Conventional Commits
-- [ ] Branch is synced with the latest `dev` branch (`git rebase dev`)
+- [ ] Branch is synced with the latest `upload` branch (`git rebase upload`)
 - [ ] No hardcoded secrets, passwords, or other sensitive data
 - [ ] New third-party libraries declared in NOTICE file (if applicable)
 - [ ] New files include AGPL v3 + GPL v3 copyright header (if applicable)

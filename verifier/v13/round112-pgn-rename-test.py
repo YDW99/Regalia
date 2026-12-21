@@ -78,6 +78,9 @@ import java.util.Map;
 public class SharedPreferences {
   private final Map<String,Long> longs = new HashMap<String,Long>();
   public Long getLong(String key,long def){Long v=longs.get(key);return v==null?Long.valueOf(def):v;}
+  // v1.2.4 round-130: the real SharedPreferences exposes getAll(); PgnCacheManager
+  //   uses it to seed the access high-water mark. The stub mirrors the real API.
+  public Map<String,?> getAll(){return new HashMap<String,Object>(longs);}
   public Editor edit(){return new Editor(this);}
   public static class Editor {
     private final SharedPreferences owner;
@@ -252,6 +255,8 @@ import android.content.Context;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public final class PgnRenameHarness {
   static int passed=0,total=0;
@@ -286,6 +291,25 @@ public final class PgnRenameHarness {
     if(!d.mkdirs()) throw new IllegalStateException("mkdirs failed");
     write(new File(d,"blocker.txt"),"x");
     return d;
+  }
+  // round-169 (#88): controlled interleaving at the tag-read -> metadata-read
+  //   boundary of listCaches(). The probe blocks inside getTags (which listCaches
+  //   must call under CACHE_LOCK) so a concurrent save/setTags can prove whether
+  //   the returned entry stays a single consistent version.
+  static volatile Thread probeReader=null;
+  static volatile CountDownLatch probeTagRead=null;
+  static volatile CountDownLatch probeProceed=null;
+  static final class ProbeCache extends PgnCacheManager {
+    ProbeCache(Context ctx){ super(ctx); }
+    @Override public String getTags(String name){
+      String result=super.getTags(name);
+      if(Thread.currentThread()==probeReader&&"race-a".equals(name)){
+        probeTagRead.countDown();
+        try{ probeProceed.await(2000L,TimeUnit.MILLISECONDS); }
+        catch(InterruptedException ie){ Thread.currentThread().interrupt(); }
+      }
+      return result;
+    }
   }
   public static void main(String[] args) throws Exception {
     File root=new File(args[0]);
@@ -371,6 +395,152 @@ public final class PgnRenameHarness {
     check(blocked2.exists(),"shared invariant: the orphan survived the refusal");
     check(!new File(cache,"game-n.pgn").exists(),"shared invariant: no pgn written on refusal");
 
+    // ---- v1.2.4 round-168 (B05): listCaches collects metadata AND tags under CACHE_LOCK --
+    check(mgr.save("list-a","1. e4"),"B05 save list-a");
+    check(mgr.setTags("list-a",tags("alpha")),"B05 setTags list-a");
+    String listed=mgr.listCaches();
+    check(listed!=null&&listed.contains("list-a")&&listed.contains("alpha"),"B05 listCaches returns the entry with its tags");
+    java.lang.reflect.Field lockField=PgnCacheManager.class.getDeclaredField("CACHE_LOCK");
+    lockField.setAccessible(true);
+    final Object cacheLock=lockField.get(null);
+    final java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+    final String[] listedDuring={null};
+    Thread reader;
+    synchronized(cacheLock){
+      reader=new Thread(new Runnable(){public void run(){listedDuring[0]=mgr.listCaches();done.countDown();}});
+      reader.start();
+      boolean finishedEarly;
+      try{ finishedEarly=done.await(200,java.util.concurrent.TimeUnit.MILLISECONDS); }
+      catch(InterruptedException ie){ throw new RuntimeException(ie); }
+      check(!finishedEarly,"B05 listCaches waits for CACHE_LOCK before collecting");
+    }
+    reader.join(2000L);
+    check(done.getCount()==0&&listedDuring[0]!=null&&listedDuring[0].contains("list-a"),"B05 listCaches completes after the lock is released");
+
+    // ---- v1.2.4 round-169 (#88): tag/metadata snapshot consistency ----------
+    check(mgr.save("race-a","1. e4"),"B05-race save race-a");
+    check(mgr.setTags("race-a",tags("oldtag")),"B05-race setTags race-a");
+    ProbeCache pmgr=new ProbeCache(ctx);
+    probeTagRead=new CountDownLatch(1);probeProceed=new CountDownLatch(1);
+    final String[] raceListed={null};
+    Thread raceReader=new Thread(new Runnable(){public void run(){raceListed[0]=pmgr.listCaches();}});
+    probeReader=raceReader;
+    raceReader.start();
+    boolean sawTag;
+    try{ sawTag=probeTagRead.await(2000L,TimeUnit.MILLISECONDS); }
+    catch(InterruptedException ie){ throw new RuntimeException(ie); }
+    final CountDownLatch writerDone=new CountDownLatch(1);
+    Thread raceWriter=new Thread(new Runnable(){public void run(){
+      pmgr.save("race-a","1. d4 d5 2. c4 e6");
+      pmgr.setTags("race-a",tags("newtag"));
+      writerDone.countDown();
+    }});
+    raceWriter.start();
+    boolean finishedEarly;
+    try{ finishedEarly=writerDone.await(300L,TimeUnit.MILLISECONDS); }
+    catch(InterruptedException ie){ throw new RuntimeException(ie); }
+    // v1.2.4 round-171 (#29): prove the writer is actually BLOCKED on CACHE_LOCK before the
+    //   reader proceeds — "blocked on the lock" and "never started" must be distinguishable.
+    boolean writerBlocked=false;
+    long _blockDeadline=System.nanoTime()+2000L*1000000L;
+    while(System.nanoTime()<_blockDeadline){
+      Thread.State _ws=raceWriter.getState();
+      if(_ws==Thread.State.BLOCKED){writerBlocked=true;break;}
+      if(_ws==Thread.State.TERMINATED)break;
+      try{Thread.sleep(5L);}catch(InterruptedException ie){Thread.currentThread().interrupt();break;}
+    }
+    check(writerBlocked,"B05 writer reaches BLOCKED on CACHE_LOCK before the reader releases it");
+    probeProceed.countDown();
+    raceReader.join(2000L);raceWriter.join(2000L);
+    probeReader=null;
+    String listedRace=raceListed[0]==null?"":raceListed[0];
+    // the harness JSONArray stub stringifies each JSONObject (quotes are backslash-escaped);
+    // unescape so the entry extraction below reads the same fields regardless of that stub.
+    listedRace=listedRace.replace(String.valueOf((char)92)+Q, String.valueOf(Q));
+    int raceIdx=listedRace.indexOf(Q+"name"+Q+":"+Q+"race-a"+Q);
+    int raceEnd=raceIdx<0?-1:listedRace.indexOf("}",raceIdx);
+    String raceEntry=(raceIdx>=0&&raceEnd>raceIdx)?listedRace.substring(raceIdx,raceEnd):"";
+    check(sawTag&&!finishedEarly&&raceEntry.contains(Q+"size"+Q+":"+Q+"5"+Q)&&raceEntry.contains("oldtag")&&!raceEntry.contains("newtag"),
+      "B05 listCaches pairs the old tag with the old size and blocks a concurrent save");
+    check(mgr.getTags("race-a").equals(tags("newtag"))&&mgr.get("race-a").contains("d4"),
+      "B05 the blocked save commits after listCaches releases the lock");
+
+    // ---- v1.2.4 round-170: same-name overwrite keeps tags; per-entry write cap ----
+    check(mgr.save("reuse-x","1. e4"),"R170 save reuse-x");
+    check(mgr.setTags("reuse-x",tags("keep")),"R170 setTags reuse-x");
+    check(mgr.save("reuse-x","1. d4 d5"),"R170 overwrite reuse-x");
+    check(mgr.get("reuse-x").contains("d4")&&tags("keep").equals(mgr.getTags("reuse-x")),
+      "R170 same-name overwrite updates the PGN and keeps the existing tags");
+    java.lang.reflect.Field capField=PgnCacheManager.class.getDeclaredField("MAX_PGN_WRITE_BYTES");
+    capField.setAccessible(true);
+    long cap=((Long)capField.get(null)).longValue();
+    String charOver="a".repeat((int)cap+1);
+    check(!mgr.save("reuse-x",charOver),"R170 save refuses a PGN over the char cap");
+    check(mgr.get("reuse-x").contains("d4")&&tags("keep").equals(mgr.getTags("reuse-x")),
+      "R170 a char-cap refusal preserves the existing PGN and tags");
+    File orphanCap=new File(cache,"cap-orphan.tags.json");
+    write(orphanCap,tags("orphan"));
+    check(!mgr.save("cap-orphan",charOver)&&orphanCap.isFile()&&tags("orphan").equals(read(orphanCap)),
+      "R170 a cap refusal happens before an orphan sidecar can be removed");
+    String byteOver="中".repeat((int)(cap/3)+2);
+    check(byteOver.length()<=cap&&!mgr.save("reuse-x",byteOver),
+      "R170 save refuses a multi-byte PGN over the byte cap");
+    check(mgr.get("reuse-x").contains("d4")&&tags("keep").equals(mgr.getTags("reuse-x")),
+      "R170 a byte-cap refusal preserves the existing PGN and tags");
+
+    // ---- v1.2.4 round-185 (CodeQL js/path-injection): canonical cacheFile boundary ----
+    // (a) A symlinked entry inside pgn_cache must never make get/save/delete/
+    //     rename follow the link outside the cache directory.
+    File outsidePgn=new File(root,"outside-secret.txt");
+    write(outsidePgn,"OUTSIDE-SECRET");
+    File linkPgn=new File(cache,"escape.pgn");
+    boolean linkPgnOk=false;
+    try{
+      java.nio.file.Files.deleteIfExists(linkPgn.toPath());
+      java.nio.file.Files.createSymbolicLink(linkPgn.toPath(),outsidePgn.toPath());
+      linkPgnOk=java.nio.file.Files.isSymbolicLink(linkPgn.toPath());
+    }catch(Exception e){ linkPgnOk=false; }
+    check(linkPgnOk,"R185 symlinked escape.pgn fixture is live");
+    check(mgr.get("escape")==null,"R185 get refuses a symlinked pgn escaping pgn_cache");
+    check(!mgr.save("escape","1. e4"),"R185 save refuses a symlinked pgn target");
+    check("OUTSIDE-SECRET".equals(read(outsidePgn)),"R185 refused save leaves the outside file intact");
+    check(!mgr.delete("escape")&&outsidePgn.isFile(),"R185 delete refuses a symlinked pgn and keeps the outside file");
+    check("FAILED".equals(mgr.renameWithStatus("escape","escape-moved"))
+          &&outsidePgn.isFile()&&!new File(cache,"escape-moved.pgn").exists(),
+      "R185 rename refuses a symlinked source");
+    File outsideTags=new File(root,"outside-tags.json");
+    write(outsideTags,tags("secret"));
+    File linkTags=new File(cache,"escape.tags.json");
+    boolean linkTagsOk=false;
+    try{
+      java.nio.file.Files.deleteIfExists(linkTags.toPath());
+      java.nio.file.Files.createSymbolicLink(linkTags.toPath(),outsideTags.toPath());
+      linkTagsOk=java.nio.file.Files.isSymbolicLink(linkTags.toPath());
+    }catch(Exception e){ linkTagsOk=false; }
+    check(linkTagsOk,"R185 symlinked escape.tags.json fixture is live");
+    check("[]".equals(mgr.getTags("escape")),"R185 getTags refuses a symlinked sidecar escaping pgn_cache");
+    check(!mgr.setTags("escape",tags("replaced")),"R185 setTags refuses a symlinked sidecar target");
+    check(tags("secret").equals(read(outsideTags)),"R185 refused setTags keeps the outside tags file intact");
+    try{ java.nio.file.Files.deleteIfExists(linkTags.toPath()); }
+    catch(Exception ignored){}
+    try{ java.nio.file.Files.deleteIfExists(linkPgn.toPath()); }
+    catch(Exception ignored){}
+    // (b) The single boundary helper rejects null/empty/dot/separator/NUL names
+    //     even when called directly, and accepts a plain name under the canonical dir.
+    java.lang.reflect.Method cacheFileMethod=PgnCacheManager.class.getDeclaredMethod("cacheFile",String.class,String.class);
+    cacheFileMethod.setAccessible(true);
+    String slash="a/b";
+    String backslash="a"+String.valueOf((char)92)+"b";
+    String nul="a"+String.valueOf((char)0)+"b";
+    String[] badNames={null,"",".","..",slash,backslash,nul};
+    boolean guardsOk=true;
+    for(String bad:badNames){
+      if(cacheFileMethod.invoke(mgr,bad,".pgn")!=null) guardsOk=false;
+    }
+    check(guardsOk,"R185 cacheFile rejects null/empty/dot/separator/NUL names at the boundary");
+    Object okFile=cacheFileMethod.invoke(mgr,"valid-entry",".pgn");
+    check(okFile instanceof File&&((File)okFile).getParentFile().equals(cache.getCanonicalFile()),
+      "R185 cacheFile accepts a plain sanitized name under the canonical cache directory");
     System.out.println("pgn-rename-checks passed="+passed+" total="+total);
   }
 }
@@ -395,6 +565,13 @@ with tempfile.TemporaryDirectory(prefix='regalia-r112-pgn-') as tmp:
     (src / 'org/json/JSONObject.java').write_text(STUB_JSONOBJECT, encoding='utf-8')
     (src / 'org/json/JSONException.java').write_text(STUB_JSONEX, encoding='utf-8')
     (src / 'com/Regalia/PgnRenameHarness.java').write_text(HARNESS, encoding='utf-8')
+    # v1.2.4 round-186 (P3-2/P3-3): production PgnCacheManager now calls FileIoHelper.redactPathForLog.
+    (src / 'com/Regalia/FileIoHelper.java').write_text('''package com.Regalia;
+public final class FileIoHelper {
+  private FileIoHelper() {}
+  public static String redactPathForLog(String raw) { return raw == null ? "null" : "(stub;len=" + raw.length() + ")"; }
+}
+''', encoding='utf-8')
     sources = [
         str(PRODUCTION), str(ATOMIC),
         str(src / 'android/content/Context.java'),
@@ -407,6 +584,7 @@ with tempfile.TemporaryDirectory(prefix='regalia-r112-pgn-') as tmp:
         str(src / 'org/json/JSONObject.java'),
         str(src / 'org/json/JSONException.java'),
         str(src / 'com/Regalia/PgnRenameHarness.java'),
+        str(src / 'com/Regalia/FileIoHelper.java'),
     ]
     javac = os.path.join(os.environ.get('JAVA_HOME', ''), 'bin', 'javac')
     java = os.path.join(os.environ.get('JAVA_HOME', ''), 'bin', 'java')

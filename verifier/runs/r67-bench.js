@@ -29,6 +29,12 @@
 //        the known-bad forms (round-66 lookbehind splitter, per-candidate
 //        ']' rescan scanner); N8c proves the meta check fires on the
 //        escaping accident; N8d proves the parent kills a dead-loop case.
+//   round-169 (isolation): the parent only reads candidate source; each case
+//        child receives that source via stdin, executes it in a minimal vm
+//        context under Node's --permission read-only model when available,
+//        and returns one token-authenticated JSON line that the trusted parent
+//        validates (extra output / timeout / malformed results fail closed).
+//        BOUND_MS and HARD_TIMEOUT_MS semantics are unchanged.
 //
 // Bound rationale (round67-audit.md §T8): worst observed case in the round-67
 // sandbox was ~294ms ([FEN + 10MB spaces]); BOUND_MS = 1000ms keeps >3x
@@ -56,12 +62,27 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const crypto = require('crypto');
+const vm = require('vm');
+const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..', '..');
 const BOUND_MS = 1000;
 const HARD_TIMEOUT_MS = BOUND_MS * 3; // parent kills a hung/regressed case
 const N = 200000; // ~1.6-3.2MB adversarial inputs
+const RESULT_MAX_BYTES = 64 * 1024;
+const WORKER_ENV = {}; // minimal environment for the isolated candidate worker
+const CAN_USE_PERMISSION =
+  process.allowedNodeEnvironmentFlags.has('--permission') &&
+  process.allowedNodeEnvironmentFlags.has('--allow-fs-read');
+const RAW_JSON_STRINGIFY = JSON.stringify;
+const RAW_STDOUT_WRITE = process.stdout.write.bind(process.stdout);
+const HRTIME_BIGINT = process.hrtime.bigint.bind(process.hrtime);
+let _selfPath = null;
+function selfPath() {
+  if (_selfPath === null) _selfPath = fs.realpathSync(__filename);
+  return _selfPath;
+}
 
 let failures = 0;
 function ok(msg) { console.log('ok: ' + msg); }
@@ -121,24 +142,19 @@ const CASES = [
 // case's class declares. Failing this is a GATE failure, not a skip.
 function metaCheck(c, input) {
   if (c.spec.realNewline === true && input.indexOf('\n') === -1) {
-    fail('meta ' + c.name + ': input class requires real newlines but the built input contains none (escaping accident, e.g. \' \\n\' vs \' \n\'?)');
-    return false;
+    return 'meta ' + c.name + ': input class requires real newlines but the built input contains none (escaping accident, e.g. \' \\n\' vs \' \n\'?)';
   }
   if (c.spec.realNewline === false && input.indexOf('\n') !== -1) {
-    fail('meta ' + c.name + ': input class is newline-free but the built input contains a real newline');
-    return false;
+    return 'meta ' + c.name + ': input class is newline-free but the built input contains a real newline';
   }
   if (c.spec.bracket === true && input.indexOf('[') === -1) {
-    fail('meta ' + c.name + ': input class requires a \'[\' but the built input contains none');
-    return false;
+    return 'meta ' + c.name + ': input class requires a \'[\' but the built input contains none';
   }
   if (c.spec.bracket === false && input.indexOf('[') !== -1) {
-    fail('meta ' + c.name + ': input class must be \'[\'-free but the built input contains one');
-    return false;
+    return 'meta ' + c.name + ': input class must be \'[\'-free but the built input contains one';
   }
   if (c.spec.closeBracket === false && input.indexOf(']') !== -1) {
-    fail('meta ' + c.name + ': input class must be \']\'-free but the built input contains one');
-    return false;
+    return 'meta ' + c.name + ': input class must be \']\'-free but the built input contains one';
   }
   // round-69 (CodeRabbit PR#57 Minor): the mirror branch — a case declaring
   //   closeBracket: true must actually CONTAIN a ']'. Without this check a
@@ -147,115 +163,299 @@ function metaCheck(c, input) {
   //   benchmark then measured the wrong input while metaCheck reported the
   //   spec as satisfied.
   if (c.spec.closeBracket === true && input.indexOf(']') === -1) {
-    fail('meta ' + c.name + ': input class requires a \']\' but the built input contains none');
-    return false;
+    return 'meta ' + c.name + ': input class requires a \']\' but the built input contains none';
   }
-  return true;
+  return null;
 }
 
 // ---- verbatim extraction (read-only; never writes the tree) ---------------
 // Isomorphic-twin invariant (V3-45 pins the same property textually; this is
 // the runtime re-check on the extracted bodies).
-const fnRe = /function _pgnFirstGameSplit\(text\)\{[\s\S]*?\n\}/;
+// round-169 (#82): extract a function by its brace range (strings, template
+//   literals, regex literals and comments are skipped) instead of relying on a
+//   closing brace at column 0; a one-line helper must still be found intact.
+function _braceEnd(src, open) {
+  let depth = 0, i = open, n = src.length, prev = '';
+  while (i < n) {
+    const c = src[i];
+    if (c === "'" || c === '"') {
+      const q = c;
+      i++;
+      while (i < n && src[i] !== q) { if (src[i] === '\\') i++; i++; }
+      i++;
+      prev = q;
+      continue;
+    }
+    if (c === '`') {
+      i++;
+      while (i < n && src[i] !== '`') { if (src[i] === '\\') i++; i++; }
+      i++;
+      prev = '`';
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '/') {
+      while (i < n && src[i] !== '\n') i++;
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '*') {
+      i += 2;
+      while (i + 1 < n && !(src[i] === '*' && src[i + 1] === '/')) i++;
+      i += 2;
+      continue;
+    }
+    if (c === '/' && /[=(:,![{;?&|+\-*%^~<>]/.test(prev || '')) {
+      i++;
+      let inClass = false;
+      while (i < n) {
+        const rc = src[i];
+        if (rc === '\\') { i += 2; continue; }
+        if (rc === '[') inClass = true;
+        else if (rc === ']') inClass = false;
+        else if (rc === '/' && !inClass) { i++; break; }
+        else if (rc === '\n') break;
+        i++;
+      }
+      prev = '/';
+      continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) return i; }
+    if (!/\s/.test(c)) prev = c;
+    i++;
+  }
+  return -1;
+}
+function extractFunction(src, name) {
+  const re = new RegExp('function\\s+' + name + '\\s*\\(');
+  const m = re.exec(src);
+  if (!m) return null;
+  const open = src.indexOf('{', m.index + m[0].length);
+  if (open < 0) return null;
+  const end = _braceEnd(src, open);
+  return end < 0 ? null : src.slice(m.index, end + 1);
+}
 // The header scanner block: from the cache decls to the "Extract FEN" anchor.
 const scanRe = /  let _hs=0;\n  let _nb=text\.indexOf\('\]'\),_nbFrom=0,_nbWs=-1;[\s\S]*?\n  \}\n(?=  \/\/ Extract FEN if present)/;
 
-function extractSplitFn() {
-  const tb = readTree('src/main/assets/chess.src/tablebase.js');
-  const m = tb.match(fnRe);
-  if (!m) { fail('_pgnFirstGameSplit not found in tablebase.js'); return null; }
-  return new Function('text', 'return (' + m[0] + ')(text);');
+function splitHelpers(src, fnText) {
+  const names = Array.from(new Set(fnText.match(/_pgm[A-Za-z0-9_]*/g) || [])).sort();
+  const helpers = [];
+  for (const name of names) {
+    const fn = extractFunction(src, name);
+    if (!fn) { fail('splitter helper ' + name + ' not found'); return null; }
+    helpers.push(fn);
+  }
+  return { names, helpers };
+}
+// ---- isolated candidate execution -----------------------------------------
+// round-169 (#64): the parent never compiles or calls candidate code. The
+// child reads its payload from stdin (no tree access), executes the candidate
+// source inside a fresh minimal vm context, and reports one token-authenticated
+// JSON line; the parent validates that line and decides pass/fail.
+function compileCandidate(source) {
+  if (!source || typeof source !== 'object') throw new Error('missing candidate source');
+  const ctx = vm.createContext(Object.create(null));
+  if (source.kind === 'split') {
+    if (typeof source.fnText !== 'string' || !Array.isArray(source.helpers) ||
+        source.helpers.some((h) => typeof h !== 'string')) throw new Error('bad split candidate source');
+    const code = '(function(text){\n' + source.helpers.join('\n') + '\nreturn (' + source.fnText + ')(text);\n})';
+    return vm.runInContext(code, ctx, { filename: 'candidate-tablebase.js' });
+  }
+  if (source.kind === 'scan') {
+    if (typeof source.block !== 'string') throw new Error('bad scan candidate source');
+    const code = '(function(text){\nconst headers={};\n' + source.block + '\nreturn headers;\n})';
+    return vm.runInContext(code, ctx, { filename: 'candidate-stats.js' });
+  }
+  throw new Error('unknown candidate source kind');
 }
 
-function extractScanFn() {
-  const st = readTree('src/main/assets/stats.html');
-  const m = st.match(scanRe);
-  if (!m) { fail('monotonic-cache header scanner block not found in stats.html'); return null; }
-  if (!/const _nextClose=\(from\)=>\{/.test(m[0]) || !/const _nextNl=\(from\)=>\{/.test(m[0])) {
-    fail('scanner block is missing the monotonic cache helpers');
-    return null;
-  }
-  return new Function('text', 'const headers={};\n' + m[0] + '\nreturn headers;');
+function readStdin() {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => {
+      data += chunk;
+      if (data.length > 16 * 1024 * 1024) reject(new Error('worker payload too large'));
+    });
+    process.stdin.on('end', () => resolve(data));
+    process.stdin.on('error', (e) => reject(e));
+  });
+}
+
+function emitWorkerResult(token, caseName, body, exitCode) {
+  const msg = { v: 1, token, case: caseName, ok: body.ok };
+  if (body.ok) msg.ms = body.ms;
+  else { msg.kind = body.kind; msg.message = body.message; }
+  RAW_STDOUT_WRITE(RAW_JSON_STRINGIFY(msg) + '\n');
+  process.exit(exitCode);
 }
 
 // ---- child mode: run ONE case, enforce the bound locally too --------------
-function runChildCase(c) {
-  let input;
+async function runChildMain(name) {
+  let token = '';
   try {
-    input = c.build();
+    const raw = await readStdin();
+    let payload;
+    try { payload = JSON.parse(raw); } catch (e) { throw new Error('worker payload is not JSON'); }
+    if (!payload || typeof payload !== 'object' || payload.v !== 1 ||
+        typeof payload.token !== 'string' || typeof payload.case !== 'string') {
+      throw new Error('worker payload header invalid');
+    }
+    token = payload.token;
+    if (payload.case !== name) throw new Error('worker payload case mismatch');
+    const c = CASES.find((x) => x.name === name);
+    if (!c) {
+      emitWorkerResult(token, name, { ok: false, kind: 'error', message: 'no such case: ' + name }, 1);
+      return;
+    }
+    let input;
+    try {
+      input = c.build();
+    } catch (e) {
+      emitWorkerResult(token, name, { ok: false, kind: 'error', message: 'bench ' + c.name + ': input build threw: ' + ((e && e.message) || String(e)) }, 1);
+      return;
+    }
+    const metaErr = metaCheck(c, input);
+    if (metaErr) {
+      emitWorkerResult(token, name, { ok: false, kind: 'meta', message: metaErr }, 1);
+      return;
+    }
+    const fn = compileCandidate(payload.source);
+    const t0 = HRTIME_BIGINT();
+    fn(input);
+    const ms = Number(HRTIME_BIGINT() - t0) / 1e6;
+    if (!Number.isFinite(ms) || ms < 0) throw new Error('non-finite candidate timing');
+    if (ms >= BOUND_MS) {
+      emitWorkerResult(token, name, { ok: false, kind: 'bound', message: 'bench ' + c.name + ': ' + ms.toFixed(1) + 'ms >= bound ' + BOUND_MS + 'ms' }, 1);
+      return;
+    }
+    emitWorkerResult(token, name, { ok: true, ms }, 0);
   } catch (e) {
-    fail('bench ' + c.name + ': input build threw: ' + e.message);
-    process.exit(1);
+    emitWorkerResult(token, name, { ok: false, kind: 'error', message: 'bench ' + name + ': ' + ((e && e.message) || String(e)) }, 1);
   }
-  if (!metaCheck(c, input)) process.exit(1);
-  const fn = c.kind === 'split' ? extractSplitFn() : extractScanFn();
-  if (!fn) process.exit(1);
-  const t0 = process.hrtime.bigint();
-  fn(input);
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-  if (ms >= BOUND_MS) {
-    fail('bench ' + c.name + ': ' + ms.toFixed(1) + 'ms >= bound ' + BOUND_MS + 'ms');
-    process.exit(1);
-  }
-  console.log('ok: bench ' + c.name + ': ' + ms.toFixed(1) + 'ms (bound ' + BOUND_MS + 'ms)');
-  process.exit(0);
 }
 
 // ---- parent mode -----------------------------------------------------------
-function spawnCase(c) {
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, [__filename, '--case', c.name],
-      { stdio: ['ignore', 'pipe', 'pipe'] });
-    let killed = false;
-    const killer = setTimeout(() => {
-      killed = true;
-      child.kill('SIGKILL');
-    }, HARD_TIMEOUT_MS);
-    child.stdout.on('data', (d) => process.stdout.write(d));
-    child.stderr.on('data', (d) => process.stderr.write(d));
-    child.on('error', (err) => {
-      clearTimeout(killer);
-      fail('bench ' + c.name + ': child spawn failed: ' + err.message);
-      resolve(false);
-    });
-    child.on('close', (code) => {
-      clearTimeout(killer);
-      if (killed) {
-        fail('bench ' + c.name + ': child exceeded ' + HARD_TIMEOUT_MS +
-             'ms hard timeout — killed (parser regression to a super-linear/hanging form?)');
-        resolve(false);
-      } else if (code !== 0) {
-        failures++; // the child already printed its own FAIL line
-        resolve(false);
-      } else {
-        resolve(true);
-      }
-    });
+function spawnCase(c, source) {
+  const token = crypto.randomBytes(16).toString('hex');
+  const payload = RAW_JSON_STRINGIFY({ v: 1, token, case: c.name, source });
+  const args = CAN_USE_PERMISSION
+    ? ['--permission', '--allow-fs-read=' + selfPath(), selfPath(), '--case', c.name]
+    : [__filename, '--case', c.name];
+  // spawnSync is intentional: the trusted parent blocks until the child ends
+  // or the hard timeout kills it (SIGKILL), and the child never shares the
+  // parent's environment or working-directory reach.
+  const res = spawnSync(process.execPath, args, {
+    input: payload,
+    encoding: 'utf8',
+    timeout: HARD_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+    maxBuffer: RESULT_MAX_BYTES,
+    env: WORKER_ENV,
+    cwd: __dirname,
   });
+  const label = 'bench ' + c.name;
+  if (res.error) {
+    if (res.error.code === 'ETIMEDOUT') {
+      fail(label + ': child exceeded ' + HARD_TIMEOUT_MS +
+           'ms hard timeout — killed (parser regression to a super-linear/hanging form?)');
+    } else if (res.error.code === 'ENOBUFS') {
+      fail(label + ': child output exceeded ' + RESULT_MAX_BYTES + ' bytes — extra output rejected');
+    } else {
+      fail(label + ': child spawn failed: ' + res.error.message);
+    }
+    return false;
+  }
+  if (res.signal) { fail(label + ': child terminated by signal ' + res.signal); return false; }
+  if (res.stderr && res.stderr.length > 0) {
+    fail(label + ': child wrote unexpected stderr (' + res.stderr.length + ' bytes): ' +
+         res.stderr.slice(0, 160).replace(/\s+/g, ' '));
+    return false;
+  }
+  const out = res.stdout || '';
+  if (out.length === 0) {
+    fail(label + ': child returned no result (exit ' + res.status + ')');
+    return false;
+  }
+  const line = out.endsWith('\n') ? out.slice(0, -1) : out;
+  if (!line || line.length > 4096 || line.includes('\n')) {
+    fail(label + ': result channel must be exactly one JSON line (got ' + out.length + ' bytes)');
+    return false;
+  }
+  let msg;
+  try { msg = JSON.parse(line); } catch (e) {
+    fail(label + ': result channel is not valid JSON');
+    return false;
+  }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+    fail(label + ': result channel is not a JSON object');
+    return false;
+  }
+  const keys = Object.keys(msg).sort().join(',');
+  if (msg.v !== 1 || msg.token !== token || msg.case !== c.name || typeof msg.ok !== 'boolean') {
+    fail(label + ': result channel header mismatch (version/token/case/ok)');
+    return false;
+  }
+  if (msg.ok) {
+    if (keys !== 'case,ms,ok,token,v' || !Number.isFinite(msg.ms) || msg.ms < 0 || msg.ms >= BOUND_MS) {
+      fail(label + ': result channel reported invalid success payload');
+      return false;
+    }
+    if (res.status !== 0) {
+      fail(label + ': result channel ok=true but child exit=' + res.status);
+      return false;
+    }
+    console.log('ok: ' + label + ': ' + msg.ms.toFixed(1) + 'ms (bound ' + BOUND_MS + 'ms)');
+    return true;
+  }
+  if (keys !== 'case,kind,message,ok,token,v' ||
+      !['meta', 'bound', 'error'].includes(msg.kind) ||
+      typeof msg.message !== 'string' || msg.message.length === 0 || msg.message.length > 1000) {
+    fail(label + ': result channel reported invalid failure payload');
+    return false;
+  }
+  if (res.status === 0) {
+    fail(label + ': result channel ok=false but child exit=0');
+    return false;
+  }
+  fail(msg.message);
+  return false;
 }
 
 async function main() {
   const argIdx = process.argv.indexOf('--case');
   if (argIdx !== -1) {
-    const name = process.argv[argIdx + 1];
-    const c = CASES.find((x) => x.name === name);
-    if (!c) { fail('no such case: ' + name); process.exit(1); }
-    runChildCase(c);
+    await runChildMain(process.argv[argIdx + 1]);
     return;
   }
 
   // Parent: structural checks first (fail-closed before any timing run).
+  // The parent reads candidate text only; candidate code is compiled and run
+  // exclusively inside the isolated child process.
   const tb = readTree('src/main/assets/chess.src/tablebase.js');
   const st = readTree('src/main/assets/stats.html');
-  const tbFn = tb.match(fnRe);
-  const stFn = st.match(fnRe);
+  const tbFn = extractFunction(tb, '_pgnFirstGameSplit');
+  const stFn = extractFunction(st, '_pgnFirstGameSplit');
+  let splitSource = null;
   if (!tbFn || !stFn) {
     fail('_pgnFirstGameSplit not found in ' + (!tbFn ? 'tablebase.js' : 'stats.html'));
-  } else if (tbFn[0] !== stFn[0]) {
+  } else if (tbFn !== stFn) {
     fail('twin _pgnFirstGameSplit bodies differ between tablebase.js and stats.html');
   } else {
-    ok('twin _pgnFirstGameSplit bodies byte-identical (' + tbFn[0].length + ' chars)');
+    ok('twin _pgnFirstGameSplit bodies byte-identical (' + tbFn.length + ' chars)');
+    const tbH = splitHelpers(tb, tbFn);
+    const stH = splitHelpers(st, stFn);
+    if (tbH && stH && JSON.stringify(tbH.names) === JSON.stringify(stH.names) &&
+        JSON.stringify(tbH.helpers) === JSON.stringify(stH.helpers)) {
+      ok('twin splitter helper sets identical (' + tbH.names.join(',') + ')');
+      splitSource = { kind: 'split', fnText: tbFn, helpers: tbH.helpers };
+    } else if (tbH && stH && JSON.stringify(tbH.names) === JSON.stringify(stH.names)) {
+      fail('twin splitter helper bodies differ (' + tbH.names.join(',') + ')');
+    } else {
+      fail('twin splitter helper sets differ');
+    }
   }
+  let scanSource = null;
   const stScan = st.match(scanRe);
   if (!stScan) {
     fail('monotonic-cache header scanner block not found in stats.html');
@@ -263,17 +463,18 @@ async function main() {
     fail('scanner block is missing the monotonic cache helpers');
   } else {
     ok('monotonic-cache scanner block extracted verbatim from stats.html');
+    scanSource = { kind: 'scan', block: stScan[0] };
   }
   if (failures > 0) {
     console.log('R67-BENCH FAILED: ' + failures);
     process.exit(1);
   }
 
-  // Serial children — one case per process, each under the parent's hard
-  // timeout (T2). A hung child is killed and NAMED; the gate cannot be
+  // Serial isolated children — one case per process, each under the parent's
+  // hard timeout (T2). A hung child is killed and NAMED; the gate cannot be
   // stalled past HARD_TIMEOUT_MS per case, and can never hang forever.
   for (const c of CASES) {
-    await spawnCase(c);
+    spawnCase(c, c.kind === 'split' ? splitSource : scanSource);
   }
 
   console.log(failures === 0 ? 'R67-BENCH OK' : 'R67-BENCH FAILED: ' + failures);

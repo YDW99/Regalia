@@ -1,0 +1,42 @@
+License classification for this directory (docs/)
+=================================================
+
+All files in this directory are original Regalia project work, licensed under
+AGPL v3 (see the root LICENSE file for the full text):
+
+  - kimi-code-reviewer-setup.md          deployment / compliance guide
+  - kimi-code-reviewer-app.env.example   self-hosted App environment template
+  - kimi-code-reviewer-app-manifest.json self-hosted App manifest
+  - round96-ROB-01-design-review.md      round-96 design review record
+  - round96-W5-r67-bench.md              round-96 benchmark record
+  - round98-sonarcloud-triage.md         round-98 SonarCloud triage ledger
+  - wiki/                                 19 wiki source pages; see wiki/README.license
+
+No third-party source, no generated artefact and no binary is stored here.
+The Kimi Code Reviewer action itself is consumed from upstream at a pinned
+commit and is NOT redistributed in this repository; only Regalia-authored
+configuration and documentation about it live here.
+
+AI-GEN: AI assisted
+These files were AI-assisted and have been reviewed for AGPL v3 compliance.
+
+(v1.2.4 round-112: docs/wiki/ joined this directory. Its own README.license
+carries the per-page classification and this record only points at it. The
+addition is an allowed_prefixes RANGE REGISTRATION in v11/v13 — scope
+registration only, the 27 / 38 check counts are unchanged.)
+
+(v1.2.4 round-100: created — this directory previously had no license record.
+Registering it required a v11/v13 allowed_exact RANGE REGISTRATION entry,
+which is a scope registration only: the 27 / 38 check counts are unchanged
+and no security assertion was relaxed.)
+
+(v1.2.4 round-185 (2026-12-20): wiki source page count corrected to 19 (Accessibility.md was added in round-180 and the directory ledger already records it). docs/wiki/ facts and round-185 notes synchronised; bundle pin 1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25 (2,104,905 B / 34,254 LF); no classification change.)
+
+(v1.2.4 round-186 (2026-12-21): docs/wiki/ facts synchronised to 21 Java files / 22,558 Java lines / bundle 34,286 LF / 2,106,596 B / SHA-256 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7; Verification counts and Code-Map updated; no classification change.)
+
+(v1.2.4 round-186b (2026-12-21): docs/wiki/Verification.md counts synchronised to round186-pgn-linear-test.js 26 assertions / round114-run-all.py 1220 assertions; bundle pin unchanged; no classification change.)
+
+(v1.2.4 round-187 (2026-12-21): round-187 X-FEN castling-rights fix for main and stats parsers; bundle pin f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c (2,108,123 B / 34,311 LF); Verification counts synchronised to 22 scripts / 1236 assertions; no classification change.)
+v1.2.4 round-188 (2026-12-21): round-188 shared Position Notation/Evaluation Report, F-01/F-02/F-04/F-13/F-14/F-17 fixes; bundle pin d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597 (2,112,746 B / 34,481 LF); Verification counts synchronised to 27 scripts / 1299 assertions; no classification change.
+
+v1.2.4 round-192 (2026-12-22): wiki facts/synchronisation only (Architecture, Known-Issues, Security-Posture, Verification, License); bundle pin f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4 history corrected at write time; 28 scripts / 1415 assertions; no classification change.

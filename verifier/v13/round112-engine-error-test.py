@@ -155,8 +155,9 @@ check('postEngineError(ENGINE_ERROR_INIT, e)' in source,
       'the initEngine failure site uses the stable INIT code')
 check('postEngineError(ENGINE_ERROR_INIT, t)' in source,
       'the initEngine retry site uses the stable INIT code')
-check('postEngineError(ENGINE_ERROR_START, null)' in source,
-      'the outer process-start failure emits START exactly once')
+start_null_sites = source.count('postEngineError(ENGINE_ERROR_START, null)')
+check(start_null_sites == 1,
+      'the outer process-start failure emits START exactly once (found ' + str(start_null_sites) + ')')
 check('postEngineError(ENGINE_ERROR_START, e2)' not in source,
       'the inner sh fallback logs only and cannot double-report START')
 # v1.2.4 round-115 (P2-9): restartEngine() gained two more failure paths (the
@@ -217,6 +218,12 @@ for value in sorted(expected_codes):
 # render, so it must be translated as well.
 check(bilingual_entry(game_logic, 'engine_error') is not None,
       'the generic engine_error fallback entry is bilingual and translated')
+# v1.2.4 round-163 (C3-3/D7): the missing-engine text and persistent notice are bilingual.
+check(bilingual_entry(game_logic, 'engine_file_missing') == (
+    '未找到引擎文件，AI 功能不可用', 'Engine file not found; AI features are unavailable'),
+      'round-163 D7 engine_file_missing has the new bilingual terminal text')
+check(bilingual_entry(game_logic, 'engine_unavailable_banner') is not None,
+      'round-163 D7 the persistent missing-engine banner is bilingual and translated')
 # round-115 (V-06): the gate must actually REJECT a duplicated translation.
 # These fixtures never touch production files; they prove the checker fails
 # closed, so relaxing the helper back to "both sides non-empty" would redden

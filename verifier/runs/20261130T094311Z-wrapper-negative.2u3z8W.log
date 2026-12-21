@@ -1,0 +1,6 @@
+timestamp_start=2026-11-30T09:43:11Z
+timestamp_end=2026-11-30T09:43:11Z
+cwd=/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/Regalia
+command=sh -c exit\ 7 
+exit_code=7
+--- output ---

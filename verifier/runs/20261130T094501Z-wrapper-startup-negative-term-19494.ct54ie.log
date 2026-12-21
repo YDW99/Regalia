@@ -1,0 +1,8 @@
+timestamp_start=2026-11-30T09:45:01Z
+timestamp_end=2026-11-30T09:45:03Z
+cwd=/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/Regalia
+command=bash -c exec\ sleep\ 30 
+exit_code=143
+interrupted_by=TERM
+--- output ---
+child-before-TERM

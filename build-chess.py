@@ -28,13 +28,21 @@ Exit codes:
       start of the assembled output; the AGPL v3 combined-work header could
       not be injected, so the build hard-aborts instead of shipping chess.html
       mislabeled with the template's GPL v3 header
+  6 - the module list does not cover exactly the *.js files present in
+      chess.src/ (a module was added but not wired into the build, or a
+      wired module is missing on disk)
 """
 import os, re, sys
 import tempfile
+from pathlib import Path
 
-SRC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src", "main", "assets", "chess.src")
+_ROOT = os.environ.get("REGALIA_SOURCE_ROOT") or os.path.dirname(os.path.abspath(__file__))
+SRC_DIR = os.path.join(_ROOT, "src", "main", "assets", "chess.src")
 TPL = os.path.join(SRC_DIR, "index.html.tpl")
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src", "main", "assets", "chess.html")
+OUT = os.path.join(_ROOT, "src", "main", "assets", "chess.html")
+ASSETS_DIR = os.path.join(_ROOT, "src", "main", "assets")
+STATS_TPL = os.path.join(ASSETS_DIR, "stats.html.tpl")
+STATS_OUT = os.path.join(ASSETS_DIR, "stats.html")
 
 # v1.2.3 round-50 (report-headers §1): chess.html is a COMBINED WORK — the
 #   GPL v3 template inlined with GPL v3 AND AGPL v3 modules (chess960.js,
@@ -91,6 +99,11 @@ def main():
     #   move classification, audio state). They were never on the hot path and
     #   keeping them created two sources of truth.
     modules = [
+        # v1.2.4 round-188: shared strict FEN/X-FEN and evaluation-report
+        # contracts. They are also injected into stats.html at build time so
+        # the main page and the Statistics page execute one implementation.
+        "position-notation.js",
+        "evaluation-report.js",
         "game-logic.js",
         "chess960.js",
         "pgn-standard.js",
@@ -114,6 +127,32 @@ def main():
         "ui-interactions.js",  # v1.2.3: clicks, move exec, toolbar, dialogs, back-press
         "ui.js",               # main UI (inline ChessAudioEngine + board rendering)
     ]
+    stats_modules = ["position-notation.js", "evaluation-report.js"]
+
+    # v1.2.4 round-100 (T-44): the module list must cover EXACTLY the *.js
+    #   files that exist in chess.src/. Without this assertion a new module
+    #   (e.g. chess.src/foo.js) that was never wired into the module list
+    #   would be dropped silently: chess.html's bytes would not change, the
+    #   BUNDLE_SHA256 pins in verifier/v11 and verifier/v13 would still
+    #   match, every gate would stay green — and the new code would never
+    #   reach the APK. The assertion prints the difference and aborts the
+    #   build with exit code 6.
+    #   It adds NOTHING to the generated chess.html — it only fails the
+    #   build, so the output bytes are unchanged.
+    on_disk = sorted(p.name for p in Path(SRC_DIR).glob("*.js"))
+    listed = sorted(modules)
+    if listed != on_disk:
+        not_wired = [m for m in on_disk if m not in listed]
+        not_on_disk = [m for m in listed if m not in on_disk]
+        print("ERROR: chess.src module coverage mismatch — the module list "
+              "and the *.js files on disk differ", file=sys.stderr)
+        if not_wired:
+            print("ERROR:   present on disk but NOT wired into the module list: "
+                  + ", ".join(not_wired), file=sys.stderr)
+        if not_on_disk:
+            print("ERROR:   wired into the module list but MISSING on disk: "
+                  + ", ".join(not_on_disk), file=sys.stderr)
+        sys.exit(6)
 
     js_parts = []
     for mod in modules:
@@ -129,11 +168,39 @@ def main():
             sys.exit(1)
         # Strip export statements (not needed in bundled file)
         content = re.sub(r'^export\s*\{[^}]*\}\s*;?\s*$', '', content, flags=re.MULTILINE)
-        content = re.sub(r'^export\s+default\s+.*$', '', content, flags=re.MULTILINE)
+        # Default exports are not part of this classic-script bundle format.
+        # Reject them instead of deleting only the first physical line: a
+        # multiline default export would otherwise leave executable fragments.
+        # v1.2.4 round-124 (B8-03): both checks below used to require whitespace right
+        #   after `export`, so a comment-separated form (`export/* c */default 1;`)
+        #   slipped through and would reach chess.html as a runtime SyntaxError while
+        #   the build reported success. Match the keyword as a JS token at a statement
+        #   boundary (line start, or after ; { }) with comments allowed between it and
+        #   what follows. The `export {name}` stripping above and exit code 3 are kept.
+        # v1.2.4 round-125: the block-comment branch must end at the FIRST `*/` — the
+        #   lazy `.*?` could span several comment delimiters and the outer `*` then
+        #   backtracked exponentially on a module with many comments.
+        # v1.2.4 round-126: the line-comment branch consumes the whole line INCLUDING its
+        #   terminator, so the outer `*` cannot re-split the same line.
+        # v1.2.4 round-161 (N08): the whitespace class must be the JAVASCRIPT lexical
+        #   whitespace set, not just [ \t\n\r]. `export\u00A0const` is legal JS (NBSP is a
+        #   whitespace terminator there), so both checks below used to miss it, the build
+        #   reported success, and chess.html then contained an `export` token that a classic
+        #   script cannot parse. Both checks share this one definition.
+        # v1.2.4 round-162 (N26): one JS-whitespace class (including \v \f NBSP …) shared
+        #   by both the gap and the statement boundary. v1.2.4 round-162 (N27): identifier
+        #   boundary uses a negative lookahead — \b matched `export$` (an identifier ending in $).
+        # v1.2.4 round-169: ECMAScript Space_Separator also includes U+202F, U+205F, U+3000.
+        _js_ws = r'[\t\n\u000b\u000c\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]'
+        _gap = r'(?:' + _js_ws + r'|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*\n?)*'
+        _boundary = r'(?:^|(?<=[;{}]))' + _js_ws + r'*'
+        if re.search(_boundary + r'export(?![\w$])' + _gap + r'default\b', content, flags=re.MULTILINE | re.DOTALL):
+            print(f"ERROR: unsupported 'export default' in module {mod}; use a named export or classic-script declaration", file=sys.stderr)
+            sys.exit(3)
         # v1.2.3 round-41: fail the build if any `export ` survived stripping
         #   (e.g. a new export form the regexes above don't cover). A leftover
         #   export in the bundled inline <script> is a runtime SyntaxError.
-        if re.search(r'^\s*export\s', content, flags=re.MULTILINE):
+        if re.search(_boundary + r'export(?![\w$])' + _gap + r'(?:\{|\*|[A-Za-z_$])', content, flags=re.MULTILINE | re.DOTALL):
             print(f"ERROR: residual 'export' statement in module {mod} after stripping", file=sys.stderr)
             sys.exit(3)
         # v1.2.3 round-49 (R5-8): fail the build if a module contains
@@ -187,7 +254,11 @@ def main():
         fd, tmp_out = tempfile.mkstemp(
             prefix=os.path.basename(OUT) + ".", suffix=".tmp",
             dir=os.path.dirname(OUT))
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        # round-97 (BUG-06): newline=None enables universal-newline
+        #   TRANSLATION ON WRITE on Windows (\n -> \r\n), producing a
+        #   different chess.html byte sequence and breaking BUNDLE_SHA256 /
+        #   source-archive / APK checks. Pin LF explicitly.
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
             f.write(result)
             f.flush()
             os.fsync(f.fileno())
@@ -222,9 +293,94 @@ def main():
             except OSError:
                 pass
 
-    line_count = result.count('\n') + 1
+    # round-100 (T-09): the printed line count was `count('\n') + 1`, which
+    #   is the number of TEXT LINES only for a file that does NOT end with a
+    #   newline. chess.html DOES end with a newline, so the old value was one
+    #   too high and every round-99 ledger entry repeated the off-by-one
+    #   (the old printed value was one above the real `wc -l` figure).
+    #   `count('\n')` IS the `wc -l` value by definition (wc -l counts
+    #   newline characters).
+    #   THIS CHANGES THE PRINTED LINE ONLY -- the bytes written to chess.html
+    #   are produced by `result` and are untouched by this fix.
+    line_count = result.count('\n')
     byte_count = len(result.encode('utf-8'))
-    print(f"Built chess.html ({line_count} lines, {byte_count} bytes)")
+    # The "[LF]" marker states the unit explicitly: the number is the count of
+    #   LF characters, i.e. exactly what `wc -l` reports -- NOT the number of
+    #   text lines when the file ends with a trailing newline.
+    print(f"Built chess.html ({line_count} lines [LF], {byte_count} bytes)")
+
+    # v1.2.4 round-188: stats.html is a generated artifact whose source is
+    # stats.html.tpl. The shared Position Notation and Evaluation Report
+    # modules are injected into the page's single inline script at build time.
+    # The Statistics page keeps its own state wrapper (fenToState) and i18n,
+    # but no longer owns a second X-FEN parser or evaluation thresholds.
+    try:
+        with open(STATS_TPL, 'r', encoding='utf-8') as f:
+            stats_template = f.read()
+    except FileNotFoundError:
+        print(f"ERROR: stats template not found: {STATS_TPL}", file=sys.stderr)
+        sys.exit(1)
+    except OSError as e:
+        print(f"ERROR: cannot read stats template {STATS_TPL}: {e}", file=sys.stderr)
+        sys.exit(1)
+    shared_parts = []
+    for mod in stats_modules:
+        path = os.path.join(SRC_DIR, mod)
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                content = f.read()
+        except OSError as e:
+            print(f"ERROR: cannot read shared stats module {path}: {e}", file=sys.stderr)
+            sys.exit(1)
+        content = re.sub(r'^export\s*\{[^}]*\}\s*;?\s*$', '', content, flags=re.MULTILINE)
+        if re.search(r'^\s*export(?![\w$])', content, flags=re.MULTILINE):
+            print(f"ERROR: residual export in shared stats module {mod}", file=sys.stderr)
+            sys.exit(3)
+        if '</script' in content.lower():
+            print(f"ERROR: shared stats module {mod} contains '</script'", file=sys.stderr)
+            sys.exit(4)
+        shared_parts.append(content)
+    shared_js = "\n".join(shared_parts)
+    stats_placeholder = "/* __SHARED_MODULE_SCRIPTS__ */"
+    if stats_template.count(stats_placeholder) != 1:
+        print(f"ERROR: placeholder {stats_placeholder!r} found {stats_template.count(stats_placeholder)} time(s) in {STATS_TPL} (expected exactly 1)", file=sys.stderr)
+        sys.exit(2)
+    stats_result = stats_template.replace(stats_placeholder, shared_js, 1)
+    stats_tmp = None
+    try:
+        fd, stats_tmp = tempfile.mkstemp(
+            prefix=os.path.basename(STATS_OUT) + ".", suffix=".tmp",
+            dir=os.path.dirname(STATS_OUT))
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(stats_result)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(stats_tmp, 0o644)
+        except OSError as e:
+            print(f"WARNING: chmod 0644 on temporary stats output failed (non-fatal): {e}", file=sys.stderr)
+        os.replace(stats_tmp, STATS_OUT)
+        stats_tmp = None
+        try:
+            dir_fd = os.open(os.path.dirname(STATS_OUT) or '.', os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError as e:
+            print(f"WARNING: stats output-directory fsync failed (non-fatal): {e}", file=sys.stderr)
+    except OSError as e:
+        print(f"ERROR: cannot write stats output {STATS_OUT}: {e}", file=sys.stderr)
+        sys.exit(1)
+    finally:
+        if stats_tmp is not None:
+            try:
+                os.remove(stats_tmp)
+            except OSError:
+                pass
+    stats_lines = stats_result.count('\n')
+    stats_bytes = len(stats_result.encode('utf-8'))
+    print(f"Built stats.html ({stats_lines} lines [LF], {stats_bytes} bytes)")
 
     # v1.2.3 round-13 (P2): removed the stats.html CSP sha256 hash auto-update
     #   block. As of stats.html v1.1.2 PHASE 71, the CSP switched from a fixed
@@ -236,4 +392,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-

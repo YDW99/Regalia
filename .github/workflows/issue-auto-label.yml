@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       issue_number:
-        description: 'Issue number to re-label (optional)'
-        required: false
+        description: 'Issue number to re-label (required for workflow_dispatch)'
+        required: true
         type: string
 
 permissions:
@@ -20,16 +20,32 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       - name: Auto-label Issue
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const issueNumber = context.payload.inputs?.issue_number
-              ? parseInt(context.payload.inputs.issue_number)
-              : context.issue.number;
+            // workflow_dispatch supplies strings, including an empty string when
+            //   the optional input is omitted. Validate BEFORE issues.get: parseInt
+            //   would silently accept "12abc", and unsafe integers can address a
+            //   different issue after numeric rounding. Event-provided numbers are
+            //   checked by the same positive safe-integer contract.
+            const rawInput = context.payload.inputs?.issue_number;
+            let issueNumber;
+            if (context.eventName === 'workflow_dispatch') {
+              const raw = String(rawInput ?? '').trim();
+              if (!/^[1-9][0-9]*$/.test(raw)) {
+                throw new Error('issue_number must be a non-empty positive decimal integer');
+              }
+              issueNumber = Number(raw);
+            } else {
+              issueNumber = context.issue.number;
+            }
+            if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0) {
+              throw new Error('issue_number must be a positive safe integer');
+            }
 
             const { data: issue } = await github.rest.issues.get({
               owner: context.repo.owner,
@@ -40,6 +56,78 @@ jobs:
             const title = (issue.title || '').toLowerCase();
             const body = (issue.body || '').toLowerCase();
             const combined = title + ' ' + body;
+            // v1.2.4 round-124 (B9-11): the RAW text is kept for the exception
+            //   class-name matcher below — a CamelCase class name cannot be
+            //   recognised in the lowercased copy.
+            const rawCombined = (issue.title || '') + ' ' + (issue.body || '');
+            // v1.2.4 round-91 (P0-17): the old combined.includes(k) matched
+            //   2-letter keywords INSIDE words -- 'ai' in email/available/
+            //   maintain, 'ui' in build/guide -- so issues were mislabelled
+            //   chess-engine / ui-ux. Word boundaries keep every legitimate
+            //   hit (including the CJK keywords and the padded phrases).
+            // v1.2.4 round-92 (CodeRabbit 02:46, Minor): the word-boundary
+            //   matcher dropped legitimate inflected titles -- "Crashes" vs
+            //   "crash", "Documentation" vs "doc", "Icons", "Building",
+            //   "Engines" -- because the old substring match happened to
+            //   cover them. Enumerate EXPLICIT full forms instead of
+            //   loosening the boundary. 'ai' / 'ui' / 'ux' / 'ci' / 'ndk'
+            //   are deliberately absent: they stay strict full-word matches
+            //   (email, available, build, guide must NOT be mislabelled).
+            const FORMS = {
+              crash: ['crashes', 'crashed', 'crashing'],
+              doc: ['docs', 'documentation', 'documents'],
+              icon: ['icons'],
+              build: ['builds', 'building', 'builder'],
+              engine: ['engines'],
+              bug: ['bugs'],
+              fix: ['fixes', 'fixed', 'fixing'],
+              error: ['errors'],
+              exception: ['exceptions'],
+              failure: ['failures'],
+              feature: ['features'],
+              request: ['requests'],
+              enhancement: ['enhancements'],
+              improvement: ['improvements'],
+              comment: ['comments'],
+              typo: ['typos'],
+              translation: ['translations'],
+              theme: ['themes'],
+              layout: ['layouts'],
+              color: ['colors'],
+              font: ['fonts'],
+              design: ['designs'],
+              workflow: ['workflows'],
+              compile: ['compiles', 'compiling', 'compilation'],
+              support: ['supports', 'supported'],
+              implement: ['implements', 'implemented', 'implementation'],
+              optimize: ['optimizes', 'optimized', 'optimization'],
+              beginner: ['beginners'],
+              question: ['questions'],
+              bot: ['bots'],
+              freeze: ['freezes', 'frozen'],
+              leak: ['leaks', 'leaking', 'leaked']
+            };
+            const hasWord = (kw) => {
+              const k = kw.trim();
+              if (!k) return false;
+              const variants = [k, ...(FORMS[k.toLowerCase()] || [])];
+              return variants.some((v) => {
+                // v1.2.4 round-123 (R123-37): a CJK keyword has no ASCII word
+                //   boundary, so the (^|[^a-z0-9])kw([^a-z0-9]|$) pattern never
+                //   matches when the keyword touches a latin letter or digit
+                //   (e.g. 内存泄漏bug) and the Chinese bug report is silently
+                //   unlabelled. Non-ASCII keywords are matched as plain
+                //   substrings instead; pure ASCII keywords keep the word
+                //   boundary, so ai/ui still cannot match inside a word.
+                //   combined is already lowercased.
+                if (/[^\x00-\x7f]/.test(v)) {
+                  return combined.includes(v.toLowerCase());
+                }
+                const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                return new RegExp('(^|[^a-z0-9])' + escaped + '([^a-z0-9]|$)', 'i')
+                  .test(combined);
+              });
+            };
 
             const labelsToAdd = new Set();
 
@@ -47,11 +135,17 @@ jobs:
             const bugKeywords = [
               'bug', 'fix', 'crash', 'error', 'exception', 'broken',
               'not working', 'doesn\'t work', 'failed', 'failure',
-              ' NullPointer', ' NullReference', 'force close', 'fc',
+              'NullPointer', 'NullReference', 'force close', 'fc',
               'freeze', 'hang', 'stuck', 'leak', '内存泄漏', '崩溃',
               '闪退', '卡死', 'bug', '错误', '异常'
             ];
-            if (bugKeywords.some(k => combined.includes(k))) {
+            // v1.2.4 round-124 (B9-11): an exception CLASS name inside a dotted package
+            //   path (java.lang.NullPointerException) has no word boundary around the
+            //   keyword, so neither 'exception' nor ' NullPointer' matched and a
+            //   title-only crash report stayed unlabelled. Match the class name
+            //   explicitly; the ai/ui whole-word rule and every keyword are untouched.
+            const hasExceptionClassName = /(?:^|[^A-Za-z0-9_$])[A-Za-z_$][\w$]*(?:Exception|Error)(?![A-Za-z0-9_$])/.test(rawCombined);
+            if (bugKeywords.some(hasWord) || hasExceptionClassName) {
               labelsToAdd.add('bug');
             }
 
@@ -61,7 +155,7 @@ jobs:
               'implement', 'would be nice', 'improvement', 'optimize',
               '新功能', '功能请求', '建议', '优化', '改进', '添加'
             ];
-            if (featureKeywords.some(k => combined.includes(k))) {
+            if (featureKeywords.some(hasWord)) {
               labelsToAdd.add('enhancement');
             }
 
@@ -71,7 +165,7 @@ jobs:
               'icon', 'color', 'font', 'text size', '界面', '主题',
               '图标', '颜色', '布局', '字体'
             ];
-            if (uiKeywords.some(k => combined.includes(k))) {
+            if (uiKeywords.some(hasWord)) {
               labelsToAdd.add('ui/ux');
             }
 
@@ -80,7 +174,7 @@ jobs:
               'doc', 'readme', 'wiki', 'comment', 'typo', 'translation',
               '文档', '说明', '翻译', '注释'
             ];
-            if (docKeywords.some(k => combined.includes(k))) {
+            if (docKeywords.some(hasWord)) {
               labelsToAdd.add('documentation');
             }
 
@@ -89,7 +183,7 @@ jobs:
               'build', 'gradle', 'ci', 'workflow', 'ndk', 'compile',
               '构建', '编译', '打包'
             ];
-            if (buildKeywords.some(k => combined.includes(k))) {
+            if (buildKeywords.some(hasWord)) {
               labelsToAdd.add('build/ci');
             }
 
@@ -97,9 +191,9 @@ jobs:
             const engineKeywords = [
               'stockfish', 'engine', 'uci', 'chess engine', 'nnue',
               'elo', 'strength', 'level', 'ai', 'bot', 'engine',
-              '引擎', '棋力', '等级', ' Stockfish ', 'stockfish '
+              '引擎', '棋力', '等级'
             ];
-            if (engineKeywords.some(k => combined.includes(k))) {
+            if (engineKeywords.some(hasWord)) {
               labelsToAdd.add('chess-engine');
             }
 
@@ -108,7 +202,7 @@ jobs:
               'good first issue', 'beginner', 'easy', 'simple',
               'good first', '入门', '新手', '简单'
             ];
-            if (goodFirstKeywords.some(k => combined.includes(k))) {
+            if (goodFirstKeywords.some(hasWord)) {
               labelsToAdd.add('good first issue');
             }
 
@@ -117,7 +211,7 @@ jobs:
               'how to', 'how do', 'question', 'help', 'what is',
               '请问', '如何', '怎么', '疑问', '问题'
             ];
-            if (questionKeywords.some(k => combined.includes(k))) {
+            if (questionKeywords.some(hasWord)) {
               labelsToAdd.add('question');
             }
 

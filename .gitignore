@@ -11,6 +11,17 @@ keystore.properties
 # Local build configuration (machine-specific SDK path)
 local.properties
 
+# v1.2.4 round-91 (P1-13): mirror the verifier's forbidden-name set so a
+#   non-channel commit cannot land signing material that is neither ignored
+#   nor caught by the gate's forbidden_tracked check.
+*.p12
+*.pfx
+*.pem
+*.key
+*.idsig
+keystore-info.txt
+regalia-signing.env
+
 # Build outputs and caches
 build/
 .cxx/
@@ -34,3 +45,8 @@ src/main/jniLibs/
 .idea/
 *.iml
 .DS_Store
+
+# v1.2.4 round-174: ad-hoc email / PR-review PDFs dropped under .uploads/
+#   must never be committed again (the legacy PR #80 review PDF was removed
+#   and the upload preflight also skips any .uploads member).
+.uploads/

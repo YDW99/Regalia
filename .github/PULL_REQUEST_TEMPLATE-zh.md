@@ -1,6 +1,6 @@
 <!--
   感谢您为 Regalia 贡献代码！
-  请在提交 PR 前阅读 CONTRIBUTING.md，确保您的贡献符合项目规范。
+  请在提交 PR 前阅读 CONTRIBUTING-zh.md，确保您的贡献符合项目规范。
 -->
 
 ## 📋 变更摘要
@@ -93,6 +93,14 @@
 
 ---
 
+## 🤖 AI 代码审查告知
+
+<!-- 请勿在 PR 标题、描述、diff 或改动文件中放入个人数据、客户数据、NDA 材料或密钥。 -->
+
+- [ ] 我已知悉：若本 PR 来自本仓库分支，PR 标题、描述、完整 diff 与改动文件全文会发送至月之暗面开放平台（`https://api.moonshot.cn/v1`）用于 AI 代码审查（fork PR 不运行审查）；AI 生成的评论与检查注解仅供参考，不构成专业建议。如不同意，我已按 `CONTRIBUTING-zh.md` 的「AI 代码审查与退出」说明操作（请维护者添加 `no-ai-review` 标签，或在 PR 描述中加入文档给出的退出标记）。
+
+---
+
 ## ✅ PR 提交前检查清单
 
 <!-- 请确保全部勾选后再提交 -->
@@ -100,7 +108,7 @@
 - [ ] 代码符合项目代码风格（Java / JavaScript）
 - [ ] 所有变更在**物理 Android 设备**上经过测试
 - [ ] Commit 历史清晰，遵循 Conventional Commits 规范
-- [ ] 分支已同步最新 `dev` 分支（`git rebase dev`）
+- [ ] 分支已同步最新 `upload` 分支（`git rebase upload`）
 - [ ] 无硬编码密钥、密码等敏感信息
 - [ ] 新增第三方库已在 NOTICE 文件中声明（如适用）
 - [ ] 新增文件包含 AGPL v3 + GPL v3 版权声明头（如适用）

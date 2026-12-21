@@ -35,8 +35,13 @@
     stale pins cannot permanently brick the optional tablebase feature.
   - Certificate Transparency (#4): Android 10+ (API 29+) enforces CT for all
     certificates issued from certificates whose CT enforcement dates have passed,
-    via the platform Conscrypt provider. minSdk 23 devices without platform CT
-    still benefit from the pin-set above. No additional library is needed.
+    via the platform Conscrypt provider.
+    v1.2.4 round-94 (P1-28) FACT CORRECTION: networkSecurityConfig is honoured
+    ONLY on API 24+; minSdk 23 devices get NO platform pin-set enforcement at
+    all, so tablebase requests on API 23 are validated by the system trust
+    store only. The claim that "minSdk 23 devices still benefit from the
+    pin-set above" was false. TlsSecurityHelper.validatePin() is the reserved
+    programmatic fallback and is NOT wired into the request path yet.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
@@ -44,11 +49,38 @@
             <certificates src="system"/>
         </trust-anchors>
     </base-config>
-    <!-- v1.2.3 round-44 (F6): debug builds may trust user-added CAs so
-         developers can inspect HTTPS traffic with a proxy. Release builds
-         are unaffected (system CAs + pin-set only). -->
+    <!-- round-113 (B-05): debug builds additionally trust user-added CAs. In
+         RELEASE builds this section is ignored entirely, so the tablebase
+         pin-set below still applies and an arbitrary user CA / proxy
+         certificate cannot bypass those pins. In DEBUG builds the platform
+         default overridePins="true" applies to these anchors, so a user CA /
+         proxy certificate CAN bypass the pin-set — see the round-117 note
+         inside <debug-overrides>. For local TLS inspection use a separate test
+         configuration whose chain matches a controlled test pin; never weaken
+         the release pin-set. Release builds remain system CAs + pin-set only on API 24+ while the pins are unexpired (round-123 note (2) below).
+         v1.2.4 round-123 (R123-24): the two claims above are separate facts.
+         (1) "a release build ignores debug-overrides" holds unconditionally.
+         (2) The pin-set is enforced ONLY on API 24+ AND only while the pins
+         are unexpired (expiration 2028-12-31) — on API 23 this whole
+         configuration is not applied at all, so a release build there gets
+         NO platform pin-set enforcement. Comment only; the effective XML is
+         unchanged. -->
     <debug-overrides>
         <trust-anchors>
+            <!-- v1.2.4 round-117 (PR#68 Minor) FACT CORRECTION, comment only:
+                 overridePins defaults to TRUE for debug-overrides trust anchors,
+                 so in DEBUG builds a user CA / proxy certificate DOES bypass the
+                 tablebase pin-set below. The note above is accurate for RELEASE
+                 builds only (release ignores debug-overrides entirely). The
+                 platform default is deliberately kept so local TLS inspection
+                 keeps working; use a separate test configuration whose chain
+                 matches a controlled test pin when a pinned debug session is
+                 required. The effective XML is unchanged. round-118 (R118-19): a separate test
+                 configuration must ALSO remove the applicable debug-overrides trust
+                 anchors (or set overridePins="false" on them) — otherwise a positive
+                 pin test passing proves nothing, because the default anchors still
+                 bypass the pin-set; use an equally-trusted chain that does NOT match
+                 the pin as the negative case. -->
             <certificates src="system"/>
             <certificates src="user"/>
         </trust-anchors>
@@ -60,7 +92,7 @@
             <pin digest="SHA-256">y7xVm0TVJNahMr2sZydE2jQH8SquXV9yLF9seROHHHU=</pin>
             <!-- Backup 1: ISRG Root X1 (RSA root, valid until 2035-06-04) -->
             <pin digest="SHA-256">C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=</pin>
-            <!-- Backup 2: ISRG Root X2 (ECDSA root, valid until 2035-09-17) -->
+            <!-- Backup 2: ISRG Root X2 (ECDSA root, valid until 2040-09-17) -->
             <pin digest="SHA-256">diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=</pin>
         </pin-set>
     </domain-config>

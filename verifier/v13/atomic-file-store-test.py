@@ -121,6 +121,56 @@ public final class AtomicFileStoreHarness {
     boolean nullDirThrew=false;
     try{AtomicFileStore.fsyncDirectoryBestEffort(null);}catch(Throwable t){nullDirThrew=true;System.out.println("EXCEPTION "+t);}
     check(!nullDirThrew,"a null directory is a logged no-op and never throws");
+    // v1.2.4 round-168 (B03) + round-169 (J54): only the writer's own ".regalia-*.tmp"
+    //   residue is provably ours and swept. The pre-sweep "<target>.<digits>.tmp" shape has
+    //   no ownership proof (a committed user file can match it), so it is kept, as are a
+    //   user-named file, an orphan legacy temp, the target itself and a fresh temp.
+    File sweepDir=new File(dir,"sweep"); sweepDir.mkdirs();
+    File sweepTarget=new File(sweepDir,"game.pgn"); Files.write(sweepTarget.toPath(),"t".getBytes(StandardCharsets.UTF_8));
+    File legacyTemp=new File(sweepDir,"game.pgn.123456789.tmp"); Files.write(legacyTemp.toPath(),"old".getBytes(StandardCharsets.UTF_8));
+    File newTemp=new File(sweepDir,".regalia-987654321.tmp"); Files.write(newTemp.toPath(),"old".getBytes(StandardCharsets.UTF_8));
+    File userFile=new File(sweepDir,"notes.123456.tmp"); Files.write(userFile.toPath(),"user".getBytes(StandardCharsets.UTF_8));
+    File orphanLegacy=new File(sweepDir,"missing.pgn.42.tmp"); Files.write(orphanLegacy.toPath(),"orphan".getBytes(StandardCharsets.UTF_8));
+    File freshTemp=new File(sweepDir,".regalia-fresh.tmp"); Files.write(freshTemp.toPath(),"fresh".getBytes(StandardCharsets.UTF_8));
+    long staleAt=System.currentTimeMillis()-2L*60L*60L*1000L;
+    legacyTemp.setLastModified(staleAt); newTemp.setLastModified(staleAt);
+    userFile.setLastModified(staleAt); orphanLegacy.setLastModified(staleAt);
+    int swept=AtomicFileStore.sweepStaleTemps(sweepDir,60L*60L*1000L,0L);
+    check(swept==1,"only the owned .regalia-*.tmp residue is swept (got "+swept+")");
+    check(!newTemp.exists(),"owned .regalia-*.tmp residue removed");
+    check(legacyTemp.isFile(),"legacy <target>.<digits>.tmp is kept (no ownership proof)");
+    check(userFile.isFile()&&sweepTarget.isFile()&&orphanLegacy.isFile()&&freshTemp.isFile(),"user file, target, orphan legacy temp and fresh temp are kept");
+    // v1.2.4 round-170: the streaming byte cap accepts the exact boundary, refuses
+    //   multi-byte payloads whose CHARACTER count fits, and never splits a surrogate
+    //   pair; a refused write preserves the previous bytes and cleans its temp.
+    File capFile=new File(dir,"cap.txt");
+    AtomicFileStore.writeUtf8(capFile,"abc",3L);
+    check(read(capFile).equals("abc"),"write cap accepts a payload exactly at the byte boundary");
+    boolean byteRejected=false;
+    try{AtomicFileStore.writeUtf8(capFile,"\\u00e9",1L);}catch(java.io.IOException expected){byteRejected=true;}
+    check(byteRejected&&read(capFile).equals("abc")&&noTemps(dir),"write cap rejects a multi-byte payload by BYTES and preserves old bytes");
+    boolean surrogateRejected=false;
+    try{AtomicFileStore.writeUtf8(capFile,"\\ud83d\\ude00",3L);}catch(java.io.IOException expected){surrogateRejected=true;}
+    AtomicFileStore.writeUtf8(capFile,"\\ud83d\\ude00",4L);
+    check(surrogateRejected&&read(capFile).equals("\\ud83d\\ude00"),"write cap never splits a surrogate pair and accepts it at 4 bytes");
+    boolean negativeRejected=false;
+    try{AtomicFileStore.writeUtf8(capFile,"",-1L);}catch(java.io.IOException expected){negativeRejected=true;}
+    AtomicFileStore.writeUtf8(capFile,"",0L);
+    check(negativeRejected&&read(capFile).equals(""),"a negative write cap is rejected while a zero cap still accepts an empty payload");
+    // v1.2.4 round-185 (B09): the target is canonicalized before temp paths are derived.
+    File canonDir=new File(dir,"canon"); canonDir.mkdirs();
+    File unresolvedTarget=new File(canonDir,"absent/../resolved.json");
+    AtomicFileStore.writeUtf8(unresolvedTarget,"resolved-payload");
+    File resolvedFile=new File(canonDir,"resolved.json");
+    check(!new File(canonDir,"absent").exists()&&resolvedFile.isFile()&&read(resolvedFile).equals("resolved-payload"),
+      "a canonical target with a missing .. segment writes the resolved file without creating the missing segment");
+    File realTarget=new File(dir,"real-target.txt");
+    Files.write(realTarget.toPath(),"old".getBytes(StandardCharsets.UTF_8));
+    File linkTarget=new File(dir,"link-target.txt");
+    Files.createSymbolicLink(linkTarget.toPath(),realTarget.toPath());
+    AtomicFileStore.writeUtf8(linkTarget,"through-link");
+    check(Files.isSymbolicLink(linkTarget.toPath())&&read(realTarget).equals("through-link"),
+      "a symlinked target keeps the link and replaces the canonical target bytes");
     System.out.println("atomic-checks passed="+passed+" total="+total+" concurrent_writes=96");
   }
 }

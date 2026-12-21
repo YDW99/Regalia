@@ -1,0 +1,237 @@
+name: Publish wiki
+
+# Publishes docs/wiki/ into the project's GitHub wiki, after verifying that the
+# wiki still matches the repository.
+#
+# v1.2.4 round-188 (F-17): verification and publishing are separate jobs.
+#   * verify runs candidate scripts with contents: read and persist-credentials:
+#     false. It produces a validated tar plus SHA-256 and page count.
+#   * publish never checks out the repository and never runs a repository
+#     script. It downloads the artifact, re-validates its digest and members,
+#     then performs a fixed copy/commit/push sequence.
+#   The wiki token is passed only to the publish job through GIT_ASKPASS and is
+#   never written to .git/config or placed in a clone URL.
+#
+# The wiki is a SEPARATE git repository (OWNER/REPO.wiki.git). GitHub only
+# creates it once at least one page has been saved through the web UI, and it
+# is NOT reachable through the REST/GraphQL API, so publishing uses git.
+#
+# Credential: secrets.REGALIA_WIKI_TOKEN when present, otherwise the automatic
+# GITHUB_TOKEN. GITHUB_TOKEN is an installation token scoped to the API-visible
+# repository, and the wiki repo is not API-visible, so the push is expected to be
+# refused (403) until a repository secret is added. The job log names the secret
+# to add when that happens.
+#
+# Mirror semantics: docs/wiki/ is the source of truth. Every root-level *.md in
+# the wiki repository is replaced by the current docs/wiki/ set.
+#
+# The trigger is filtered to docs/wiki/** (plus this file). Cross-channel drift
+# is verified in the BATTERY instead: the battery runs once BOTH channels have
+# landed, so it is the only place where "wiki vs code" can be judged without
+# reddening on an intermediate direct push of verifier/ or .github/.
+
+on:
+  push:
+    branches:
+      - upload
+    paths:
+      - 'docs/wiki/**'
+      - '.github/workflows/publish-wiki.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # v1.2.4 round-167 (N02/N03): GitHub matches concurrency group names
+  #   CASE-INSENSITIVELY, so a group keyed on github.ref puts a run of the
+  #   case-variant branch `Upload` into the `upload` group. Keep the guard
+  #   outside the concurrency group; only the publish job enters it.
+  guard:
+    name: Require the upload branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the upload branch
+        run: |
+          # Full-ref compare: ref_name 'upload' also matches refs/tags/upload
+          # and case-variant branches (GitHub expression == ignores case).
+          if [ "${GITHUB_REF}" != "refs/heads/upload" ]; then
+            echo "::error::publish-wiki.yml must run on the upload branch (got ${GITHUB_REF})"
+            exit 1
+          fi
+
+  verify:
+    name: Verify and package the wiki sources
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+
+      - name: Verify the wiki sources
+        run: |
+          set -euo pipefail
+          if [ ! -d docs/wiki ]; then
+            echo "::notice::docs/wiki is absent on this ref — nothing to verify or publish"
+            exit 0
+          fi
+          python3 verifier/v13/wiki-facts.py
+          python3 verifier/v13/wiki-links.py
+          python3 verifier/v13/wiki-ledger.py
+
+      - name: Package only validated root-level Markdown pages
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import re
+          import sys
+          import tarfile
+
+          root = "docs/wiki"
+          out_tar = "/tmp/wiki-pages.tar"
+          out_sha = "/tmp/wiki-pages.sha256"
+          out_count = "/tmp/wiki-pages.count"
+          names = []
+          if os.path.isdir(root):
+              for name in sorted(os.listdir(root)):
+                  path = os.path.join(root, name)
+                  if not name.endswith(".md"):
+                      continue
+                  if not re.fullmatch(r"[A-Za-z0-9._-]+\.md", name):
+                      raise SystemExit("::error::invalid wiki page name: " + name)
+                  if os.path.islink(path) or not os.path.isfile(path):
+                      raise SystemExit("::error::wiki page is not a regular file: " + name)
+                  if os.path.getsize(path) > 1024 * 1024:
+                      raise SystemExit("::error::wiki page exceeds 1 MiB: " + name)
+                  names.append(name)
+          if len(names) > 200:
+              raise SystemExit("::error::too many wiki pages")
+          with tarfile.open(out_tar, "w") as tf:
+              for name in names:
+                  data = open(os.path.join(root, name), "rb").read()
+                  info = tarfile.TarInfo(name)
+                  info.size = len(data)
+                  info.mode = 0o644
+                  info.mtime = 0
+                  info.uid = 0
+                  info.gid = 0
+                  info.uname = ""
+                  info.gname = ""
+                  tf.addfile(info, __import__("io").BytesIO(data))
+          digest = hashlib.sha256(open(out_tar, "rb").read()).hexdigest()
+          open(out_sha, "w", encoding="ascii").write(digest + "\n")
+          open(out_count, "w", encoding="ascii").write(str(len(names)) + "\n")
+          print(f"packaged {len(names)} wiki pages: {digest}")
+          PY
+
+      - name: Upload validated wiki artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: wiki-pages
+          path: |
+            /tmp/wiki-pages.tar
+            /tmp/wiki-pages.sha256
+            /tmp/wiki-pages.count
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish the validated wiki artifact
+    needs: [guard, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      # Only an exact refs/heads/upload run ever gets here (guard above).
+      group: publish-wiki-upload
+      cancel-in-progress: true
+    permissions:
+      contents: write
+    steps:
+      - name: Download validated wiki artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: wiki-pages
+          path: /tmp/wiki-artifact
+
+      - name: Re-validate artifact and publish
+        env:
+          WIKI_TOKEN: ${{ secrets.REGALIA_WIKI_TOKEN || github.token }}
+          WIKI_REPO: ${{ github.repository }}.wiki.git
+          HAS_SECRET: ${{ secrets.REGALIA_WIKI_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          cd /tmp/wiki-artifact
+          test -f wiki-pages.tar
+          test -f wiki-pages.sha256
+          test -f wiki-pages.count
+          EXPECTED=$(cat wiki-pages.sha256)
+          printf '%s  %s\n' "$EXPECTED" "wiki-pages.tar" | sha256sum -c -
+          PAGE_COUNT=$(cat wiki-pages.count)
+          python3 - <<'PY'
+          import re
+          import tarfile
+          count = int(open("/tmp/wiki-artifact/wiki-pages.count", encoding="ascii").read().strip())
+          with tarfile.open("/tmp/wiki-artifact/wiki-pages.tar") as tf:
+              members = tf.getmembers()
+          if len(members) != count:
+              raise SystemExit("::error::wiki artifact count mismatch")
+          for m in members:
+              if not m.isfile() or "/" in m.name or "\\" in m.name:
+                  raise SystemExit("::error::wiki artifact contains a non-root/non-file member")
+              if not re.fullmatch(r"[A-Za-z0-9._-]+\.md", m.name):
+                  raise SystemExit("::error::wiki artifact contains an invalid name")
+              if m.size > 1024 * 1024:
+                  raise SystemExit("::error::wiki artifact member exceeds 1 MiB")
+          print(f"artifact revalidated: {len(members)} pages")
+          PY
+          if [ "$HAS_SECRET" = "true" ]; then
+            echo "credential: secrets.REGALIA_WIKI_TOKEN"
+          else
+            echo "credential: GITHUB_TOKEN (add secrets.REGALIA_WIKI_TOKEN if the push is refused)"
+          fi
+          if [ "$PAGE_COUNT" -eq 0 ]; then
+            echo "::notice::no wiki pages to publish"
+            exit 0
+          fi
+
+          # The token exists only in this process' environment. GIT_ASKPASS
+          # answers git's prompts without writing the credential to .git/config
+          # or putting it in the clone URL.
+          askpass=$(mktemp)
+          trap 'rm -f "$askpass"' EXIT
+          cat > "$askpass" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' x-access-token ;;
+            *) printf '%s\n' "$WIKI_TOKEN" ;;
+          esac
+          ASKPASS
+          chmod 700 "$askpass"
+          export GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0
+          rm -rf .wiki
+          git -c credential.helper= -c core.askPass="$askpass" \
+              clone "https://github.com/${WIKI_REPO}" .wiki
+          cd .wiki
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          find . -maxdepth 1 -type f -name '*.md' -delete
+          tar -xf /tmp/wiki-artifact/wiki-pages.tar -C .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "wiki already matches docs/wiki — nothing to publish"
+            exit 0
+          fi
+          git commit -m "docs(wiki): publish ${PAGE_COUNT} pages from ${GITHUB_SHA}"
+          if ! git push origin HEAD; then
+            echo "::error::wiki push refused. Add a repository secret named REGALIA_WIKI_TOKEN (fine-grained PAT with Contents: Read and write on this repository), then re-run this job."
+            exit 1
+          fi
+          echo "published ${PAGE_COUNT} pages to https://github.com/${GITHUB_REPOSITORY}/wiki"

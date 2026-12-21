@@ -33,6 +33,7 @@ import android.content.Context;
 import android.util.Log;
 
 import java.io.File;
+import java.util.Locale;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.Set;
@@ -72,11 +73,19 @@ public class JsBridgeGateway {
     private static final Set<String> UCI_COMMAND_WHITELIST = new HashSet<>();
     static {
         UCI_COMMAND_WHITELIST.add("uci");
-        UCI_COMMAND_WHITELIST.add("isready");
-        UCI_COMMAND_WHITELIST.add("setoption");
+        // v1.2.4 round-117 (PR#68 Minor): "isready" is deliberately NOT
+        //   whitelisted for the JS bridge. sendToEngine() writes it without
+        //   registering a FIFO request, so its readyok would be consumed by
+        //   onEngineReadyOk() and prematurely confirm whatever barrier sits at the
+        //   head of the queue. Internal barriers call sendUciCommand("isready")
+        //   directly and are unaffected.
+        // v1.2.4 round-91 (P1-5): setoption / position / go have NO JS
+        //   caller (the only sendToEngine() call in the whole JS tree is
+        //   'stop'), and Java-internal engine commands reach
+        //   sendUciCommand directly without passing this gateway. Keeping
+        //   them only widened a JS-reachable attack surface (unbounded
+        //   'go infinite' search, engine-state rewrites).
         UCI_COMMAND_WHITELIST.add("ucinewgame");
-        UCI_COMMAND_WHITELIST.add("position");
-        UCI_COMMAND_WHITELIST.add("go");
         UCI_COMMAND_WHITELIST.add("stop");
         UCI_COMMAND_WHITELIST.add("ponderhit");
         // v1.2.4 round-84 (ROB-09): "quit" removed — see class comment above.
@@ -93,6 +102,47 @@ public class JsBridgeGateway {
     }
 
     /**
+     * v1.2.4 round-179 (A-01 / M-04): write-side sandbox gate.
+     *
+     * resolvePathInSandbox() admits EVERY subdirectory of filesDir and cacheDir —
+     * including the cached engine binary (filesDir/libstockfish.so) and the
+     * app's private storage roots. That is right for READS (the file browser
+     * and the settings importer read those), but a JS-reachable write primitive
+     * must not be able to overwrite executable payloads or arbitrary data
+     * directories. Writes are restricted to the dedicated export directory
+     * (FileIoHelper.getExportPath() = filesDir/export, the only JS write target)
+     * and never to a *.so file — the round-169 canonical-path hand-off is kept
+     * so an in-sandbox symlink cannot redirect the write.
+     *
+     * @param path 待写入的目标路径
+     * @return 规范化的可写路径；不在白名单内或为 .so 时返回 null
+     */
+    public String resolveWritablePathInSandbox(String path) {
+        String canonical = resolvePathInSandbox(path);
+        if (canonical == null) return null;
+        String lower = canonical.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".so")) return null;
+        try {
+            // v1.2.4 round-184 (F-12): getFilesDir() may be null — reject the write
+            //   instead of throwing an NPE into the bridge thread.
+            File baseFilesDir = context.getFilesDir();
+            if (baseFilesDir == null) return null;
+            File filesDir = baseFilesDir.getCanonicalFile();
+            File exportDir = new File(filesDir, "export").getCanonicalFile();
+            String exportPath = exportDir.getPath();
+            if (canonical.equals(exportPath)
+                    || canonical.startsWith(exportPath + File.separator)) {
+                return canonical;
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "Writable-path canonicalization failed", e); // mobsf-ignore: android_logging
+        } catch (SecurityException e) {
+            Log.w(TAG, "Writable-path security check failed", e); // mobsf-ignore: android_logging
+        }
+        return null;
+    }
+
+    /**
      * 验证路径是否在应用沙箱内（filesDir 或 cacheDir）。
      * 使用 getCanonicalFile() 解析符号链接，防止目录穿越攻击。
      *
@@ -100,29 +150,49 @@ public class JsBridgeGateway {
      * @return true 表示路径安全（在沙箱内）
      */
     public boolean isPathInSandbox(String path) {
-        if (path == null || path.isEmpty()) return false;
+        return resolvePathInSandbox(path) != null;
+    }
+
+    /**
+     * v1.2.4 round-169 (J63): the sandbox gate's canonical target.
+     *
+     * Returns the canonical path that PASSED the sandbox check, or null when the path is
+     * rejected (outside filesDir/cacheDir, non-canonicalizable, or denied). Callers that
+     * WRITE must use this returned target instead of their raw argument: an in-sandbox
+     * symlink (current.txt -> settings.txt) passes the canonical check, and an atomic
+     * rename on the raw path would then replace the LINK while the target kept its old
+     * content, reporting success for a file that never changed.
+     *
+     * @param path 待验证的路径
+     * @return 规范化的沙箱内路径；不在沙箱内或无法解析时返回 null
+     */
+    public String resolvePathInSandbox(String path) {
+        if (path == null || path.isEmpty()) return null;
         try {
+            // v1.2.4 round-184 (F-12): both roots are nullable; a null root simply
+            //   cannot contain the target, and when both are null the path is rejected.
+            File rawFilesDir = context.getFilesDir();
+            File rawCacheDir = context.getCacheDir();
+            if (rawFilesDir == null && rawCacheDir == null) return null;
             File target = new File(path).getCanonicalFile();
-            File filesDir = context.getFilesDir().getCanonicalFile();
-            File cacheDir = context.getCacheDir().getCanonicalFile();
             String targetPath = target.getPath();
-            String filesPath = filesDir.getPath();
-            String cachePath = cacheDir.getPath();
+            String filesPath = rawFilesDir != null ? rawFilesDir.getCanonicalFile().getPath() : null;
+            String cachePath = rawCacheDir != null ? rawCacheDir.getCanonicalFile().getPath() : null;
             // v1.2.1: 必须追加 File.separator 才允许 startsWith —— 否则
             //   /data/data/com.Regalia/files_evil/x 会通过 filesDir 检查
             //   （"files_evil".startsWith("files") == true），构成沙箱穿越。
             //   允许 equals(targetPath) 是因为 filesDir / cacheDir 自身合法。
-            boolean underFiles = targetPath.equals(filesPath)
-                    || targetPath.startsWith(filesPath + File.separator);
-            boolean underCache = targetPath.equals(cachePath)
-                    || targetPath.startsWith(cachePath + File.separator);
-            return underFiles || underCache;
+            boolean underFiles = filesPath != null && (targetPath.equals(filesPath)
+                    || targetPath.startsWith(filesPath + File.separator));
+            boolean underCache = cachePath != null && (targetPath.equals(cachePath)
+                    || targetPath.startsWith(cachePath + File.separator));
+            return (underFiles || underCache) ? targetPath : null;
         } catch (IOException e) {
             Log.w(TAG, "Path canonicalization failed: " + path, e); // mobsf-ignore: android_logging
-            return false;
+            return null;
         } catch (SecurityException e) {
             Log.w(TAG, "Security manager denied access: " + path, e); // mobsf-ignore: android_logging
-            return false;
+            return null;
         }
     }
 
@@ -207,7 +277,7 @@ public class JsBridgeGateway {
         // 提取第一个 token（命令名）
         int spaceIdx = trimmed.indexOf(' ');
         String cmdName = spaceIdx > 0 ? trimmed.substring(0, spaceIdx) : trimmed;
-        cmdName = cmdName.toLowerCase();
+        cmdName = cmdName.toLowerCase(Locale.ROOT);
         boolean allowed = UCI_COMMAND_WHITELIST.contains(cmdName);
         if (!allowed) {
             Log.w(TAG, "Blocked non-whitelisted UCI command: " + cmdName); // mobsf-ignore: android_logging
@@ -223,13 +293,15 @@ public class JsBridgeGateway {
     //   the point of use. Dead validators that suggest non-existent
     //   protection are worse than no validators at all.
 
-    /** 获取沙箱根目录（filesDir） */
+    /** 获取沙箱根目录（filesDir）；v1.2.4 round-184（F-12）：null 时回退 cacheDir */
     public File getSandboxRoot() {
-        return context.getFilesDir();
+        File files = context.getFilesDir();
+        return files != null ? files : context.getCacheDir();
     }
 
-    /** 获取缓存目录 */
+    /** 获取缓存目录；v1.2.4 round-184（F-12）：null 时回退 filesDir */
     public File getCacheRoot() {
-        return context.getCacheDir();
+        File cache = context.getCacheDir();
+        return cache != null ? cache : context.getFilesDir();
     }
 }

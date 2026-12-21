@@ -3,6 +3,1289 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-192（2026-12-22）— V-01 PGN 嵌套变例展开预算与导入提示（bundle 重建）
+
+> 基线 `upload@0482ea3`（round-191 测试批后的树）。实施 V-01：`tablebase.js:_parsePGNText` 的嵌套变例（RAV）扁平化由递归改为显式栈迭代，并在函数体内定义三项硬预算——深度 1000、复制 20,000 token、字符 200,000。每帧处理前先扣预算再分配（O(1) token 长度前缀和，不做嵌套切片），任一超限即整批清空 `variations`、保留完整主线并返回 `overBudget=true` 与一条诊断 warning。预算常量位于 `_parsePGNText` 函数体内，`_pgnWorkerSource()` 自动携带同一实现，同步/异步路径行为一致；`_parsePGN` 与 `_replayPGNText` 对外结果形状不变。
+>
+> 主线程新增 `_pgnNotifyRavOverBudget` 与 `_pgnRavOverBudgetPending`；`importPGN` 入口及多局分支均清理待处理标志，成功导入时多局提示优先，其次显示 5 秒中英双语 Toast `pgn_imported_variations_omitted`（“导入成功（变例过多或嵌套过深，已省略变例，仅保留主线）” / “Imported — variations omitted (too many or too deeply nested); main line kept”）。仅新增 Toast，不新增弹窗或权限，不改变现有返回键层级。
+>
+> 新增 `verifier/v13/round192-rav-budget-test.js`（74 条断言：A 恶意载荷、B 精确边界、C 合法语料冻结输出、D Worker 隔离同源、E 导入提示/多局优先/失败回滚、F 结果形状、G 512 KiB 主线无误报），接入 `round114-run-all.py`（**28 scripts / 1415 assertions**）与 `LIVE-MANIFEST.md`；旧实现红灯证据：d=1001/141/char=250000 均未置预算位，d=141 仍展开 10,152 token。
+>
+> 当前 `src/main/assets/chess.html`：**34,545 LF / 2,116,312 B** / SHA-256 `f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4`（`build-chess.py` 两次重建逐字节一致）；`stats.html` 保持 **7,825 LF / 415,052 B** 且与基线逐字节相同。中英文说明书新增真实 DOM 重拍的导入提示 Toast 图（32 图）与 round-192 更新日志（新→旧），README 目录树、PRIVACY、许可台账、wiki、PATCH-NOTES、worklog 同步。版本号保持 `1.2.4` / `10204`，权限、依赖与构建配置不变。
+
+## v1.2.4 round-189（2026-12-21）— 提交后正确性审计（bundle 重建）
+
+> 基线 `upload@7df41c6`（round-188 工作树）。修复 H-1 `_needsShredderFEN` 指定内车检查、H-2 统计页 `executeMove` 指定车优先易位权、M-1 开头标签扫描（含畸形带引号标签整体拒绝）、M-2 `StatsActivity.statsCancelPendingImports()` 中断后台 PGN 读线程；补充黑方/后翼对称测试与负例。round-188 历史构建与发布记录保持原值。
+>
+> 当前 `src/main/assets/chess.html`：**34,491 LF / 2,113,606 B** / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**7,825 LF / 415,052 B**。版本号保持 `1.2.4` / `10204`，不改签名配置、权限或构建依赖。
+
+## v1.2.4 round-188（2026-12-21）— 共享 Position Notation、可信构建与 unsigned release 验证（bundle 重建）
+
+> 基线 `upload@23a1742f2d48e8beeb27cf36639f9277133588ab`。本轮修复 F-01 Tablebase WDL 顶层/子局面视角、F-02/F-14 共享严格 Position Notation（主页面与统计页同一实现）、F-13 无 Variant 时从 FEN 推导 Chess960、F-04 统计页变例线性化、F-17 wiki 凭据隔离与 F-05 受信构建器；`StatsActivity` 改用与 `MainActivity` 一致的非 Fullscreen 主题；主页面与统计页共用 Evaluation Report，统计页新增「玩家评估」摘要；README 目录树、`.github/README.md`、BUILDING、PRIVACY、许可台账、wiki facts 与中英文说明书同步。
+>
+> 构建方式：`build-chess.py` 现在同时从 `chess.src/*.js` 生成 `chess.html`，并从 `stats.html.tpl` 注入 `position-notation.js` / `evaluation-report.js` 生成 `stats.html`；连续两次构建逐字节一致。CI 的 `bundle-harness.js` / `build-concurrency.py` 通过 `REGALIA_TRUSTED_BUILD_SCRIPT` 使用固定受信对象中的构建器，并通过 `REGALIA_SOURCE_ROOT` 读取候选源码；JS harness 禁用动态代码生成。`publish-wiki.yml` 拆分为 verify（只读）与 publish（固定 shell，不在 `.git/config` 保存 token）。
+>
+> 本地已用临时构建副本生成 unsigned release 验证包（82,190,132 B / SHA-256 `99cafe4c57d2a9703793838cf047e7a898498de005a6c03f41822b642d6142f5`；`assets/chess.html` 与最终 bundle 一致；zipalign OK；`apksigner` 报告未签名），并核对 Java/资源/R8/打包；但宿主安全策略阻止读取用户提供的 `apk key.zip` 内的 `.keystore`，因此**未产出 v1/v2/v3 签名 release APK**，签名材料未入库、未另造 key。版本号保持 `1.2.4` / `10204`。
+
+## v1.2.4 round-187（2026-12-21）— Chess960 X-FEN 易位权导入修复（bundle 重建，适配远端 f128785）
+
+> 将 round-187 修复重新基于 `upload@f128785`（含 round-186/186b）适配合并：仅将 X-FEN `K/Q/k/q` 最外侧车语义合入 `chess960.js`、`tablebase.js`（注释）与 `stats.html` 独立解析器，并保留 round-186/186b 的 `◒`、`WebViewHardening.java`、PGN 线性缓存及全部台账/计数。`K/Q/k/q` 现按 X-FEN 选择王翼/后翼**最外侧车**，而非固定 h/a 文件；显式文件字母仍指定确切车（含内侧车）；无对应车或车在王的错误侧时不虚构权利。修复前远端基线 `f128785` 复现 `round187-xfen-castling-test.js` 为 9 PASS / 7 FAIL（852/960 起始位置丢失易位权，真实 `O-O-O` PGN 被跳过）。
+>
+> 新增 `verifier/v13/round187-xfen-castling-test.js`（16 条断言：全部 960 起始位置在 KQkq 与 Shredder 两种写法下往返、混合 `KQhf`、多车最外侧 vs 显式内侧、错误侧/缺车负例、4 个真实 Chess960 PGN 的 O-O/O-O-O 导入，以及统计页解析器一致性），接入 `round114-run-all.py`（**22 scripts / 1236 assertions**）与 `LIVE-MANIFEST.md`。`chess.html` 两次构建逐字节一致：**34,311 LF / 2,108,123 B / SHA-256 `f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c`**。版本号保持 1.2.4 / 10204；不产 APK、不改 workflow、`build.gradle` 或版本属性。
+
+## v1.2.4 round-186b（2026-12-21）— M-1 stats 引号畸形标签线性化（bundle 不变）
+
+> 针对 round-186 完成度检查发现的唯一 P2 残留缺口：`stats.html:_slicePGNAtMove` 在首个带引号且扫描到 EOF 仍未闭合的畸形标签失败时，惰性构建 `Uint8Array` 引号前缀奇偶 + `Int32Array` `]` 位置索引；后续标签按起点前缀奇偶以均摊 O(1) 找首个未引用 `]`，保留旧扫描器逐起点引号语义。`'e4 ' + '[A " '.repeat(k)` 与 `'[A "\\ '` 变体从 96 KB 约 2.39s / 1.89s 降至约 12ms，4 MB 约 0.5s；未加引号失败仍保留 `noTagClose` 快速路径。
+>
+> 验证记录（2026-12-21 实跑）：`round186-pgn-linear-test.js` **26/26 PASS**（新增 P19–P25：引号状态语料、1200 例 malformed fuzz 差分、两种带尾随空格引号变形 12→96KB 线性/阈值与旧/新差分）；`round114-run-all.py` **21 scripts / 1220 PASS**；其余既有门禁同步复跑。`chess.html` 未重建，保持 **34,286 LF / 2,106,596 B / SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`**；版本号/Java/UI/Android/Manual 未改；未构建 APK、未运行 Android 真机；v11/v13 source-gate 与 integration 仍因缺固定基线 `f783179` 外部目录未独立复跑。交付为 round-186b 直推补丁包 + `upload.zip`。
+
+## v1.2.4 round-186 实施（2026-12-21）— 权限/难度回执、PGN 线性化、共享 WebView 加固与文档同步
+
+> 完整实施 round-186 规划（基线 `upload@aef310b`）：F-01/F-02 `EngineConfigHelper` 在 `forceFullStrength()` 两条 UCI 下发后于 `_engineOptionSendLock` 内失效难度镜像，三处去重早退补齐 `onGameDifficultyChanged` 回执且持久化失败不发回执；M-1 `_pgnGameResult`/`_slicePGNAtMove` 未闭合标签与引号扫描改为单调线性缓存并保留旧输出语义；UI-1 高对比度按钮改为 `◒` 并移入 `hdr-top-actions`（语言按钮左侧、共用 `hdr-btn-lg` 尺寸），统计页同步 `◒`；UI-2 摆棋易位/过路兵提示逐字明确 `🔁`/`⚡`；P3-1 新增 `WebViewHardening.java` 共享加固并让 `MainActivity`/`StatsActivity` 各调用一次；P3-2 `FileIoHelper.redactPathForLog()` 收敛日志路径；P3-3 `PgnCacheManager` 构造期缓存 `canonicalCacheDir` 并保留逃逸校验；P3-4 `FileIoHelper.listFiles()` 以规范绝对路径查询 MediaStore。
+>
+> 文档与台账：中英文手册更新标题栏/主工具栏/摆棋面板/统计页示意图、可访问性说明与「新→旧」更新日志；README/.github README 目录树、BUILDING、PRIVACY、LICENSES、PATCH-NOTES、worklog、许可台账与 wiki facts/ledger 同步。Java 文件数 20→21（新增 GPL v3 `WebViewHardening.java`，分类 7 AGPL / 14 GPL），Java 总行数 **22,558**。
+>
+> 当前 `src/main/assets/chess.html`：**34,286 LF / 2,106,596 B** / SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`（`python3 build-chess.py` 两次重建逐字节一致）。
+>
+> 验证记录（2026-12-21 实跑）：`round186-fix-contract-test.js` **34/34 PASS**（含真实 javac/JVM 探针）、`round186-pgn-linear-test.js` **19/19 PASS**；Chromium 三视口（360×800、800×360、465×1035）中英文 `◒`/语言按钮同排、不溢出、44px 触控目标、顶栏不横向滚动全部通过；`round182-a11y-contrast-test.js` **53/53 PASS**、`round184-fix-contract-test.js` **42/42 PASS**、`round185-fix-contract-test.js` **38/38 PASS**、`round115-run-all.py` **5 scripts / 199 PASS**、`round112-run-all.py` OK（8 checks）、`round116-run-all.py` **3 scripts / 37 PASS**、`round113-eval-contract-test.js` OK、`round114-run-all.py` **21 scripts / 1213 PASS assertions**、v13/v11 `source-gate.py` **40/40、27/27**、`source-checks.py` OK、`syntax-checks.py` OK、`wiki-facts.py`/`wiki-ledger.py` OK、`git diff --check` 干净。环境为 JDK 17 + Node 22 的 host-Java/静态/Chromium-DOM 验证；**未在本轮构建 release APK、未运行 Android 模拟器或真机**，Android 编译由 CI 兜底。
+
+## v1.2.4 round-186 前置测试批（2026-12-20）— 自动化测试缺口分析（仅补测试，bundle/APK 未变）
+
+> 仅新增/加强验证器行为与负例断言，不改生产代码、bundle、APK、版本号或 workflow：
+> `round112-pgn-rename-test.py` 56→68（`PgnCacheManager.cacheFile` 符号链接逃逸 + 名称边界，host-Java）、`round115-fileio-null-test.py` 候选夹具 14→16（`canonicalTarget` 相对路径拒写与 `..` 规范化，host-Java）、`atomic-file-store-test.py` 20→22（canonical 目标缺失段与符号链接语义，host-Java）、`round182-a11y-contrast-test.js` 44→47（真实 `toggleA11yContrast`+`_showStatsToast` 单例替换/双语/`role=status`，Node）。每处均先做守卫移除红灯验证再恢复绿灯。
+> 计数（2026-12-20 实跑）：`round114-run-all.py` **19 scripts / 1154 PASS**；`round115-run-all.py` **5 / 196**（本环境缺固定基线 `5d2fdce4…` 的子项 SKIP/exit 78，fileio 候选夹具单独复跑 16 PASS）；`round112-pgn-rename-test.py` **68/68**；`atomic-file-store-test.py` **22/22（96 concurrent writes）**；`round185-fix-contract-test.js` **38/38**；bundle 未变（34,254 LF / 2,104,905 B / SHA-256 `1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25`），9 处台账头与 wiki 门禁行数 fact 保持当前值；Chromium/真机/固定基线 A/B 子项未本地验证。
+
+## v1.2.4 round-188 源码与构建状态（2026-12-21）— Current source identity（unsigned 验证包；签名受阻）
+
+| 项目 | 当前值 |
+|---|---|
+| versionName / versionCode | `1.2.4` / `10204` |
+| ABI | `arm64-v8a` only（minSdk 23 / target & compileSdk 35 / NDK 27.2.12479018 / CMake 3.31.6） |
+| `src/main/assets/chess.html` | **34,481 LF / 2,112,746 B** / SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`（`build-chess.py` 两次重建逐字节一致） |
+| Stockfish engine | official `sf_19` `stockfish-android-arm64-universal`（`libstockfish.so`）— 100,695,968 B / SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| 签名 | release keystore（alias `regalia`），v1 + v2 + v3 三签；签名材料不入库 |
+| 16KB page size | 引擎二进制保持官方 `sf_19` 原字节、不重链接（4KB 对齐），16KB 设备不在支持范围（见 PRIVACY.md / Known-Issues） |
+| APK 内 native 库 | 恰好三个：`libstockfish.so`、`libengine_bridge.so`（本仓 `engine_jni.cpp` 构建）、`libc++_shared.so` |
+| 桥接 API 规模 | `@JavascriptInterface` 声明 **103** 个（唯一方法名 97）；`StockfishNative` **88** + `StatsActivity` **15** = 103（round-185 未改桥接签名） |
+| 本地构建工具链 | JDK 17（`/tmp/jdk17/jdk-17.0.21.1+2`）、Gradle wrapper 8.11.1、Android SDK platform 35 / build-tools 35.0.0、NDK 27.2.12479018、CMake 3.31.6、Node 24 |
+| 最近签名 APK | 仍为 `Regalia-v1.2.4-round185-release.apk`；round-188 只完成 unsigned release 验证包（签名被宿主安全策略阻止，见交付报告） |
+
+> round-188 改动 `chess.src` 的 tablebase/chess960/game-logic/ui 与新增 `position-notation.js`、`evaluation-report.js`，将 `stats.html` 改为 `stats.html.tpl` 生成物；`AndroidManifest.xml` 调整 StatsActivity 主题；workflow/verifier 与文档同步；新增 round188 五个回归脚本与真实 Lichess fixture。版本号保持 `1.2.4` / `10204`。
+
+> round-185（185-A–185-D）改动了 `src/main/assets/chess.src/game-logic.js`（Chess960 易位合法性调用收口）、`stats.html`（高对比度双语 Toast），并重建 `chess.html`；Java 侧改动 `AtomicFileStore.java`（单 `CharsetEncoder` 复用缓冲 + canonical 目标）、`PgnCacheManager.java`（canonical 缓存子路径校验）、`FileIoHelper.java`（`canonicalTarget`）、`MainActivity.java`（统计数据回传 PGN 改 Base64 + TextDecoder）；同步中英文手册、README 目录树、PRIVACY、许可台账、wiki facts 与 verifier 文档。版本号保持 `1.2.4` / `10204`，不修改 workflow、`build.gradle` 或版本属性。
+>
+> 验证记录（2026-12-20 实跑）：`round114-run-all.py` **19 scripts / 1151 PASS**（含新增 `round185-fix-contract-test.js` 38 条）；`round115-run-all.py` **5 scripts / 194 PASS**；`round112-run-all.py` OK（8 checks）；`round116-run-all.py` **3 scripts / 37 PASS**；v13/v11 `source-gate.py` **40/40、27/27**；v13/v11 `integration-tests.py` **20/20、19/19**；`source-checks.py` **28/28**；`atomic-file-store-test.py` **20/20（96 concurrent writes）**；`syntax-checks.py` OK（10 JS modules / 1 inline script / 42 Python files）；`wiki-facts.py` OK、`wiki-links.py` **19 pages / 140 links**、`wiki-ledger.py` OK（2104905 B / 34254 LF）；其余 workflow 门禁（eval/draw/RAV/PERFT/EP/MultiPV/NAG/deep-clone/o04/o07/round96/round113-workflow/round112-o03/batch/concurrency/negative/forbidden-suffix）全部 EXIT 0。
+> release APK：`Regalia-v1.2.4-round185-release.apk` — **82,065,335 B** / SHA-256 `2253ba5acd6f6bc7a238a32e68c9f049ed3c66c330cc966ea32ab3035f3cfcf2`；`apksigner verify --verbose --print-certs` 报告 v1=true、v2=true、v3=true、v3.1=false、v4=false，1 个 signer（CN=Regalia，RSA 4096），证书 SHA-256 `45:BC:6D:36:C9:FC:FF:8E:F9:E5:5F:51:0B:43:BC:E4:4C:B8:54:EA:4B:2F:23:5A:0F:49:55:DA:05:A8:D8:BC` 与上传 keystore 一致；`zipalign -c -P 16 -v 4` 成功；APK 内 `libstockfish.so` SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` 与官方 `sf_19` 输入逐字节一致；`aapt2 dump badging` 为 `com.Regalia` / versionName `1.2.4` / versionCode `10204` / minSdk 23 / targetSdk 35。
+
+## v1.2.4 round-184 当前发布身份（2026-12-20）— Current release identity
+
+| 项目 | 当前值 |
+|---|---|
+| versionName / versionCode | `1.2.4` / `10204` |
+| ABI | `arm64-v8a` only（minSdk 23 / target & compileSdk 35 / NDK 27.2.12479018 / CMake 3.31.6） |
+| `src/main/assets/chess.html` | **34,254 LF / 2,105,333 B** / SHA-256 `25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b`（round-184 未重建，沿用 round-182 值） |
+| Stockfish engine | official `sf_19` `stockfish-android-arm64-universal`（`libstockfish.so`）— 100,695,968 B / SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| 签名 | release keystore（alias `regalia`），v1 + v2 + v3 三签；签名材料不入库 |
+| 16KB page size | 引擎二进制保持官方 `sf_19` 原字节、不重链接（4KB 对齐），16KB 设备不在支持范围（见 PRIVACY.md / Known-Issues） |
+| APK 内 native 库 | 恰好三个：`libstockfish.so`、`libengine_bridge.so`（本仓 `engine_jni.cpp` 构建）、`libc++_shared.so` |
+| 桥接 API 规模 | `@JavascriptInterface` 声明 **103** 个（唯一方法名 97）；`StockfishNative` **88** + `StatsActivity` **15** = 103（round-184 移除 6 个零引用方法后由 109→103） |
+
+> round-184（184-A–184-F）只改动 Java 业务源与验证器/文档，未改 `chess.src/`、`build.gradle`、workflow 或版本号，`chess.html` 与签名/引擎身份均未改变。桥接 API 收敛：`StockfishNative` 移除全仓零引用的 `requestMultiPV`、`getMultiPVResult`、`isAutoConfig`、`deletePGNCache`、`getPGNCacheTags`、`setHapticEnabled`（以及只写缓存 `_lastMultiPVJson`），保留 `deletePGNCaches`、`setShowWDL`、`setLimitStrength`、`setElo` 等在用方法；`isAutoConfigEnabled` 是 JS 回调，不属于桥接方法。稳定性变更包括：持久化拒绝早退、难度去重、线程 `start()` 异常边界、设置导入 BOM 剥离、URL 日志脱敏、存储根 null 防护、强制 flush 不消费 token、`EngineService` 统一锁顺序与通知序号、`StatsActivity` `FORCE_DARK_OFF` 镜像、`HapticManager` Vibrator 缓存。
+>
+> 验证：`round114-run-all.py` 18 scripts / 1113 assertions（含新增 `round184-fix-contract-test.js` 42 条），`round115-run-all.py` 5 scripts / 194 PASS，`round112-run-all.py` 8 checks / 222 子检查，`round116-run-all.py` 3 scripts / 37 assertions，`source-checks.py` 28/28，`atomic-file-store-test.py` 20/20，`syntax-checks.py` OK，v13/v11 source-gate 40/40 与 27/27，integration 20/20 与 19/19，wiki-facts/wiki-links/wiki-ledger OK。环境为 JDK 17 + Node 24 的 host-Java/静态契约验证；本轮未运行 Android Gradle 编译、真机或 APK 构建（无 Android SDK/设备），故 Java 变更由源码契约断言与 CI 继续验证。
+
+## v1.2.4 round-183 当前发布身份（2026-12-20）— Current release identity
+
+| 项目 | 当前值 |
+|---|---|
+| versionName / versionCode | `1.2.4` / `10204` |
+| ABI | `arm64-v8a` only（minSdk 23 / target & compileSdk 35 / NDK 27.2.12479018 / CMake 3.31.6） |
+| `src/main/assets/chess.html` | **34,254 LF / 2,105,333 B** / SHA-256 `25253c956340f12a9b98a3da4606e83df6ad9534e574b1b681cacf3016bc659b`（`build-chess.py` 两次重建逐字节一致） |
+| Stockfish engine | official `sf_19` `stockfish-android-arm64-universal`（`libstockfish.so`）— 100,695,968 B / SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| 签名 | release keystore（alias `regalia`），v1 + v2 + v3 三签；签名材料不入库 |
+| 16KB page size | 引擎二进制保持官方 `sf_19` 原字节、不重链接（4KB 对齐），16KB 设备不在支持范围（见 PRIVACY.md / Known-Issues） |
+| APK 内 native 库 | 恰好三个：`libstockfish.so`、`libengine_bridge.so`（本仓 `engine_jni.cpp` 构建）、`libc++_shared.so` |
+
+> round-183（R2/P1/S2）只改动 `AtomicFileStore.java`、`PgnCacheManager.java` 与验证器/文档；`chess.html` 与签名/引擎身份均未改变，bundle 指纹沿用 round-182 值。`PgnCacheManager.save()`/`setTags()` 默认走两段式发布（锁外 prepare、锁内 commit），可用 `AtomicFileStore.setTwoPhasePublishEnabled(false)` 回退到锁内单次写路径。
+
+
+## v1.2.4 round-166 acceptance closeout (2026-12-17)
+
+This acceptance pass fixes the B19 guard-release edge and synchronises the
+documentation counters; it rebuilds the bundle because `ui.js` changed.
+`chess.html` is now **2,020,632 bytes / 32,741 LF**, SHA-256
+`96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057`
+(two consecutive `build-chess.py` runs are byte-identical). Both v11/v13 pins,
+the nine current-pointer/ledger headers and the wiki bundle facts moved in the
+same batch. Version stays 1.2.4 / 10204; no APK is built here.
+
+| check | current result |
+|---|---|
+| `syntax-checks.py` | `SYNTAX-V13 OK js_modules=10 inline_scripts=1 python_files=40` |
+| v11 source gate | `SOURCE-V11-GATE OK (27 checks)` |
+| v13 source gate | `SOURCE-V13-GATE OK (40 checks)` against the fixed external baseline `tree/` |
+| `round114-run-all.py` | 11 scripts / 626 assertions; Chromium opt-in 12 scripts / 650 assertions (24 checks) |
+| `round112` / `round115` / `round116` | 8 / 122 / 37 checks |
+
+Final closeout later on 2026-12-17 adds the B15 and B05a verifier assertions
+(no bundle input changes; `stats.html` is outside `chess.html`), bringing the
+counts to 626 / 650.
+
+Historical sections below keep the check counts measured at their own checkpoint
+(for example round-113's v13 gate was 38 checks and its `python_files=27`); do
+not rewrite them to today's numbers.
+
+## v1.2.4 round-120 verification checkpoint (2026-12-08)
+
+Round-120 is a self-correction round: it DOES rebuild the bundle.
+`chess.html` is now **1,746,488 bytes / 28,632 LF**, SHA-256
+`cc73a73f847a5d2dc77538c48a1bed027799ad4c57fea6ebb1449cb83da0637b`
+(two consecutive `build-chess.py` runs are byte-identical). Both v11/v13 pins,
+the seven `README.license` current-value pointers, `LICENSES/README.md` and the
+wiki fact markers moved in the same batch; versionCode 10204 / versionName
+`1.2.4`, arm64-v8a, SDK 35, Java 17, Gradle 8.11.1, AGP 8.7.3, NDK 27.2.12479018
+and the pinned Stockfish are unchanged. No new top-level verifier guard was
+added, so the battery stays at 32 checks and the workflows are unchanged.
+
+## v1.2.4 round-119 verification checkpoint (2026-12-08)
+
+Round-119 is a defect-closure round that touches **no `chess.src/` module**, so
+the bundle is NOT rebuilt: `chess.html` stays at **1,745,788 bytes / 28,621 LF**,
+SHA-256 `ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557`
+(two consecutive `build-chess.py` runs are byte-identical). v11/v13 pins, the
+seven `README.license` pointers, `LICENSES/README.md` and the wiki bundle fact
+markers are therefore unchanged; versionCode 10204 / versionName
+`1.2.4`, arm64-v8a, SDK 35, Java 17, Gradle 8.11.1, AGP 8.7.3, NDK 27.2.12479018
+and the pinned Stockfish are unchanged.
+
+No new top-level verifier guard was added, so the battery stays at 32 checks and
+`.github/workflows/unzip-folder-optimized.yml` is unchanged.
+
+## v1.2.4 round-118 verification checkpoint (2026-12-08)
+
+Round-118 is a defect-closure round that touches **no `chess.src/` module**, so
+the bundle is NOT rebuilt: `chess.html` stays at **1,745,788 bytes / 28,621 LF**,
+SHA-256 `ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557`.
+v11/v13 pins, the seven `README.license` pointers and the wiki fact markers are
+therefore unchanged; versionCode 10204 / versionName `1.2.4`, arm64-v8a, SDK 35,
+Java 17, Gradle 8.11.1, AGP 8.7.3, NDK 27.2.12479018 and the pinned Stockfish are
+unchanged.
+
+### Local verification prerequisites (round-118 additions)
+
+`round114-run-all.py` / `round115-run-all.py` / `round116-run-all.py` start
+`node` directly, and the round-115 sub-scripts read the fixed baseline object
+with `git show`. A shallow clone therefore fails with `FileNotFoundError` or
+exit code 78. Prepare the environment first:
+
+```bash
+# Node.js must be on PATH (the round-114/115/116 batteries spawn `node` directly)
+node --version
+# the round-115 A/B control needs this fixed baseline object
+git fetch --no-tags origin 5d2fdce4a12449397c58654e26110840ce1df01f
+export JAVA_HOME=/path/to/jdk17
+export PATH="$JAVA_HOME/bin:$PATH"
+python3 verifier/v13/round114-run-all.py
+```
+
+## v1.2.4 round-117 verification checkpoint (2026-12-07)
+
+Round-117 is a defect-closure round: it DOES rebuild the bundle.
+`chess.html` is now **1,745,788 bytes / 28,621 LF**, SHA-256
+`ca9a664ab60b83adb1e8f1677305373b9f47ab316f47d85bc08ea550df907557`
+(two consecutive `build-chess.py` runs are byte-identical). Both v11/v13 pins,
+the seven `README.license` current-value pointers and the wiki fact markers
+moved in the same batch; versionCode 10204 / versionName `1.2.4`, arm64-v8a,
+SDK 35, Java 17, Gradle 8.11.1, AGP 8.7.3, NDK 27.2.12479018 and the pinned
+Stockfish are unchanged.
+
+No new top-level verifier guard was added, so the battery stays at 32 checks and
+`.github/workflows/unzip-folder-optimized.yml` is unchanged; every new assertion
+lives in an already-live test.
+
+## v1.2.4 round-116 verification checkpoint (2026-12-07)
+
+Round-116 is a performance and maintenance round: it DOES rebuild the bundle.
+`chess.html` is now **1,743,856 bytes / 28,594 LF**, SHA-256
+`19cbbce2a13af132057b7dd605985c207db8451b2f3cb3b25159955895184f0d`
+(two consecutive `build-chess.py` runs are byte-identical). Both v11/v13 pins,
+the seven `README.license` current-value pointers and the wiki fact markers
+moved in the same batch; versionCode 10204 / versionName `1.2.4`, arm64-v8a,
+SDK 35, Java 17, Gradle 8.11.1, AGP 8.7.3, NDK 27.2.12479018 and the pinned
+Stockfish are unchanged.
+
+The new fail-closed runner is wired into `.github/workflows/unzip-folder-optimized.yml`
+as the 32nd top-level verifier guard:
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export PATH="$JAVA_HOME/bin:$PATH"
+python3 verifier/v13/round116-run-all.py
+```
+
+Measured locally: **3 scripts / 28 PASS assertions** (performance contracts,
+streaming eval-cache write, verifier manifest gate).
+
+### round-116 APK (2026-12-07)
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,785,722 bytes**, SHA-256
+`0f9b47a623c0cfcbc4179b5db8e8307bbb702ace9124d9cdf387283661521970`.
+
+Isolated `clean assembleRelease` from the round-116 source tree: `BUILD SUCCESSFUL
+in 6m 7s`, 54 actionable tasks (53 executed, 1 up-to-date). `apksigner`, the v11
+APK gate and the v13 APK gate all pass on those exact bytes: v1+v2+v3 true, one
+signer, certificate `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc`,
+`versionCode='10204'` / `versionName='1.2.4'`, minSdk 23, target/compile SDK 35,
+ABI `native-code: 'arm64-v8a'`, the eight baseline permissions, both signing
+blocks, 34 ZIP entries with CRC ok and no duplicates, `zipalign -c -P 16 -v 4` OK,
+the inner `chess.html` byte-identical to the round-116 source
+(1,743,856 B / `19cbbce2…`) and the fixed engine byte-identical
+(100,695,968 B / `ffd8fc20…`). The round-115 APK (`03672d1b…`) is NOT reused.
+
+HyperOS 3 remains a static statement only. The fixed Stockfish is still not fully
+16 KB-clean; it was not re-linked or modified.
+
+## v1.2.4 round-115 verification checkpoint (2026-12-07)
+
+Round-115 closes Java conditional risks only: no `chess.src/` change, no bundle
+rebuild and no pin advance. `chess.html` stays **1,739,845 bytes / 28,518 LF**,
+SHA-256 `12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a`;
+versionCode 10204 / versionName `1.2.4`, arm64-v8a, SDK 35, Java 17, Gradle
+8.11.1, AGP 8.7.3, NDK 27.2.12479018 and the pinned Stockfish are unchanged.
+
+The new fail-closed runner is wired into `.github/workflows/unzip-folder-optimized.yml`
+as the 31st top-level verifier guard:
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export PATH="$JAVA_HOME/bin:$PATH"
+python3 verifier/v13/round115-run-all.py
+```
+
+Measured locally: **5 scripts / 103 PASS assertions**. Every child runs the real
+production methods against host doubles plus an A/B control against the fixed
+pre-round-112 baseline (`REGALIA_R112_BASELINE`, overridable with
+`REGALIA_R115_BASELINE`); an unreadable baseline makes the child exit 78, which
+the runner treats as a failure.
+
+Round-115 changes the dex payload, so a release APK for this checkpoint must be
+rebuilt from this source; the delivered bytes are recorded below.
+
+### round-115 APK (2026-12-07)
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,782,483 bytes**, SHA-256
+`03672d1baf135475ac62b97ae03b322269e23bf0c88d81fd0c0e582fef6883e7`.
+
+Isolated `clean assembleRelease` from the round-115 source tree: Gradle 8.11.1,
+JDK 17, AGP 8.7.3, NDK 27.2.12479018, CMake 3.31.6, platform-35 and Build-Tools
+35.0.0 — `BUILD SUCCESSFUL in 5m 55s`, 54 actionable tasks (53 executed,
+1 up-to-date). The wrapper's own download failed on this host (TLS / socket
+reset), so the distribution was fetched separately and verified against the
+wrapper's pinned `distributionSha256Sum` (`f397b287…`) before the build; the
+wrapper then consumed that exact zip.
+
+`apksigner`, the v11 APK gate and the v13 APK gate all pass on those exact
+bytes: v1+v2+v3 true, one signer, certificate
+`45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` (RSA 4096),
+`versionCode='10204'` / `versionName='1.2.4'`, minSdk 23, target/compile SDK 35,
+ABI `native-code: 'arm64-v8a'`, the eight baseline permissions, both signing
+blocks (`0x7109871a` / `0xf05368c0`), 34 ZIP entries with CRC ok and no
+duplicates, `zipalign -c -P 16 -v 4` OK, the inner `chess.html` byte-identical
+to the source (1,739,845 B / `12374ec0…`) and the fixed engine byte-identical
+(100,695,968 B / `ffd8fc20…`). The two AGP JAR/v1 metadata warnings are retained,
+not hidden.
+
+HyperOS 3 remains a static statement only: no install, launch or runtime test was
+performed. The fixed Stockfish is still not fully 16 KB-clean (three `0x1000` and
+one `0x4000` PT_LOAD); it was not re-linked or modified.
+
+## v1.2.4 round-114 source and verification checkpoint (2026-12-06)
+
+Round-114 carries forward the Round-113 source remediation and closes the
+omissions exercised by the new fixed-baseline RED/current-GREEN contracts.
+VersionCode 10204 / versionName `1.2.4`, arm64-v8a, SDK 35, Java 17, Gradle
+8.11.1, AGP 8.7.3, NDK 27.2.12479018 and the pinned Stockfish remain unchanged.
+
+`chess.html` is generated only by `build-chess.py` from `chess.src/`. The current
+bundle is **1,739,845 bytes / 28,518 LF**, SHA-256
+`12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a`.
+Both v11/v13 source pins name this identity; the Round-113 pins below remain
+historical and no old APK is reused as evidence for this source checkpoint.
+
+The fail-closed aggregator is wired into `.github/workflows/unzip-folder-optimized.yml`
+as the 30th top-level verifier guard:
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export PATH="$JAVA_HOME/bin:$PATH"
+python3 verifier/v13/round114-run-all.py
+# Local-only browser addition (Playwright + /usr/bin/chromium):
+python3 verifier/v13/round114-run-all.py --include-chromium
+```
+
+Measured locally, default CI mode reports **11 scripts / 350 PASS assertions**;
+including Chromium reports **12 scripts / 367 assertions**. A child that is
+missing, prints zero assertions, exits 78, exits non-zero or times out fails the
+aggregate even if it also prints `PASS`; five aggregator positive/negative
+fixtures confirm this behavior. Inherited source, integration, Round-112/113,
+Java-host and bundle-determinism checks are recorded in `PATCH-NOTES.md` and
+`worklog.md`. Node VM, host-Java and Chromium results are not Android WebView,
+emulator, physical-device or GitHub Actions evidence.
+
+The new runtime coverage includes PGN Worker cancellation/timeout/error and
+exactly-once settlement, recovery schema v2 and legacy fallback, modal ownership
+and layered BACK, setup clock/repetition restoration, ECO transaction commit,
+engine readyok ownership, notification coalescing and bilingual picker/export
+receipts. The source patch excludes signing material, passwords, APK/AAB,
+native engines and build caches. A current signed release is documented only
+after its own build and v1/v2/v3 verification; without a physical HyperOS 3
+device, compatibility remains static rather than device-proven.
+
+### Signed release built from the Round-114 source checkpoint
+
+A fresh isolated `clean assembleRelease` was run from the current Round-114
+application sources; no old APK/AAB was reused. The fixed official Stockfish
+input was staged independently before the build. The Gradle child exited **0**
+with `BUILD SUCCESSFUL in 4m 55s` and **54 actionable tasks (53 executed, 1
+up-to-date)**. The actual build output and the stable local validation copy are
+byte-identical:
+
+- `Regalia-round114-release.apk`: **81,781,387 bytes**
+- SHA-256: `cbe11ab8b78586a8995089c7354588e4002e0333e37651c6cadb0589235c8116`
+
+The first wrapper attempt stopped before Gradle when the Gradle 8.11.1
+distribution download failed during TLS handshake. The distribution was then
+downloaded separately, checked against the wrapper-pinned SHA-256
+`f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6`, and the
+same isolated build command succeeded. After that success, the background
+wrapper exited 1 only while hashing a mount-side copy that returned an I/O
+error; this post-copy failure is retained in the evidence and is not described
+as a failed Gradle compilation. Acceptance below used the actual build output
+and its byte-identical stable local copy.
+
+| build / acceptance property | measured result |
+|---|---|
+| JDK | OpenJDK / javac 17.0.17 |
+| Gradle / Android Gradle Plugin | 8.11.1 / 8.7.3 |
+| Android SDK | platform 35; Build-Tools 35.0.0, plus AGP-provisioned 34.0.0 |
+| NDK / CMake | 27.2.12479018 / 3.31.6 |
+| package / version | `com.Regalia`; versionCode 10204; versionName `1.2.4` |
+| SDK / ABI | compileSdk 35; minSdk 23; targetSdk 35; `arm64-v8a` only |
+| launchable activity | `com.Regalia.MainActivity` |
+| `verifier/v11/verify-apk.py` | `APK-V11-GATE OK` on the same bytes |
+| `verifier/v13/verify-apk.py` | `APK-V13-GATE OK` on the same bytes |
+| signature / certificate | v1=v2=v3=true; one signer; certificate SHA-256 `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` |
+| manifest | existing eight permissions, including `INTERNET`; no debuggable application declaration |
+| embedded `chess.html` | 1,739,845 B / 28,518 LF / SHA-256 `12374ec04ce6e038d522f56404994269385ffc8779ed8b20c17b09cff79f030a`; byte-identical to current source |
+| embedded `stats.html` | 315,562 B / SHA-256 `299f2594c4d20f92681187ee110079d424f5c8acc45f06f94df2bdab9f14e590`; byte-identical to current source |
+| embedded Stockfish sf_19 | 100,695,968 B / SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8`; byte-identical to both the staged input and official archive member |
+| native payload | exactly `libstockfish.so`, `libengine_bridge.so`, `libc++_shared.so` under `lib/arm64-v8a/` |
+| APK ZIP / Signing Block | 34 entries; CRC OK; no duplicate or unsafe paths; v2 `0x7109871a` and v3 `0xf05368c0` present |
+| ZIP alignment | `zipalign -c -P 16 -v 4` completed successfully |
+
+Direct ELF64 inspection found all `PT_LOAD` offsets/virtual addresses congruent
+with their alignments. `libengine_bridge.so` has two loads at `0x4000` and
+`libc++_shared.so` has four at `0x4000`. The fixed official
+`libstockfish.so` retains three at `0x1000` and one at `0x4000`; it is therefore
+**not fully 16 KB-clean** and was not re-linked or otherwise altered.
+
+The build log retains the existing mirror, CMake and Java deprecation warnings
+(41 javac warnings); it is not warning-free. `apksigner` also retains the two
+existing warnings that AGP metadata entries are not protected by JAR/v1
+signing, while overall verification and whole-file v2/v3 verification pass.
+A scan of the filtered Gradle log found zero occurrences of either signing
+password value. Signing material was used only through the restricted local
+configuration and environment variables and is not part of any delivery.
+
+These are local build, host-tool and static-content results only. No GitHub
+Actions run, Android WebView runtime test, emulator test or physical-device
+test was executed. HyperOS 3 compatibility remains limited to static APK/ELF
+inspection; no installation, launch or full 16 KB-page compatibility claim is
+made.
+
+
+## v1.2.4 round-113 review-remediation source checkpoint (2026-12-06)
+
+This is a **source checkpoint**, not a claim that the complete review backlog is
+closed. VersionCode 10204 / versionName `1.2.4`, the arm64-v8a-only ABI,
+SDK/NDK/AGP and the pinned official Stockfish remain unchanged.
+
+The current authoritative web sources include the earlier White-POV evaluation
+contract plus dialog ownership/lifecycle guards, terminal-move and Back ordering
+fixes, bounded PGN-worker cancellation, SP-ID incremental input and recovery
+schema v2. Java, CI/workflow and verifier remediation is included in the same
+checkpoint. `chess.html` was regenerated from `chess.src/` by `build-chess.py`;
+it is **1,731,667 bytes / 28,332 LF**, SHA-256 `3d0ccead334c896a2495bf39a6cd8d4baa01a6d6ae3cad7df06615ef72e7a05a`.
+Both v11/v13 bundle pins name this identity.
+
+Local source-side checks measured for this checkpoint are recorded in
+`PATCH-NOTES.md` and `worklog.md`; they are not represented as GitHub Actions
+results. The local Android `lintDebug assembleDebug` invocation completed with exit 0,
+`BUILD SUCCESSFUL in 11m 18s`, and 48 actionable tasks (11 executed, 37
+up-to-date). Existing CMake deprecation warnings remain visible. This is a local
+Debug lint/build result only: it is not a signed release, a GitHub Actions run,
+or a physical-device test.
+
+### Release boundary — the APK below is historical
+
+The previously signed APK `801222bee1014e04eab549124db26408ba5761eadaa389a82deec68920f651cf` remains a valid historical build record,
+but it embeds the earlier eval-only bundle `2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf` (1,724,801 B / 28,199 LF).
+It does **not** contain the current source checkpoint above. No new signed
+release APK has been built for this checkpoint; rebuilding, v1/v2/v3 signature
+verification and device testing remain required before release.
+
+## v1.2.4 round-113 historical build notes (2026-12-06) — White-POV evaluation + Black-start statistics
+
+Fixed source HEAD is `a04b7c00269f8bcfffcfbca98719b1da85374465`. VersionCode
+10204 / versionName `1.2.4`, the arm64-v8a-only ABI, SDK/NDK/AGP and the pinned
+official Stockfish remain unchanged. This build implements the established
+round-113 scope only; R-24 (Statistics checkmates display and whether checks
+include mate) is not claimed as completed.
+
+### Source and regression state used for the build
+
+The authoritative changes are in `chess.src/ai-bridge.js`, `chess.src/ui.js` and
+`stats.html`; `chess.html` was regenerated twice with `build-chess.py` and the
+two outputs were byte-identical. The generated bundle is **1,724,801 bytes /
+28,199 LF**, SHA-256
+`2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf`.
+Both v11/v13 `source_archive.py` bundle pins and the nine current-pointer /
+license-ledger records name the same identity.
+
+| check | measured result |
+|---|---|
+| `round113-eval-contract-test.js` | `passed=33 total=33`; real production bundle + real `stats.html` inline script |
+| `round112-run-all.py` | `round112-run-all: OK (7 checks)` with JDK 17 on PATH |
+| `syntax-checks.py` | `SYNTAX-V13 OK js_modules=10 inline_scripts=1 python_files=27` |
+| `stats.html` inline JavaScript | `node --check` PASS |
+| v11 source gate | `SOURCE-V11-GATE OK (27 checks)`; fixed historical objects supplied through a separate read-only alternate object directory |
+| v13 source gate | `SOURCE-V13-GATE OK (38 checks)` against the fixed external baseline `tree/` |
+| bilingual manuals | 26 images per language; all 52 images strict-Base64/PIL checked, byte-identical to current disk captures and decoded in Chromium; zero external images and zero `pageerror` |
+
+The first v13 invocation pointed at the fixed baseline's parent directory and
+was correctly rejected by its complete-tree digest check. Pointing the same
+unmodified gate at the baseline's actual `tree/` directory produced the 38/38
+result above. No baseline, scope rule or gate was relaxed.
+
+### Release APK built from this historical checkpoint
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,770,326 bytes**, SHA-256
+`801222bee1014e04eab549124db26408ba5761eadaa389a82deec68920f651cf`.
+This was the final delivery rebuild from the application source at that checkpoint after
+the earlier temporary APK became unavailable; it supersedes the earlier local
+APK identity and no old output APK was reused.
+
+The release was built with `clean assembleRelease`, using the uploaded signing
+identity through environment variables. No keystore, password, signing-info file
+or secret-bearing log belongs in the repository or a delivery source archive.
+The local build log contains no occurrence of either signing password value.
+
+| property | measured value |
+|---|---|
+| JDK | OpenJDK 17.0.17 |
+| Gradle / Android Gradle Plugin | 8.11.1 / 8.7.3 |
+| Android SDK | platform 35; Build-Tools 34.0.0 and 35.0.0 |
+| NDK / CMake | 27.2.12479018 / 3.31.6 |
+| successful Gradle invocation | exit 0; `BUILD SUCCESSFUL in 1m 44s`; 54 actionable tasks (54 executed) |
+| package / version | `com.Regalia`; versionCode 10204; versionName `1.2.4` |
+| SDK / ABI | minSdk 23; targetSdk 35; compileSdk 35; `arm64-v8a` only |
+| launchable activity | `com.Regalia.MainActivity` |
+
+The final build log retains the existing manifest, CMake and Java deprecation
+warnings (including javac's summary of 41 warnings); it is not described as
+warning-free. None was handled by changing project build files. `apksigner`
+separately retains its two existing AGP metadata warnings listed below.
+
+### APK verification measured on the delivered bytes
+
+| check | result |
+|---|---|
+| `verifier/v11/verify-apk.py` | `APK-V11-GATE OK` |
+| `verifier/v13/verify-apk.py` | `APK-V13-GATE OK` |
+| APK Signature Scheme | v1=true, v2=true, v3=true; one signer; v3.1/v4/SourceStamp=false (not requested) |
+| signing certificate SHA-256 | `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` |
+| embedded bundle | 1,724,801 B; 28,199 LF; SHA-256 `2a16ffc4fbf2f7a7e6cfe81557e0f84893336565bbb13ff0e62ccf94665370bf`, byte-identical to `src/main/assets/chess.html` |
+| embedded Statistics page | byte-identical to `src/main/assets/stats.html` |
+| Stockfish sf_19 | 100,695,968 B; SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8`, byte-identical to the fixed build input |
+| native payload | exactly `libstockfish.so`, `libengine_bridge.so`, `libc++_shared.so` under `lib/arm64-v8a/` |
+| APK ZIP structure | 34 entries; CRC OK; zero duplicate entries; v2 block `0x7109871a`; v3 block `0xf05368c0` |
+| manifest permissions | the existing eight permissions, including `INTERNET`; no permission change |
+
+`apksigner` also reports that the two AGP metadata entries
+`META-INF/com/android/build/gradle/app-metadata.properties` and
+`META-INF/version-control-info.textproto` are not protected by JAR/v1 signing.
+This warning is retained rather than hidden. Overall APK verification and the
+whole-file v2/v3 signature checks pass.
+
+### HyperOS 3 / 16 KB-page boundary — static only
+
+Both APK gates print `HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test was
+performed`. No physical Xiaomi HyperOS 3 installation, launch or runtime test was
+available, so none is claimed. Direct ELF64 `PT_LOAD` inspection of the actual
+APK members confirms that `libengine_bridge.so` (2 × `0x4000`) and
+`libc++_shared.so` (4 × `0x4000`) are 16 KB-clean, while the pinned official
+`libstockfish.so` retains three `PT_LOAD` segments at `0x1000` and one at
+`0x4000`. It is therefore **not fully 16 KB-clean**. Re-linking it would change
+its required byte identity and was not done. This APK must not be described as
+fully 16 KB-page compatible or as HyperOS 3 device-verified.
+
+round-124 (2026-12-09) measurement of the pinned `libstockfish.so` (SHA-256
+`ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8`, 100,695,968 B,
+byte-identical to the official `sf_19` archive member): two of its `PT_LOAD`
+segments are not congruent modulo 16384 (`p_vaddr - p_offset` leaves 4096 and
+8192), so the binary cannot be mapped on a 16 KB-page device and the engine will
+not start there. Decision (round-124): keep the pinned official binary, treat
+16 KB-page devices as unsupported and do not publish on Google Play.
+
+No Toast or dialog was added: the evaluation-contract repair established no
+concrete missing-feedback case, so there is no new bilingual UI or Android BACK
+behavior to validate. No push, merge, release or PR modification was performed.
+
+## v1.2.4 documentation/release-material sync (2026-12-06) — based on round-112
+
+This delivery synchronizes documentation, license ledgers and release material on
+fixed source HEAD `a04b7c00269f8bcfffcfbca98719b1da85374465`. It does **not**
+implement the separately planned round-113 product changes. No `chess.src/`,
+Java, C++, workflow or build-configuration file changed; versionCode 10204 /
+versionName `1.2.4` and the arm64-v8a-only ABI remain unchanged. Because the
+authoritative web sources did not change, `chess.html` was not regenerated.
+
+### Release APK built from the current source
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,767,415 bytes**, SHA-256
+`fb241187d8cb4e61730c940edeb3eb2afa8f852c2ad866227edbf750f36acf76`.
+
+The release was built with `clean assembleRelease`, using the uploaded signing
+identity through environment variables. No keystore, password, signing-info file
+or secret-bearing log belongs in the repository or a delivery source archive.
+
+| property | measured value |
+|---|---|
+| JDK | OpenJDK 17.0.17 |
+| Gradle / Android Gradle Plugin | 8.11.1 / 8.7.3 |
+| Android SDK | platform 35; Build-Tools 34.0.0 and 35.0.0 |
+| NDK / CMake | 27.2.12479018 / 3.31.6 |
+| successful Gradle invocation | exit 0; `BUILD SUCCESSFUL in 1m 53s`; 54 actionable tasks (45 executed, 9 from cache) |
+| package / version | `com.Regalia`; versionCode 10204; versionName `1.2.4` |
+| SDK / ABI | minSdk 23; targetSdk 35; compileSdk 35; `arm64-v8a` only |
+| launchable activity | `com.Regalia.MainActivity` |
+
+The successful build was the **third** invocation. The first stopped because
+Build-Tools 34.0.0 was absent; the second stopped because the SDK's CMake 3.31.6
+directory was incomplete. Both were environment failures, corrected by
+installing/completing the pinned tools without changing project build files.
+The successful log retains 41 pre-existing Java deprecation warnings and the
+existing `extractNativeLibs` recommendation; neither is presented as a new
+product defect or as a warning-free build.
+
+### APK verification measured on the delivered bytes
+
+| check | result |
+|---|---|
+| `verifier/v11/verify-apk.py` | `APK-V11-GATE OK` |
+| `verifier/v13/verify-apk.py` | `APK-V13-GATE OK` |
+| APK Signature Scheme | v1=true, v2=true, v3=true; one signer; v3.1/v4/SourceStamp=false (not requested) |
+| signing certificate SHA-256 | `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` |
+| embedded bundle | 1,724,119 B; 28,176 LF; SHA-256 `220e9cc4d6fc2e094ca045120507f41d245a298cbedf8071f0e2d103f592964c`, byte-identical to `src/main/assets/chess.html` |
+| Stockfish sf_19 | 100,695,968 B; SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| native payload | exactly `libstockfish.so`, `libengine_bridge.so`, `libc++_shared.so` under `lib/arm64-v8a/` |
+| APK ZIP structure | 34 entries; CRC OK; zero duplicate entries; v2 block `0x7109871a`; v3 block `0xf05368c0` |
+| manifest permissions | the existing eight permissions, including `INTERNET`; no permission change |
+| round-112 regression runner | `round112-run-all: OK (7 checks)` after placing the JDK 17 `javac` on PATH |
+| v11 source gate | `SOURCE-V11-GATE OK (27 checks)`; fixed historical objects supplied through a separate read-only alternate object directory |
+| v13 source gate | `SOURCE-V13-GATE OK (38 checks)` against the fixed external baseline; local SDK configuration was kept outside the source tree |
+
+`apksigner` also reports that the two AGP metadata entries
+`META-INF/com/android/build/gradle/app-metadata.properties` and
+`META-INF/version-control-info.textproto` are not protected by JAR/v1 signing.
+This warning is retained rather than hidden. Overall APK verification and the
+whole-file v2/v3 signature checks pass.
+
+### HyperOS 3 / 16 KB-page boundary — static only
+
+Both APK gates print `HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test was
+performed`. No physical Xiaomi HyperOS 3 installation, launch or runtime test was
+available, so none is claimed. The round-100 ELF measurements below still apply:
+`libengine_bridge.so` and `libc++_shared.so` are 16 KB-clean, while the pinned
+official `libstockfish.so` retains three `PT_LOAD` segments at `0x1000` and one at
+`0x4000`. It is therefore **not fully 16 KB-clean**. Re-linking it would change
+its required byte identity and was not done. This APK must not be described as
+fully 16 KB-page compatible or as HyperOS 3 device-verified.
+
+round-124 (2026-12-09): the pinned `libstockfish.so` was measured again — two
+`PT_LOAD` segments are not congruent modulo 16384, so it cannot be mapped on a
+16 KB-page device. 16 KB-page devices are unsupported and the project is not
+published on Google Play.
+
+## v1.2.4 round-106 build notes (2026-12-04) — dialog structure fix + APK rebuild
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-106 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### APK rebuilt and re-verified
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,713,683 bytes**, SHA-256
+`773818c5405c28375141cb6fbdc25c3a50f411b152efe8ba16bd7f9f9022a39e`.
+
+`verifier/v11/verify-apk.py` and `verifier/v13/verify-apk.py` both report
+`APK-V11-GATE OK` / `APK-V13-GATE OK` on the **actual delivered bytes** —
+release build, **v1+v2+v3** signatures, certificate `45bc6d36…`,
+`versionCode='10204'` / `versionName='1.2.4'`, `sdkVersion:'23'` /
+`targetSdkVersion:'35'` / `compileSdkVersion:'35'`, ABI
+(`native-code: 'arm64-v8a'`), the **eight** baseline permissions, signing
+blocks, the **current bundle** and the **exact engine**.
+
+| property | value |
+|---|---|
+| `engine_bytes` | 100,695,968 |
+| `engine_sha256` | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| `bundle_bytes` | 1,671,018 |
+| `bundle_sha256` | `511b8430084066ca3463e0ee0156657615b2f4fc6279768c0f927e3b5d9aeae4` |
+| `native_libraries` | `libc++_shared.so`, `libengine_bridge.so`, `libstockfish.so` |
+| `zip_entries` | 34, `crc_ok=true`, `duplicate_entries=0` |
+
+**Build ORDER matters.** The APK was rebuilt **after** the v11/v13
+`BUNDLE_SHA256` advance to `511b8430…`.
+
+**Build environment**: `GRADLE_USER_HOME=/workspace/round100/gradle-home`, JDK
+17.0.2, SDK `platforms;android-35` / `build-tools;35.0.0`, NDK 27.2.12479018,
+CMake 3.31.6. `BUILD SUCCESSFUL in 1m`, gradle exit code 0, 51 actionable tasks
+(8 executed, 43 up-to-date). **No Java source changed in round-106**, so the
+`javac` compile-check was not re-run.
+
+### T-106-01 — the New Game dialog over-closed `.dlg-content` (Redmi K Pad)
+
+Found from two real-device screenshots (landscape 3008×1880 / portrait
+1880×3008). **Pre-existing defect, NOT introduced by round-105** — the round-105
+baseline has the identical per-line div counts.
+
+`_renderNewGameDialog`'s AI-opening-book section closed its `.dlg-sec`, THEN
+emitted the `eco_book_desc` note, THEN closed once more. The stray closing tag
+closed `.dlg-content` early, so `.dlg-btns` escaped `.dlg` and became its flex
+**sibling** inside `.dov` (which is `display:flex; justify-content:center`).
+
+Observed on the device:
+
+- **Landscape** — Cancel / Start rendered **beside** the card instead of inside
+  it; the card sat off-centre; the bottom content was clipped by the base
+  `max-height:85vh` (`自由开局` cut off).
+- **Portrait** — `.dlg` lost its `flex-direction:column` fullscreen layout (the
+  `.dlg:not([style*="max-width"]) > .dlg-content` / `> .dlg-btns` rules are
+  direct-child selectors), so the `eco_book_desc` line became a bare flex item of
+  `.dlg`, got squeezed, and was **sliced horizontally** — only the top half of
+  the glyphs was visible.
+
+Fix: delete the stray closing tag (5 characters). The note now sits inside
+`.dlg-sec` and the section closes exactly once.
+
+**Structural assertion, before → after** (measured on the BUILT bundle, not just
+the source):
+
+| measure | round-105 | round-106 |
+|---|---|---|
+| `.dlg-btns` depth inside `.dov` | **2** (escaped `.dlg`) | **3** (`.dov > .dlg > .dlg-btns`) |
+| `_renderNewGameDialog` div depth | **−1** | **0** |
+
+### Round-106 local verification (measured in this round)
+
+| check | result |
+|---|---|
+| `build-chess.py` determinism | two consecutive rebuilds **byte-identical** |
+| bundle identity | 27,131 LF / 1,671,018 B / `511b8430…`, equal to **both** pins |
+| `node --check`, 10 `chess.src` modules | 10/10 pass |
+| `draw-claim-scope-test.js` | `passed=10 total=10` |
+| `eval-persistence-test.js` | `passed=19 total=19` |
+| `rav-flatten-diff.js` | `passed=11 total=11` |
+| `rav-dedup-test.js` | `passed=11 total=11` |
+| `perft-test.js` | `passed=23 total=23` |
+| `archive-scan-lzma-test.py` | `passed=7 total=7` |
+| APK six-fold check | v11 + v13 both `OK` on the delivered bytes |
+
+### A long-standing open item is now closed
+
+The `开始游戏 ♟` button's `♟` **does render on a real device** — visible in both
+the landscape and the portrait Redmi K Pad screenshots. The "`♟️` rendering has
+no physical-device verification" caveat carried since round-103 is therefore
+resolved. (This round changed no glyph; the screenshots simply provide the
+verification that was missing.)
+
+**Not claimed here.** The v11 27/27 and v13 38/38 source gates need the fixed
+baseline tree `f78317919818a02c1fa169a99b85cad6ebf8a1fe`, which is not
+available locally — they remain CI work. `HYPEROS3-STATIC-ONLY` still prints, so
+the 16 KB-page statement remains **static**. The two `source_archive.py` pin
+advances must be **direct-pushed** before `upload.zip` is uploaded.
+
+## v1.2.4 round-105 build notes (2026-12-04) — 11-item remediation + APK rebuild
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-105 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### APK rebuilt and re-verified
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,711,756 bytes**, SHA-256
+`376e638c8c0dfe47bfdc8a7464b821d58f74c528251341978e198ae5235fcacd`.
+
+`verifier/v11/verify-apk.py` and `verifier/v13/verify-apk.py` both report
+`APK-V11-GATE OK` / `APK-V13-GATE OK` on the **actual delivered bytes** —
+release build, **v1+v2+v3** signatures (v3.1 / v4 / SourceStamp: false),
+certificate `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc`,
+`versionCode='10204'` / `versionName='1.2.4'`, `sdkVersion:'23'` /
+`targetSdkVersion:'35'` / `compileSdkVersion='35'`, ABI
+(`native-code: 'arm64-v8a'`), the **eight** baseline permissions, signing
+blocks, the **current bundle** and the **exact engine**.
+
+| property | value |
+|---|---|
+| `engine_bytes` | 100,695,968 |
+| `engine_sha256` | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| `bundle_bytes` | 1,670,453 |
+| `bundle_sha256` | `ce6514d0e3952d7a25c9aa8cd3ab80c2d63fba74b5966c4d424c94fcecca9d47` |
+| `native_libraries` | `libc++_shared.so`, `libengine_bridge.so`, `libstockfish.so` |
+| `zip_entries` | 34, `crc_ok=true`, `duplicate_entries=0` |
+| signing blocks | `0x7109871a` (v2), `0xf05368c0` (v3), `0x42726577`, `0x504b4453` |
+
+`bundle_sha256` is the **round-105** bundle, which proves the round-105
+`chess.src/` changes actually reached the APK (the round-100 T-44 assertion in
+`build-chess.py` guards the module list, this guards the bytes).
+
+**Build ORDER matters — the round-103 lesson, applied again.** The APK was
+rebuilt **after** the v11/v13 `BUNDLE_SHA256` advance to `ce6514d0…`.
+
+Both gates also print `HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test
+was performed` — the 16 KB-page statement further down this file therefore
+remains **static**; `libstockfish.so` is still the official prebuilt asset and
+deliberately untouched.
+
+**Build environment**: `GRADLE_USER_HOME=/workspace/round100/gradle-home` (the
+round-100 dependency cache; `/root/.gradle` no longer exists in this
+environment). JDK 17.0.2, SDK `platforms;android-35` / `build-tools;35.0.0`, NDK
+27.2.12479018, CMake 3.31.6. `BUILD SUCCESSFUL`, gradle exit code 0, **23**
+`javac` deprecation warnings, all pre-existing. The Java sources were
+additionally compile-checked with `javac` + `android.jar` + `BuildConfig`/`R`
+stubs (**22 sources → 106 classes, 0 errors**; the stub `R` carries fewer inner
+classes than the AGP-generated one, hence 106 rather than the round-104 figure).
+
+### Round-105 local verification (measured in this round, not inherited)
+
+| check | result |
+|---|---|
+| `build-chess.py` determinism | two consecutive rebuilds **byte-identical** |
+| bundle identity | 27,124 LF / 1,670,453 B / `ce6514d0…`, equal to **both** the v11 and v13 pins |
+| `node --check`, 10 `chess.src` modules | 10/10 pass |
+| `node --check`, `stats.html` inline script (283,760 chars) | exit 0 |
+| `javac` + `android.jar` + stubs | 22 sources → 106 classes, 0 errors |
+| `draw-claim-scope-test.js` | `passed=10 total=10` |
+| `eval-persistence-test.js` | `passed=19 total=19` |
+| `rav-flatten-diff.js` | `passed=11 total=11` |
+| `rav-dedup-test.js` | `passed=11 total=11` |
+| `perft-test.js` | `passed=23 total=23` |
+| `archive-scan-lzma-test.py` | `passed=7 total=7` |
+| APK six-fold check | v11 + v13 both `OK` on the delivered bytes |
+
+### Two of round-105's six CodeRabbit findings were round-104 regressions
+
+Recorded here because it changes how the round should be read:
+
+- **T-105-01 (Major)** — round-104's T-104-04 fixed "the AI stalls after a failed
+  PGN import" by re-dispatching `doAIMove()`, but the pre-import **tablebase
+  probe** stayed in flight and its callback fell through to
+  `_requestStockfishMove()`, which does NOT check the side to move. With the ECO
+  book enabled that could play an opening move **for the player**.
+- **T-105-02** — round-104's T-104-08 moved the gameplay-option restore out of
+  the `if (_armDiscard)` branch to close a both-paths-missed hole, which made the
+  restore reachable on a path where a batch begin can interleave and have its
+  eval options overwritten.
+
+**Not claimed here.** The v11 27/27 and v13 38/38 source gates need the fixed
+baseline tree `f78317919818a02c1fa169a99b85cad6ebf8a1fe`, which is not
+available locally — they remain CI work. `♟️` rendering still has **no**
+physical-device verification. The two `source_archive.py` pin advances must be
+**direct-pushed** (the upload channel structurally skips `verifier/v11/` and
+`verifier/v13/`); uploading `upload.zip` before that push makes the gate compare
+the OLD pin against the NEW bundle and go red.
+
+## v1.2.4 round-104 build notes (2026-12-04) — 21-item remediation + APK rebuild
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-104 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### APK rebuilt and re-verified
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,707,502 bytes**, SHA-256
+`165da3769a5f0ab0a75638ce3209053528bd05201aec32691b4d7dd31ac04f8c`.
+
+`verifier/v11/verify-apk.py` and `verifier/v13/verify-apk.py` both report
+`APK-V11-GATE OK` / `APK-V13-GATE OK` on the **actual delivered bytes** —
+release build, **v1+v2+v3** signatures (v3.1 / v4 / SourceStamp: false),
+certificate `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc`,
+`versionCode='10204'` / `versionName='1.2.4'`, `sdkVersion:'23'` /
+`targetSdkVersion:'35'` / `compileSdkVersion='35'`, ABI
+(`native-code: 'arm64-v8a'`), the **eight** baseline permissions, signing
+blocks, the **current bundle** and the **exact engine**.
+
+| property | value |
+|---|---|
+| `engine_bytes` | 100,695,968 |
+| `engine_sha256` | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| `bundle_bytes` | 1,668,520 |
+| `bundle_sha256` | `042c9528fde2d6753589b9348628a1e0c2430e575a44c1f02639130de4acf63b` |
+| `native_libraries` | `libc++_shared.so`, `libengine_bridge.so`, `libstockfish.so` |
+| `zip_entries` | 34, `crc_ok=true`, `duplicate_entries=0` |
+| signing blocks | `0x7109871a` (v2), `0xf05368c0` (v3), `0x42726577`, `0x504b4453` |
+
+`bundle_sha256` is the **round-104** bundle, which proves the round-104
+`chess.src/` changes actually reached the APK (the round-100 T-44 assertion in
+`build-chess.py` guards the module list, this guards the bytes).
+
+**Build ORDER matters — the round-103 lesson, applied.** The APK was rebuilt
+**after** the v11/v13 `BUNDLE_SHA256` advance to `042c9528…`. A rebuild taken
+before the advance yields an APK whose embedded bundle fails the gate's
+"current bundle" comparison against the advanced pin; round-103 hit exactly
+that and had to rebuild a second time.
+
+Both gates also print `HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test
+was performed` — the 16 KB-page statement further down this file therefore
+remains **static**; `libstockfish.so` is still the official prebuilt asset and
+deliberately untouched (its `PT_LOAD` segments are not 16 KB-clean and
+re-linking would break the engine byte-pin).
+
+**Build environment**: `GRADLE_USER_HOME=/workspace/round100/gradle-home` — the
+round-100 dependency cache. (The round-103 note above names `/root/.gradle`,
+which no longer exists in this environment; the cache lives at the path named
+here.) JDK 17.0.2, SDK `platforms;android-35` / `build-tools;35.0.0`, NDK
+27.2.12479018, CMake 3.31.6. `BUILD SUCCESSFUL in 2m 53s` — 51 actionable
+tasks (14 executed, 37 up-to-date), **23** `javac` deprecation warnings, all
+pre-existing. The Java sources were additionally compile-checked with `javac` +
+`android.jar` + `BuildConfig`/`R` stubs (**22 sources → 108 classes, 0
+errors**).
+
+### Round-104 local verification (measured in this round, not inherited)
+
+| check | result |
+|---|---|
+| `build-chess.py` determinism | two consecutive rebuilds **byte-identical**, and identical to the pre-rebuild file |
+| bundle identity | 27,090 LF / 1,668,520 B / `042c9528…`, equal to **both** the v11 and v13 pins |
+| `node --check`, 10 `chess.src` modules | 10/10 pass |
+| `node --check`, bundle inline script (25,790 lines) | exit 0 |
+| `javac` + `android.jar` + stubs | 22 sources → 108 classes, 0 errors |
+| `draw-claim-scope-test.js` | `passed=10 total=10` |
+| `eval-persistence-test.js` | `passed=19 total=19` |
+| `rav-flatten-diff.js` | `passed=11 total=11` |
+| `rav-dedup-test.js` | `passed=11 total=11` |
+| `perft-test.js` | `passed=23 total=23` |
+| `archive-scan-lzma-test.py` | `passed=7 total=7` |
+| `extractPvMoves` old-vs-new differential | **568,457 cases, 0 mismatches** |
+| APK six-fold check | v11 + v13 both `OK` on the delivered bytes |
+
+**Not claimed here.** The v11 27/27 and v13 38/38 source gates need the fixed
+baseline tree `f78317919818a02c1fa169a99b85cad6ebf8a1fe`, which is not
+available locally — they remain CI work. `♟️` rendering still has **no**
+physical-device verification. The two `source_archive.py` pin advances must be
+**direct-pushed** (the upload channel structurally skips `verifier/v11/` and
+`verifier/v13/`); uploading `upload.zip` before that push makes the gate
+compare the OLD pin against the NEW bundle and go red.
+
+## v1.2.4 round-103 build notes (2026-12-04) — 31-item remediation + APK rebuild
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-103 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### APK rebuilt and re-verified (D-103-01)
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,701,736 bytes**, SHA-256
+`107f90095960b145795043b271e8a4238f26728543a4db766e69984052fe0a89`.
+
+`verifier/v11/verify-apk.py` and `verifier/v13/verify-apk.py` both report
+`APK-V11-GATE OK` / `APK-V13-GATE OK` on the **actual delivered bytes** —
+release build, **v1+v2+v3** signatures, certificate `45bc6d36…`, version, SDK,
+ABI (`native-code: 'arm64-v8a'`), baseline permissions, signing blocks, the
+**current bundle** and the **exact engine**.
+
+| property | value |
+|---|---|
+| `engine_bytes` | 100,695,968 |
+| `engine_sha256` | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| `bundle_bytes` | 1,662,396 |
+| `bundle_sha256` | `2eb03b1c8bd3a5ca34dae3f8cf1794deb2711addcf1e0e46e1d72acc35290889` |
+| `native_libraries` | `libc++_shared.so`, `libengine_bridge.so`, `libstockfish.so` |
+| `zip_entries` | 34, `crc_ok=true`, `duplicate_entries=0` |
+| signing blocks | `0x7109871a` (v2), `0xf05368c0` (v3), `0x42726577`, `0x504b4453` |
+
+`bundle_sha256` is the **round-103** bundle, which proves the round-103
+`chess.src/` changes actually reached the APK (the round-100 T-44 assertion in
+`build-chess.py` guards the module list, this guards the bytes).
+
+**Rebuilt once more after the round-103 draw-claim-scope fix** (see PATCH-NOTES): the
+first round-103 APK carried the pre-fix bundle and would have failed the
+`verify-apk.py` "current bundle" comparison against the advanced BUNDLE_SHA256.
+The rebuilt APK above carries `bundle_sha256=2eb03b1c…` and re-passes both gates.
+
+Both gates also print `HYPEROS3-STATIC-ONLY: no physical HyperOS 3 device test
+was performed` — the 16 KB-page statement further down this file therefore
+remains **static**; `libstockfish.so` is still the official prebuilt asset and
+deliberately untouched (its `PT_LOAD` segments are not 16 KB-clean and
+re-linking would break the engine byte-pin).
+
+**Build environment**: `GRADLE_USER_HOME=/root/.gradle` (the round-100
+dependency cache), JDK 17.0.2, SDK `platforms;android-35` /
+`build-tools;35.0.0`, NDK 27.2.12479018, CMake 3.31.6. Offline Gradle cannot
+resolve AGP 8.7.3 from an empty `GRADLE_USER_HOME`, so the Java sources were
+additionally compile-checked with `javac` + `android.jar` + `BuildConfig`/`R`
+stubs (22 sources → 108 classes, 0 errors).
+
+## v1.2.4 round-100 build notes (2026-12-03) — delivery-channel compile blind spot, toolchain corrections, documentation audit
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-100 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+**Engine unchanged (build-time only)**: Stockfish 19 arm64-universal,
+100,695,968 B, SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8`.
+**Signing unchanged**: certificate SHA-256
+`45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc`, v1+v2+v3.
+
+**Bundle**: `chess.html` was rebuilt for round-100. Its authoritative
+identity (LF count / byte size / SHA-256) is recorded in the per-directory
+license ledgers and pinned in `verifier/v11|source_archive.py` and
+`verifier/v13/source_archive.py` (`BUNDLE_SHA256`) — those are the single
+sources of truth, and this section deliberately does **not** duplicate the
+value, because the bundle is rebuilt again whenever a `chess.src/*` module
+changes. The round-99 pin
+`e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0`
+(1586950 B / 25803 LF) is retained as history in those ledgers.
+
+### The delivery channel has a Java compile blind spot (measured, not suspected)
+
+This is the most important *build* fact of round-100, because it explains how
+two Java compile blockers reached the repository unnoticed.
+
+**How many Java compile points exist?** Exactly two, and both run the same
+recipe (`./gradlew compileDebugJavaWithJavac -x externalNativeBuildDebug …`,
+on JDK 17):
+
+| Compile point | Triggers | Runs for a bot commit? |
+|---|---|---|
+| `.github/workflows/android-ci.yml` → job `code-checks` ("Java/Kotlin Code Checks") | `push` / `pull_request` / `workflow_dispatch` | **NO** |
+| `.github/workflows/codeql.yml` → job `analyze`, matrix `java-kotlin`, `build-mode: manual` | `push` / `pull_request` / weekly cron `45 23 * * 1` | **NO** (except the weekly run) |
+
+Nothing else compiles Java:
+
+| Candidate | What it actually does | Compiles Java? |
+|---|---|---|
+| `unzip-folder-optimized.yml` → `verifier_gate` (11 steps: Checkout → gate provenance → baseline fetch → zip check → candidate tree → ZIP preflight → overlay → package → freeze artifacts → verifier battery → artifact upload) | runs the Python/JS verifier battery | no |
+| `unzip-folder-optimized.yml` → `unzip_and_commit` | extracts `upload.zip`, commits, pushes | no |
+| GitHub's built-in "Automatic Dependency Submission (Gradle)" (`path = dynamic/dependency-graph/auto-submission`, `event = dynamic`) | submits a dependency graph | no |
+
+**`sonarcloud.yml` was removed in round-102 (T-102-29, option C).** It used to
+appear in the table above as `static analysis only` / `no`. Its `Analysis` job
+never succeeded once: all **217** of its runs — `#1` (2026-06-16T12:51:03Z)
+through `#217` (2026-12-03T19:34:00Z) — concluded `failure`. The failing step's
+log is 9 lines and stops at `Set the SONAR_TOKEN env variable.`: `SONAR_TOKEN`
+rendered **empty** in the step's `env:` echo (a set secret renders masked as
+`***`), so the scanner container exited immediately — `Post job cleanup` reports
+`.scannerwork directory not found; nothing to clean up.`, i.e. **the scanner never
+started**. From the `docker run` command to the scanner's own error took 0.20 s
+(run `#217`) / 0.38 s (run `#209`) with zero scanner output. Run `#209` still passed
+`-Dsonar.exclusions=**/*.java`; run `#217` no longer does (round-100 T-12 removed
+it) — yet both fail identically, so that change was never the cause. SonarCloud's
+findings for this repository come from **Automatic Analysis**, not from this CLI
+job. Do not re-add the workflow without first creating `SONAR_TOKEN` **and**
+deciding whether the CLI scan should analyse Java — that needs a build step plus
+`-Dsonar.java.binaries=<javac output>`.
+
+**Why neither compile point runs for the bot's commits.** `unzip_and_commit`
+checks out with `actions/checkout@v4` and **no `token:` override**, so its
+`git push origin ${{ github.ref_name }}` authenticates with
+`secrets.GITHUB_TOKEN`. **GitHub does not trigger workflows for pushes made
+with `GITHUB_TOKEN`**, and `android-ci.yml` / `codeql.yml` react only to
+`push` / `pull_request`. The workflow's own FIX-20 comment already states half
+of this ("a GITHUB_TOKEN push does NOT start a new workflow run") and works
+around it by dispatching `unzip-folder-optimized.yml` again — the **read-only
+verifier**, not the Android CI. The bot's commit is therefore *verified* but
+not *compiled*.
+
+**It is a gate gap, not a permanent hole.** The weekly CodeQL schedule
+(`45 23 * * 1`, Mondays 23:45 UTC) does compile the branch HEAD, so a broken
+tree is caught at the earliest on the next Monday — up to a week after it
+landed.
+
+**Consequence for the round-99 tree**: the two Javadoc delimiters round-99
+left inside comment text (`PermissionHelper.java:94` and
+`PgnCacheManager.java:158`) made the whole Android build fail to compile,
+and no compile job ran on the commit that carried them — the round-99 landing
+commit was pushed by the bot with `GITHUB_TOKEN`.
+
+### Round-100 mitigation — what is closed and what is not
+
+- **CLOSED — the two known compile blockers.** `PermissionHelper.java` and
+  `PgnCacheManager.java` no longer contain `*/` inside their Javadoc text
+  (the wording was changed instead of the delimiter). A Javadoc-delimiter
+  pairing scan over all 20 files in `src/main/java/com/Regalia/` reports
+  **0** nested `/**` blocks (2 before the fix).
+- **NOT CLOSED — the blind spot itself.** Closing it needs a change in
+  `.github/workflows/unzip-folder-optimized.yml`: compile **before** the bot
+  pushes (a broken tree then never lands), or explicitly dispatch
+  `android-ci.yml` after the push (discovery only — the tree has already
+  landed). Both are edits to a **protected** path that the upload channel
+  structurally skips, so they must be **direct-pushed**, and neither is part
+  of this documentation round's file scope.
+- **Consequently**: as of this entry **no Java change in round-100 has been
+  compiled by any CI job**, and none is claimed. The local evidence is
+  static only (Javadoc-delimiter pairing, brace balance); that does not
+  substitute for a real `javac` run. For the same reason this file does
+  **not** claim the v11 27/27 and v13 38/38 gates, the integration tests or
+  the APK six-way verification as green — they remain CI work.
+
+### Toolchain corrections in this file (live sections only)
+
+The "Requirements" section above named a JDK and a Build-Tools version that
+no longer match the project. Corrected to the values the tree actually uses:
+
+| Item | Stated before | Correct value | Evidence |
+|---|---|---|---|
+| JDK | 21 | **17** | `build.gradle` `sourceCompatibility` / `targetCompatibility JavaVersion.VERSION_17`; `gradle.properties` round-96 (RED-02) note; every CI workflow installs `java-version: '17'` |
+| Android SDK | "API 35" | **compileSdk 35 / minSdk 23 / targetSdk 35** | `build.gradle` |
+| Build-Tools | 34.0.0 | **35.0.0** (AGP 8.7.3 manages `buildToolsVersion` automatically — it is commented out in `build.gradle`) | `build.gradle` comment; `verifier/v11\|v13/verify-apk.py` resolve `build-tools/35.0.0` |
+| NDK | 27.2.12479018 | unchanged | `build.gradle` `ndkVersion` |
+| CMake | 3.31.6 | unchanged (`version "3.31.6+"`) | `build.gradle` `externalNativeBuild` |
+| Gradle | 8.11.1 | unchanged | `gradle/wrapper/gradle-wrapper.properties` |
+| AGP | 8.7.3 | unchanged | `build.gradle` `classpath 'com.android.tools.build:gradle:8.7.3'` |
+| Engine | 100,695,968 B / `ffd8fc20…1daf8` | unchanged | `StockfishNative` `EXPECTED_ENGINE_SHA256` / `EXPECTED_ENGINE_SIZE_BYTES` |
+| Signing cert | `45bc6d36…05a8d8bc` | unchanged | `verifier/v11\|v13/verify-apk.py` `EXPECTED_CERT` |
+
+The historical round notes further down this file keep the JDK / Build-Tools
+values that were true when they were written — they are history, not current
+requirements, and are left untouched.
+
+<!-- v1.2.4 round-103 (T-30): the "Still outstanding in README.md" blockquote
+     that used to sit here is DELETED. It claimed README.md still said
+     "JDK 21" / "Build-Tools 34.0.0"; README.md:91-92 has said JDK 17 /
+     Build-Tools 35.0.0 since round-100, and :265 already says JDK 17. -->
+
+## v1.2.4 round-87 build notes (2026-11-30) — review-response round: candidate-tree gate, scope fixes, shared caps
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-87 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### Engine (unchanged, build-time only)
+
+```
+Stockfish 19 arm64-universal
+  100,695,968 B
+  SHA-256 ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8
+  -> src/main/jniLibs/arm64-v8a/libstockfish.so
+```
+
+The engine binary is **not** part of the source ZIP; download it separately
+(see "Engine binary" below). The final native library set is exactly THREE:
+`libstockfish.so`, `libengine_bridge.so` (NDK build of `engine_jni.cpp`),
+`libc++_shared.so`.
+
+### Bundle
+
+```
+python3 build-chess.py        # twice -> byte-identical
+chess.html  25,235 LF lines / 1,553,063 bytes
+SHA-256     4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b
+```
+
+Previous pin (round-86): `83f4b3f75ca87dcbbac6f78b830010225d101ba1947b8103aae8a4d3dbb28b67`
+(round-85 review-3 `46397ee1…`, interim round-85 `041acb74…` and round-84
+`7263c6a1…` remain documented in PATCH-NOTES.md). Both `verifier/v11/source_archive.py`
+and `verifier/v13/source_archive.py` carry the new `BUNDLE_SHA256`; the previous
+value is retained as a comment.
+
+### The CI gate now validates the CANDIDATE tree
+
+The gate used to run on the bare checkout while the upload channel extracted
+`upload.zip` in a LATER job — so an upload carrying an unapproved change
+passed the structural preflight and was committed without ever facing the
+source gate. The gate job now builds the candidate tree (the checkout plus
+the uploaded members), runs the battery **on that tree**, and hands it to the
+commit job as an artifact; the commit job no longer extracts anything and
+fails closed when the artifact is missing. The `gradlew` index mode is set
+**before** the commit (the index is frozen by the commit).
+
+### Five new guardrails
+
+| Script | Checks | What it pins |
+|---|---|---|
+| `verifier/v13/draw-claim-scope-test.js` | 10 | the draw-claim state is a module-scope binding (with a negative space that re-introduces the function-local declarations) |
+| `verifier/v13/archive-scan-lzma-test.py` | 7 | a legal raw-LZMA member without the end-of-stream marker is accepted; a truncated one is not |
+| `verifier/v13/rav-flatten-diff.js` | 9 | the statistics-page RAV flattening (nested → parallel, `;` comments, `!?` annotations, same-anchor comments) |
+| `verifier/v13/rav-dedup-test.js` | 11 | the variation identity is the final RAV content, shared by the write and the output boundary |
+| `verifier/v13/perft-test.js` | 23 | the move generator (five standard positions x 3 depths, a Chess960 start, four state-integrity checks) |
+
+### License archive
+
+The owner's manual license archive is now **56,536 B / SHA-256
+`6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1`** (all nine
+members carry the `0x0800` general-purpose flag, measured on the delivered
+bytes). The v13 `EXPECTED_LICENSE_SHA256` follows it; the archive is never
+rolled back or repacked to satisfy a gate, and v11 deliberately carries no
+historical size lock.
+
+## v1.2.4 round-86 build notes (2026-11-30) — draw-claim UI, variation de-duplication, verifier closed into CI
+
+**Version unchanged**: versionCode 10204 / versionName "1.2.4" (round-86 is a
+same-version refinement; the version-locking rule forbids a bump without a new
+requirement).
+
+### Engine (unchanged, build-time only)
+
+```
+Stockfish 19 arm64-universal
+  100,695,968 B
+  SHA-256 ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8
+  -> src/main/jniLibs/arm64-v8a/libstockfish.so
+```
+
+The engine binary is **not** part of the source ZIP; download it separately
+(see "Engine binary" below). The final native library set is exactly THREE:
+`libstockfish.so`, `libengine_bridge.so` (NDK build of `engine_jni.cpp`),
+`libc++_shared.so`.
+
+### Bundle
+
+```
+python3 build-chess.py        # twice -> byte-identical
+chess.html  25,087 LF lines / 1,543,727 bytes
+SHA-256     83f4b3f75ca87dcbbac6f78b830010225d101ba1947b8103aae8a4d3dbb28b67
+```
+
+Previous pin (round-85 review-3): `46397ee161a6a44d0c2ea0d4a691bce8a66934c89939e553a7b5365c871bcc9a`
+(round-85 review-2 `ba568b36…`, interim round-85 `041acb74…` and round-84
+`7263c6a1…` remain documented in PATCH-NOTES.md).
+
+Both `verifier/v11/source_archive.py` and `verifier/v13/source_archive.py`
+carry the new `BUNDLE_SHA256`; the previous value is retained as a comment.
+
+### `gradlew` executable bit
+
+The git index mode must be `100755`. The v11/v13 source gates read
+`git ls-files -s gradlew` and abort on `100644`.
+
+**The zip / web-upload channel cannot carry the executable bit** (issue 65):
+an uploaded or auto-unzipped `gradlew` always lands in the index as `100644`,
+and the zip entry's `0755` bit only affects the working tree. Restoring it is
+therefore a **one-time local git operation that must be committed**:
+
+```bash
+git update-index --chmod=+x gradlew     # BEFORE the commit
+git commit -m "chore: restore gradlew executable bit"
+git ls-files -s gradlew                 # -> 100755 ...
+```
+
+**The order matters**: the index is frozen by the commit, so a `chmod` AFTER
+the commit changes only the working tree and the committed tree keeps
+`100644`. The CI gate had exactly that order and went red for it (round-87
+T-32); the local recipe below had the same mistake and is corrected with it.
+
+### Verifier is now wired into CI
+
+Until round-86 the whole `verifier/` harness (49 scripts, 9,678 lines) was
+never executed by any workflow — `grep -r verifier .github/workflows/`
+returned zero matches. A `verifier_gate` job now lives **inside**
+`unzip-folder-optimized.yml` (`needs:` is workflow-scoped, so a job in
+another workflow cannot be a dependency), and `unzip_and_commit` depends on it.
+
+The baseline object is fetched by exact SHA
+(`f78317919818a02c1fa169a99b85cad6ebf8a1fe` — it is *not* an ancestor of any
+ref, but GitHub still serves it) and exported with `git archive` into a clean
+directory. **The two source gates take the baseline in different forms and must
+not share one argument:**
+
+| Gate | `--base` expects | Why |
+|---|---|---|
+| `verifier/v13/source-gate.py` | a **directory** | `snapshot()` hashes every file, so a `.git/` inside the baseline would change the digest |
+| `verifier/v11/source-gate.py` | the **commit SHA** | it resolves it with `git rev-parse --verify <sha>^{commit}` inside the tree, so the object must be reachable there |
+
+Local reproduction:
+
+```bash
+# v1.2.4 round-87 (T-33, IN-01): the baseline object is NOT an ancestor of
+# any ref, so a shallow clone does not have it — fetch it BY EXACT SHA
+# FIRST, then create the branch from the fetched object. (A dropped TLS
+# connection is a transient network fault, so the fetch is retried.)
+git fetch --no-tags origin f78317919818a02c1fa169a99b85cad6ebf8a1fe
+# round-89: the ref is created here (a fresh clone has no `r77-base`), and the
+#   target directory must exist. `git archive <full-SHA>` is equally valid.
+git branch -f r77-base f78317919818a02c1fa169a99b85cad6ebf8a1fe
+mkdir -p /tmp/r77base && git archive r77-base | tar -x -C /tmp/r77base
+
+rm -rf /tmp/gate && mkdir -p /tmp/gate
+tar -cf - --exclude=.git --exclude=__pycache__ --exclude=src/main/jniLibs . | tar -xf - -C /tmp/gate
+rm -f /tmp/gate/upload.zip # same as CI: upload.zip is a channel artifact, not repo content
+# v1.2.4 round-91 (P4-4): chmod the WORKING FILE before git add, so the
+#   disk mode, index mode, commit tree and source-ZIP member all agree.
+#   git update-index --chmod=+x AFTER the commit only changes the index.
+cd /tmp/gate && git init -q && chmod +x gradlew && git add -A \
+  && git -c user.email=ci@local -c user.name=ci commit -qm gate \
+  && git remote add origin https://github.com/YDW99/Regalia.git \
+  && git fetch --no-tags -q origin f78317919818a02c1fa169a99b85cad6ebf8a1fe \
+  && git fetch --no-tags -q origin 5d2fdce4a12449397c58654e26110840ce1df01f
+# v1.2.4 round-124 (B7-04): the round-115 battery reads THIS fixed baseline with
+#   `git show` and exits 78 when the object is missing, which the runner counts
+#   as a failure. The candidate repo therefore needs it fetched as well —
+#   Verification.md only added it to the ORIGINAL clone (R120-05).
+
+python3 verifier/v13/source-gate.py --base /tmp/r77base          # 38 checks
+python3 verifier/v11/source-gate.py --base f78317919818a02c1fa169a99b85cad6ebf8a1fe  # 27 checks
+```
+
+**The `chmod` is BEFORE the commit** (round-87 T-32): the gates read the
+INDEX mode and the index is frozen by the commit — the previous order
+(commit, then `chmod`) left the committed tree at `100644` and the gate went
+red. The CI workflow had the same order and was corrected with it.
+
+### Assert-based gates hardened
+
+All **59** `assert`-based checks across 16 verifier scripts were converted to
+explicit `raise SystemExit("FAIL: …")`. Python's `-O` strips `assert`
+statements entirely, so an assert-only gate **silently passes** — reproduced
+before the change: a forged 3.7 KB "NDK" archive made
+`python3 -O verifier/v13/ndk-check.py` print
+`NDK-ZIP-V13 OK: full CRC, identity, toolchain` and exit **0**. After the
+change the same input exits **1** in both modes.
+
+### Application changes in this round
+
+- **FIDE draw-claim modal** (new UI): FIDE 9.2 / 9.3 are *claimable*, so
+  `gameStatus()` now returns `claim_50move` / `claim_repetition` and
+  `_applyGameOver()` raises a bilingual modal ("Claim Draw" / "Continue
+  Playing") instead of ending the game. The Android back button maps to
+  "Continue Playing". `isDeadPosition()` moved above the counter rules
+  (FIDE 5.2.2 ends the game immediately on a dead position).
+- **Live clock to the engine**: the timed-game dispatch sends
+  `displayRemainingSec` (falling back to `remainingSec`) instead of the
+  value that is only committed on a move.
+- **MultiPV primary line** now carries the engine's PV (display only; it
+  never enters the PGN variation pipeline).
+- **Variation de-duplication** moved to the serialization boundary: one
+  `_normalizedVariations()` serves both the PGN exporter and the on-screen
+  renderer, keyed on the final RAV text.
+- **Statistics page**: nested RAVs are flattened to parallel ones per PGN
+  §8.2.5, fixing a case where clicking a variation move computed the
+  statistics of a different position.
+- **PGN import**: the line cap rose to 200,000 (consistent with the 10 MB
+  character cap) and truncation is now reported to the user instead of being
+  injected as a comment into the PGN payload; a multi-game import now says
+  so explicitly.
+- **PGN cache eviction** is a real LRU (access time tracked separately, so
+  the visible list order and all file timestamps are untouched).
+- **`engineStop()`** no longer restores the gameplay options while an
+  analyze-all batch is active.
+- **Release Notes** are written only when the body is empty or still carries
+  the auto-generated marker; the commit-keyword classification is
+  word-boundary and case-insensitive.
+- **`.github/`** stays in the zip channel's protected set; only four reviewed
+  exact paths are let through.
+
 ## v1.2.4 build notes (2026-11-29) — version bump + documentation sync
 
 - **Version bumped v1.2.3 → v1.2.4**: `version.properties`
@@ -14,15 +1297,14 @@
   `app_name` is injected via `resValue`. Hardcoded JS version strings
   updated: `game-logic.js` loading_title, `index.html.tpl` <title>,
   `ui.js` (render-error page, About dialog, header badge).
-- **`gradlew` executable bit restored**: Git index mode 100644 → 100755
-  (the unzip upload channel had dropped it; required by the v11/v13
-  source gates and by `./gradlew` invocation on a fresh checkout).
-  Round-85 note (PR #64 review): the mode only becomes real once the
-  change is COMMITTED — after applying the round-85 patch (whose zip entry
-  carries 0755 so the working tree is executable), stage it with
-  `git add gradlew` (or `git update-index --chmod=+x gradlew`) and commit,
-  so `git ls-files -s gradlew` reports `100755` and the gates' gradlew-mode
-  check goes green.
+- **`gradlew` executable bit**: the zip / web-upload channel dropped the
+  index mode (it lands as `100644`), and the v11/v13 source gates abort on
+  that. **Correction (round-87, T-33/T-36):** the earlier wording here
+  claimed the bit "is restored" — it is not, and it cannot be, through the
+  upload channel: a zip entry's `0755` only affects the working tree, never
+  the index. Restoring it is a one-time **local git operation**
+  (`git update-index --chmod=+x gradlew` **before** the commit, then commit),
+  and it must be done on every branch that is to pass the gates.
 - **Docs synchronized**: README.md (directory tree, Version section,
   manual links), NOTICE (AtomicFileStore.java explicitly listed under
   GPL v3), LICENSES/README.md (config ledger listed),
@@ -1001,7 +2283,7 @@ sha256sum src/main/jniLibs/arm64-v8a/libstockfish.so
 ```
 There is NO CI hash gate for the engine (round-66, R-7: the
 `unzip-folder-optimized.yml` workflow only auto-unzips web-uploaded files;
-none of the 12 workflows verifies engine digests). The enforcement points
+none of the 13 workflows verifies engine digests). The enforcement points
 are: this manual check at build time, and the app's runtime gate on every
 fresh extraction (`EXPECTED_ENGINE_SHA256`, round-56) plus the exact-size
 cached-copy identity check (round-66, F-1) with rooted-device re-hash
@@ -1045,7 +2327,7 @@ modules.
 ```
 ./gradlew assembleRelease
 ```
-The signed APK (v1+v2+v3 signed with `../debug.keystore`) is output at
+The signed APK (v1+v2+v3 signed with your configured release keystore) is output at
 `build/outputs/apk/release/Regalia-release.apk` (the default Gradle `buildDir`
 under the project root — `build.gradle` does not override `buildDir`, so older
 docs referencing `/tmp/regalia_build/...` are stale; trust the actual output
@@ -1064,8 +2346,15 @@ installs alongside the release build on the same device.
 > simply re-run `./gradlew assembleRelease` and it passes.
 
 ## Requirements
-- JDK 21 (e.g. Temurin JDK 21.0.5+11) — must include `javac` (JRE-only is insufficient)
-- Android SDK API 35, Build-Tools 34.0.0, NDK 27.2.12479018, CMake 3.31.6
+- JDK 17 (e.g. Temurin JDK 17.0.x) — must include `javac` (JRE-only is
+  insufficient). `build.gradle` compiles with `sourceCompatibility` /
+  `targetCompatibility JavaVersion.VERSION_17`, and every CI workflow installs
+  Java 17 (`actions/setup-java@v4`, `java-version: '17'`).
+- Android SDK API 35 (`compileSdk 35` / `minSdk 23` / `targetSdk 35` in
+  `build.gradle`), Build-Tools 35.0.0 (AGP 8.7.3 manages `buildToolsVersion`
+  automatically — it is commented out in `build.gradle`;
+  `verifier/v11|v13/verify-apk.py` resolve `build-tools/35.0.0`), NDK
+  27.2.12479018, CMake 3.31.6
   (pinned `version "3.31.6+"` in `build.gradle` since v1.2.3 round-13;
   install via `sdkmanager "cmake;3.31.6"`)
 - Gradle 8.11.1 (wrapper included)
@@ -1073,7 +2362,7 @@ installs alongside the release build on the same device.
   `classpath 'com.android.tools.build:gradle:8.7.3'` in `build.gradle`
 - Only the arm64-v8a ABI is built (`ndk { abiFilters 'arm64-v8a' }` in
   `build.gradle`) — the APK does not support 32-bit or x86 devices
-- Set `JAVA_HOME` to your JDK 21 path (or add `org.gradle.java.home=...` to
+- Set `JAVA_HOME` to your JDK 17 path (or add `org.gradle.java.home=...` to
   `~/.gradle/gradle.properties` — never commit machine-specific paths to the
   project's `gradle.properties`; v1.1.2 Phase 67 GOV-2 removed the previously
   hardcoded Ubuntu path `/usr/lib/jvm/java-21-openjdk-amd64`).
@@ -1089,28 +2378,37 @@ installs alongside the release build on the same device.
   VERSION_BUILD=124
   ```
   It contains no secrets, which is why it is intentionally NOT listed in
-  `.gitignore`. `build.gradle` reads the project-root file first, then
-  falls back to `../version.properties` (one level above the project
-  dir); a RELEASE build fails fast with a GradleException when neither
-  exists (round-56) — debug builds fall back to 1.2.4/124 with a loud
-  "USING FALLBACK VERSION" warning (round-48, SEC-1; defaults raised to
-  the current release with each version bump). Do not ship a
-  fallback build; restore version.properties.
+  `.gitignore`. `build.gradle` reads ONLY the project-root
+  `version.properties`; a RELEASE build fails fast with a GradleException
+  when it is missing or incomplete (round-56; the former parent-directory
+  fallback was removed in round-113, per the round-119 R119-02 correction) —
+  debug builds fall back to 1.2.4/124 with a loud "USING FALLBACK VERSION"
+  warning (round-48, SEC-1; defaults raised to the current release with
+  each version bump). Restoring version.properties is the only fix; do not
+  ship a fallback build.
   Since v1.2.3 round-44 (F11) the effective versionCode is
   `max(VERSION_BUILD, VERSION_MAJOR*10000 + VERSION_MINOR*100 + VERSION_PATCH)`
   — for v1.2.4 that is `max(124, 10204)` = **10204**, so versionCode can never
   regress even if VERSION_BUILD is reset.
 - Configure `../keystore.properties` (one level above the project dir) for
   release signing, or use environment variables `RELEASE_KEYSTORE_PATH` /
-  `RELEASE_KEYSTORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD`:
+  `RELEASE_KEYSTORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD`.
+  Use YOUR OWN release keystore and passwords — never the debug keystore:
   ```
-  releaseKeystorePath=/absolute/path/to/debug.keystore
-  releaseKeystorePassword=android
-  releaseKeyAlias=debug
-  releaseKeyPassword=android
+  releaseKeystorePath=/absolute/path/to/your-release.keystore
+  releaseKeystorePassword=<your-release-keystore-password>
+  releaseKeyAlias=<your-release-key-alias>
+  releaseKeyPassword=<your-release-key-password>
   ```
-- Place a keystore at `../debug.keystore` (storepass=android, alias=debug) or
-  update `signingConfigs.release` in `build.gradle` to your own keystore.
+- Place your release keystore at the configured path (or update
+  `signingConfigs.release` in `build.gradle` to point at it). A
+  `RELEASE_KEYSTORE_PATH` that names a file which does not exist fails as a
+  missing keystore file, while configuring no keystore source at all fails as
+  "Release keystore not configured" — see N28 below. Never substitute a debug
+  keystore for a release build.
+- Debug builds are separate: they are signed with the AGP standard debug
+  keystore (key `androiddebugkey`, password `android`), which is NOT a release
+  key — never use it for a release build (N28/N29).
 - The APK is signed with v1+v2+v3 schemes (`enableV1Signing`/`enableV2Signing`/
   `enableV3Signing` all `true`), compatible with Xiaomi HyperOS 3 (Android 15).
 - **Fail-fast on missing release keystore (v1.2.3 round-44, F2):** if none of
@@ -3300,3 +4598,164 @@ Updated 11 version-number locations per `版本号位置.md`:
 ---
 
 *AI-GEN*
+---
+
+## round-89 bundle rebuild (CodeRabbit PR#68)
+
+`src/main/assets/chess.src/ui.js` moved `_clockSpanHtml()` to module scope so
+`_renderPlayerBar()` can call it (a timed game previously threw
+`ReferenceError`). `chess.html` was rebuilt deterministically with
+`python3 build-chess.py` (two consecutive builds byte-identical):
+
+- SHA-256: `5cc250253f7122b999795b8523b3017e6dd946749d728493234ce1f84f2e2d36`
+- `verifier/v11/source_archive.py` and `verifier/v13/source_archive.py`
+  `BUNDLE_SHA256` were updated together; the round-87 value `4e4ae17b9e1b2ec878725801270f13a7d2474bcbdc0c38dd11df6055147ac62b`
+  remains documented in the license ledgers.
+- `stats.html` is NOT part of the bundle and was edited independently.
+
+## round-100 (2026-12-04) — 16 KB page-size support and its hard limit
+
+**Measured on the round-100 release APK** (`readelf -lW` on each `PT_LOAD`):
+
+| native lib | p_align before | p_align after | source |
+|---|---|---|---|
+| `lib/arm64-v8a/libengine_bridge.so` | `0x1000` x2 | **`0x4000` x2** | built by this project (`src/main/cpp/CMakeLists.txt`) |
+| `lib/arm64-v8a/libc++_shared.so` | `0x4000` x4 | `0x4000` x4 | NDK-provided, already 16 KB-clean |
+| `lib/arm64-v8a/libstockfish.so` | 3x `0x1000` + 1x `0x4000` | **unchanged** | official Stockfish sf_19 prebuilt |
+
+**What was fixed.** `src/main/cpp/CMakeLists.txt` carried a comment claiming
+"NDK r27 produces 16KB-aligned .so by default". **That claim is false** — the
+round-100 measurement disproved it. `libengine_bridge.so` shipped with both
+`PT_LOAD` segments at `p_align=0x1000`, which cannot be mapped on a 16 KB-page
+device (Android 15+ / HyperOS 3). The link option `-Wl,-z,max-page-size=16384`
+is now applied to `engine_bridge`; it changes no code and no symbol, only segment
+alignment. The misleading comment was corrected in the same edit.
+
+**What can NOT be fixed here — read before claiming 16 KB compatibility.**
+`libstockfish.so` is the OFFICIAL Stockfish sf_19 asset, pinned by SHA-256
+`ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` (100,695,968 B)
+and by the project rule **渠道可变、成员字节不可变**. Its `PT_LOAD` segments are
+3x `0x1000` + 1x `0x4000`, i.e. **not 16 KB-clean**. Re-linking it would change its
+bytes and break the engine identity gate, so it was deliberately left untouched.
+
+Closing that gap requires one of:
+
+1. an upstream Stockfish rebuild with `-z max-page-size=16384`, plus a **new** engine
+   pin (new SHA-256 + size) and a full re-verification of `EXPECTED_ENGINE_SHA256`; or
+2. an explicit project decision to relax the engine byte-pin.
+
+Until one of those happens, **this APK must not be described as fully 16 KB
+compatible**. What IS verified: the app's own native bridge is 16 KB-clean,
+`libc++_shared.so` is 16 KB-clean, and every other APK property (engine bytes,
+certificate `45bc6d36…`, v1+v2+v3 signatures, three native libs, eight permissions,
+`minSdk 23` / `targetSdk 35` / `compileSdk 35`, arm64-v8a only, not debuggable)
+passes the six-fold check. No physical 16 KB-page device was available, so this
+remains a **static** compatibility statement.
+
+### round-108 (2026-12-04) — bundle advanced, APK rebuild deferred
+
+`chess.html` was rebuilt by the round-108a+b+c batch: **27292 LF / 1682884 B /
+SHA-256 `bdab55e491410d032915229d7bf161251329eec5d1901f2bdf7aefd509970518`**, and the v11/v13
+`BUNDLE_SHA256` advanced with it (previous round-106 pin `511b8430…` / 1671018 B / 27131 LF is
+retained in `source_archive.py` as history).
+
+**The APK has NOT been rebuilt yet** — the rebuild is deferred until all three batches are complete.
+The `bundle_bytes` / `bundle_sha256` rows in the table above are therefore still the **round-106 APK
+measurements** and must not be read as round-108 values. When the APK is rebuilt it must be built
+**after** this pin advance, and its embedded `assets/chess.html` must hash to `bdab55e4…`.
+
+### round-108 APK (2026-12-04) — rebuilt after the pin advance
+
+The rebuild deferred above was carried out once all three batches were complete.
+`build/outputs/apk/release/Regalia-release.apk` — **81,737,155 bytes**, SHA-256
+`c36cb977ebf224875bc24fabf46f6cf070b74ad8af5771160df037d820736717`.
+
+`verifier/v13/verify-apk.py` and `verifier/v11/verify-apk.py` both report
+`APK-V13-GATE OK` / `APK-V11-GATE OK` on the **actual delivered bytes** — release
+build, v1+v2+v3 signatures, certificate `45bc6d36…`, `versionCode='10204'` /
+`versionName='1.2.4'`, `sdkVersion:'23'` / `targetSdkVersion:'35'` /
+`compileSdkVersion:'35'`, ABI `native-code: 'arm64-v8a'`, the eight baseline
+permissions, signing blocks, the **round-108 bundle** (`bdab55e4…`, 1,682,884 B — the
+round-108 pin; round-109 advanced it to `dcbc83f8…`, so this record does NOT prove the
+round-109 APK was verified — see the round-109 section below)
+and the **exact engine** (100,695,968 B / `ffd8fc20…`); `zip_entries=34 crc_ok=true`.
+
+The `bundle_bytes` / `bundle_sha256` rows in the table above are the round-106
+APK measurements (historical); this section is the round-108 record.
+
+### round-109 APK (2026-12-04) — rebuilt after the round-109 pin advance
+
+`build/outputs/apk/release/Regalia-release.apk` — **81,739,684 bytes**, SHA-256
+`7f4ed4f706daa86602bfc11faf5d9ac1eee1971b01ab3e8fcd1060cbd575ef71`.
+
+`verifier/v13/verify-apk.py` and `verifier/v11/verify-apk.py` both report
+`APK-V13-GATE OK` / `APK-V11-GATE OK` on the **actual delivered bytes** — release
+build, v1+v2+v3 signatures, certificate `45bc6d36…`, `versionCode='10204'` /
+`versionName='1.2.4'`, `sdkVersion:'23'` / `targetSdkVersion:'35'` /
+`compileSdkVersion:'35'`, ABI `native-code: 'arm64-v8a'`, the eight baseline
+permissions, signing blocks, the **round-109 bundle** (`dcbc83f8…`, 1,684,305 B)
+and the **exact engine** (100,695,968 B / `ffd8fc20…`); `zip_entries=34 crc_ok=true`.
+
+## round-162 (2026-12-16) — tenth review batch + interaction/recovery closure + D6 release
+
+### N28/N29 notes (build.gradle intentionally unchanged)
+
+- **N28 — release keystore missing: tell the two failures apart.** `build.gradle`
+  refuses a release build when no signing config is present. If the error names
+  the configured path as missing, the environment variable
+  `RELEASE_KEYSTORE_PATH` (or `../keystore.properties` `releaseKeystorePath`) points to a
+  file that does not exist — check the path and that the keystore backup was
+  extracted. If it says "Release keystore not configured", none of
+  `RELEASE_KEYSTORE_PATH` / `RELEASE_KEYSTORE_PASSWORD` / `RELEASE_KEY_ALIAS` /
+  `RELEASE_KEY_PASSWORD` (or `../keystore.properties`) was provided — export all
+  four variables (or create the properties file beside the project). Never
+  substitute a debug keystore for a release build.
+- **N29 — migrating from an existing debug install.** Debug builds use the
+  distinct application id `com.Regalia.debug` (`versionNameSuffix "-debug"`), so
+  a debug build can coexist with the release package `com.Regalia`; installing
+  the release APK does not require uninstalling the debug build. Only an older
+  install of the same release package `com.Regalia` signed with a different key
+  must be uninstalled first (Android refuses the signature mismatch; this
+  removes app-private data such as PGN library and eval cache, so export
+  anything you need before uninstalling). Because the release certificate
+  (`45bc6d36…`) is the long-lived project key, later release builds install
+  over it normally.
+
+### round-162 release APK checkpoint
+
+| field | value |
+|---|---|
+| apk | `build/outputs/apk/release/Regalia-release.apk` |
+| apk_bytes | 81968605 |
+| apk_sha256 | `fd0190eca817e673c7bd6b4259846cb4ec3deaa03873bdfbe8bd79e703df189a` |
+| bundle_bytes | 1988840 |
+| bundle_lines | 32164 |
+| bundle_sha256 | `ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215` |
+| engine_bytes | 100695968 |
+| engine_sha256 | `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
+| certificate_sha256 | `45bc6d36c9fcff8ef9e55f510b43bce44cb854ea4b2f235a0f4955da05a8d8bc` |
+| signatures | v1 + v2 + v3 |
+| versionCode / versionName | 10204 / 1.2.4 |
+
+`./gradlew clean assembleRelease` BUILD SUCCESSFUL; `verifier/v13/verify-apk.py`
+and `verifier/v11/verify-apk.py` both report `APK-V13-GATE OK` /
+`APK-V11-GATE OK` on the delivered bytes, and `apksigner verify --verbose
+--print-certs` reports v1/v2/v3 all true with the release certificate above.
+HyperOS 4 compatibility is validated statically only (targetSdk 35, no
+debuggable flag, v2/v3 signing); no physical HyperOS 4 device test was run.
+
+### round-163 bundle checkpoint (no APK build)
+
+The round-162 APK above embeds the round-162 bundle (`ea2e35d7…`, 1,988,840 B /
+32,164 LF). Round-163 advanced only the source bundle and built no APK:
+
+| field | value |
+|---|---|
+| bundle_bytes | 2000863 |
+| bundle_lines | 32391 |
+| bundle_sha256 | `86d215565b5734f396786dc412ee2efc60a3c66aa643fe187bd1411e7e230ff9` |
+
+The APK row above is therefore a historical round-162 release record, not a
+verification of the round-163 source bundle; the source pin and ledger headers
+tracked the round-163 bundle until the next release APK was built (this section
+is historical — see the round-166 closeout at the top of this file).

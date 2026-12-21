@@ -190,13 +190,20 @@ public final class ExportCleanupHarness {
     void releasePendingExport(int requestCode){
       throw new RuntimeException(SENSITIVE);
     }
+    // v1.2.4 round-124 (B6-04/A1 + B7-06): the PGN import slot release and its
+    //   id peek now also live in this branch. The stubs keep the extracted
+    //   branch compiling and record that the slot really was released.
+    String peekPendingPgnRequestId(){ return null; }
+    void handlePGNFilePickerResult(Object data){ slotReleased = true; }
   }
+  static final class StockfishNative { static final int REQUEST_CODE_IMPORT_PGN = 1003; }
+  static boolean slotReleased = false;
   static class FakeWebView {
     void evaluateJavascript(String script,Object callback){ js.add(script); }
   }
   static final FakeEngine stockfishEngine = new FakeEngine();
   static final FakeWebView webView = new FakeWebView();
-  static int requestCode = 1004;
+  static int requestCode = StockfishNative.REQUEST_CODE_IMPORT_PGN;
   // The RESULT_OK-with-null-data branch: data is null, so the branch runs.
   static Object data = null;
   public static void main(String[] args){
@@ -216,6 +223,7 @@ __BRANCH__
     }
     System.out.println("JSCOUNT "+js.size());
     for(int i=0;i<js.size();i++) System.out.println("JS "+js.get(i));
+    System.out.println("SLOTRELEASED "+slotReleased);
     System.out.println("LOGCOUNT "+Log.lines.size());
     for(int i=0;i<Log.lines.size();i++) System.out.println("LOG "+Log.lines.get(i));
   }
@@ -272,6 +280,10 @@ with tempfile.TemporaryDirectory(prefix='regalia-r112-export-') as tmp:
           'negative control: the Log substitute exposes throwable content')
     check(any("onFilePickerError('no_data')" in j for j in js_lines),
           'WORK-01: the onFilePickerError(no_data) receipt is still sent')
+    check(any("onImportCancelled('pgn'" in j for j in js_lines),
+          'B6-04/A1: the PGN import slot release also sends the cancel receipt')
+    check('SLOTRELEASED true' in stdout,
+          'B6-04/A1: the pending PGN import slot is released on RESULT_OK with null data')
     check(len(log_lines) >= 1,
           'WORK-01: the cleanup failure is logged')
     for line in log_lines:

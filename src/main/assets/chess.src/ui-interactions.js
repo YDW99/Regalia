@@ -50,23 +50,55 @@
 //   exactly. v1.2.3 round-28: added baseSec to the snapshot (was missing —
 //   only mattered for PGN [TimeControl] tag which reads gameClocks.baseSec,
 //   but restoring it keeps the snapshot complete).
-function _snapshotClocks(){
+function _snapshotClocks(turnOverride){
   if(typeof gameClocks==='undefined'||!gameClocks)return null;
+  // v1.2.4 round-123 (R123-14 / F47): 一次读数算两件事 —— 行棋方的「有效余额」
+  //   与本回合「已用宽限」。旧实现用一次新的 _monoNow() 算宽限，却把上一次
+  //   tick（200ms 周期）留下的显示值写进快照，恢复时最多多还一个 tick 周期。
+  //   v1.2.4 round-122 (R122-05): 快照要带上「本回合至今已消耗的延迟」，**含尚未提交的这一段**。
+  //   只记已提交段的话，撤销/恢复后同一回合的宽限会被重新发放，分段落子比连续计时少扣。
+  const _now=(typeof _monoNow==='function')?_monoNow():null;
+  // 棋钟已暂停：_pauseGameClock 已把暂停前的时间结算进 remainingSec，
+  //   冻结期不能按当前时间重算，否则暂停越久快照里的余额越低。
+  // v1.2.4 round-124 (M05 / B5-10): a FINISHED game is frozen too — resign and
+  //   timeout stop the tick interval without setting _clockPauseStart, so the
+  //   snapshot kept recomputing the balance from the last timestamp and
+  //   deducted the wall-clock time that passed after the game ended.
+  const _paused=(typeof window!=='undefined'&&window._clockPauseStart!=null)
+    ||(typeof gameOver!=='undefined'&&!!gameOver);
+  // v1.2.4 round-169 (#32): a post-move handoff snapshot is taken while gameState is still the
+  //   pre-move state, so the caller passes the side that is to move after the turn change.
+  const _turn=(turnOverride==='white'||turnOverride==='black')?turnOverride:((typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null);
+  const _side=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
+  let _delayUsed=gameClocks.delayUsedSec||0;
+  const _delayTotal=(gameClocks.type==='bronstein'||gameClocks.type==='usdelay')?(gameClocks.delaySec||0):0;
+  let _effective=null;
+  if(_side&&!_paused&&_now!=null&&typeof _side.lastMoveTimestamp==='number'&&typeof _side.remainingSec==='number'){
+    const _el=Math.max(0,(_now-_side.lastMoveTimestamp)/1000);
+    // 本回合开始时还没用掉的宽限（复用 ui-gameflow.js 的同一口径）
+    const _allow=(typeof _clockDelayAllowance==='function')?_clockDelayAllowance():0;
+    if(_delayTotal>0){
+      _delayUsed=Math.min(_delayTotal,_delayUsed+Math.min(_el,Math.max(0,_delayTotal-_delayUsed)));
+    }
+    // 有效余额 = 已提交余额 - 本回合实际扣掉的时间（与 _tickGameClock 同一公式）
+    _effective=Math.max(0,_side.remainingSec-Math.max(0,_el-_allow));
+  }
+  const _sideSnap=function(c,isToMove){
+    const _eff=(isToMove&&_effective!=null)?_effective:null;
+    return {
+      remainingSec:_eff!=null?_eff:c.remainingSec,
+      displayRemainingSec:_eff!=null?_eff:c.displayRemainingSec,
+      lastMoveTimestamp:c.lastMoveTimestamp
+    };
+  };
   return {
     type:gameClocks.type,
     baseSec:gameClocks.baseSec||0,
     incrementSec:gameClocks.incrementSec||0,
     delaySec:gameClocks.delaySec||0,
-    white:{
-      remainingSec:gameClocks.white.remainingSec,
-      displayRemainingSec:gameClocks.white.displayRemainingSec,
-      lastMoveTimestamp:gameClocks.white.lastMoveTimestamp
-    },
-    black:{
-      remainingSec:gameClocks.black.remainingSec,
-      displayRemainingSec:gameClocks.black.displayRemainingSec,
-      lastMoveTimestamp:gameClocks.black.lastMoveTimestamp
-    }
+    delayUsedSec:_delayUsed,
+    white:_sideSnap(gameClocks.white,_turn==='white'),
+    black:_sideSnap(gameClocks.black,_turn==='black')
   };
 }
 // Restore clocks from a snapshot, rebasing lastMoveTimestamp to the monotonic
@@ -87,17 +119,50 @@ function _restoreClocks(snap){
     // Clocks were torn down (e.g. between games); don't reinitialize.
     return;
   }
+  // v1.2.4 round-136: a restored live clock must not inherit the pause marker a timeout judged
+  //   before a claim left behind — the next _pauseGameClock() would skip the settlement.
+  // v1.2.4 round-176 (PR #82 redo claim-prompt follow-up): a redo landing on a claimable position
+  //   runs _applyGameOver() BEFORE _restoreClocks(), and that opens the draw-claim prompt and
+  //   freezes the clock. Clearing that freeze here charged the prompt wait to the player on
+  //   decline (and could flag-fall). Keep the pause marker while the prompt is still open; the
+  //   tick interval keeps running because _tickGameClock early-returns on the marker and on
+  //   showDrawClaimPrompt — stopping it left the clock dead after a decline (round-177).
+  //   Normal undo/redo without a prompt keeps the round-136 reset.
+  //   NOTE: `showDrawClaimPrompt` is NOT a local/parameter of this function — it is the
+  //   module-level `let` declared in ui.js. All chess.src/*.js files are inlined into ONE
+  //   <script> block by build-chess.py, so that binding is visible here at runtime; the
+  //   typeof guard keeps this safe if the modules are ever loaded separately.
+  const _claimPauseLive=(typeof showDrawClaimPrompt!=='undefined'&&!!showDrawClaimPrompt);
+  if(typeof window!=='undefined'&&!_claimPauseLive)window._clockPauseStart=null;
   const now=_monoNow();
   gameClocks.type=snap.type;
   if(snap.baseSec!==undefined)gameClocks.baseSec=snap.baseSec;
   gameClocks.incrementSec=snap.incrementSec||0;
   gameClocks.delaySec=snap.delaySec||0;
+  gameClocks.delayUsedSec=snap.delayUsedSec||0; // v1.2.4 round-122 (R122-05): 撤销/重做不得重新发放本回合延迟
   gameClocks.white.remainingSec=snap.white.remainingSec;
   gameClocks.white.displayRemainingSec=snap.white.displayRemainingSec;
   gameClocks.white.lastMoveTimestamp=now;
   gameClocks.black.remainingSec=snap.black.remainingSec;
   gameClocks.black.displayRemainingSec=snap.black.displayRemainingSec;
   gameClocks.black.lastMoveTimestamp=now;
+  // v1.2.4 round-120 (R120-12): remainingSec is the value COMMITTED at the
+  //   start of the turn (recordMoveEnd commits it on a move) while
+  //   displayRemainingSec is the LIVE value _tickGameClock derives as
+  //   remainingSec - elapsed. Rebasing lastMoveTimestamp to now therefore made
+  //   the first tick recompute display = remainingSec and jump the clock BACK
+  //   to the turn-start value — the side to move got back everything it had
+  //   already spent. Commit the live value as the new baseline for the side to
+  //   move so it keeps counting down from where it actually was; the other side
+  //   is not ticking, so its committed value is already its live value.
+  const _toMove=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+  if((_toMove==='white'||_toMove==='black')&&gameClocks[_toMove]){
+    const _c=gameClocks[_toMove];
+    const _live=(_c.displayRemainingSec!=null&&Number.isFinite(_c.displayRemainingSec))
+      ?Math.min(_c.remainingSec,_c.displayRemainingSec)
+      :_c.remainingSec;
+    if(Number.isFinite(_live))_c.remainingSec=_live;
+  }
   // Clear any prior timeout state so the resumed clock can tick afresh.
   if(typeof gameClockExpired!=='undefined')gameClockExpired=null;
   // Restart the tick interval if the clock UI is active (gameClockTimerId
@@ -127,7 +192,8 @@ if(window._suppressNextBoardClick){
 }
 if(setupMode){setupClick(r,c);return}
 const pos={row:r,col:c};const p=gameState.board[r][c];
-const canMove=!gameOver&&!isAIThinking&&!pendingPromotion&&!reviewMode&&gameState.currentTurn===playerColor;
+const _reviewExitWaiting=(typeof window!=='undefined'&&window._reviewExitResumeState!=null&&window._reviewExitResumeState===gameState);
+const canMove=!gameOver&&!isAIThinking&&!pendingPromotion&&!reviewMode&&!_reviewExitWaiting&&gameState.currentTurn===playerColor;
 // v1.0.6 NEW: King-then-rook castling gesture.
 // When the user has selected a king that can castle, the castling-capable
 // rooks are visually marked (see _getCastlingRookSquares() below). Clicking
@@ -139,17 +205,12 @@ if(selectedSquare&&canMove){
   const _selPiece=gameState.board[selectedSquare.row]&&gameState.board[selectedSquare.row][selectedSquare.col];
   if(_selPiece?.type==='king'&&_selPiece.color===playerColor){
     // Check if the clicked square is a castling rook for the selected king.
-    const _cr=_getCastlingRookForClick(selectedSquare,{row:r,col:c});
-    if(_cr){
-      // Trigger the castling move: king goes to col 6 (kingside) or col 2 (queenside).
-      const _kingToCol=_cr.side==='kingside'?6:2;
-      const _kingTo={row:selectedSquare.row,col:_kingToCol};
-      // Verify this is a legal move (defensive — _getCastlingRookForClick
-      // already checked legality, but double-check here).
-      if(legalSet.has(_kingTo.row*8+_kingTo.col)){
-        executeMove(selectedSquare,_kingTo);
-        return;
-      }
+    // v1.2.4 round-124 (N02): the engine already says which legal move this rook
+    //   click means — execute THAT entry, never a UI-computed destination.
+    const _crEntry=_getCastlingRookForClick(selectedSquare,{row:r,col:c});
+    if(_crEntry){
+      executeMove(selectedSquare,{row:selectedSquare.row,col:_crEntry.col},null,_crEntry);
+      return;
     }
   }
 }
@@ -172,7 +233,11 @@ if(selectedSquare&&canMove){
       const pr=mp.color==='white'?0:7;
       if(r===pr){pendingPromotion={from:selectedSquare,to:pos,piece:mp};render();return}
     }
-    executeMove(selectedSquare,pos);
+    // v1.2.4 round-124 (N02): a king can have TWO legal entries for one target
+    //   square (ordinary move + castling destination). Ask, never pick silently.
+    const _cands=(legalMvs||[]).filter(function(m){return m&&m.row===r&&m.col===c;});
+    if(mp?.type==='king'&&_cands.length>1){_askCastleDisambiguation(selectedSquare,pos,_cands);return}
+    executeMove(selectedSquare,pos,null,_cands.length===1?_cands[0]:null);
     return
   }
   // Clicked a non-legal square while a piece is selected.
@@ -198,6 +263,10 @@ if(canMove&&p?.color===playerColor){selectedSquare=pos;legalMvs=legalMoves(gameS
   _updateBoardLightweight();return}
 // Clicked empty/opponent square with no selection — allow for control info, but prefer deselect
 if(selectedSquare){selectedSquare=null;legalMvs=[];legalSet=new Set();HapticManager.fire('BUTTON_PRESS');_updateBoardLightweight();return}
+// While moves are blocked (game over, AI thinking, review or the opponent's
+// turn), do not leave a selection with an empty legal-move set behind. Such a
+// stale selection can intercept the first legal click when play resumes.
+if(!canMove){selectedSquare=null;legalMvs=[];legalSet=new Set();_updateBoardLightweight();return}
 selectedSquare=pos;legalMvs=[];legalSet=new Set();HapticManager.fire('BUTTON_PRESS');_updateBoardLightweight();return
 }
 
@@ -210,9 +279,218 @@ selectedSquare=pos;legalMvs=[];legalSet=new Set();HapticManager.fire('BUTTON_PRE
 // renderInternal switched to calling _computeCastlingRookSetForSelection
 // directly). The .side field it returned was never used by any caller.
 /**
- * Given a clicked square, returns the castling side ('kingside'|'queenside')
- * if the clicked square is a castling rook for the selected king. Null otherwise.
+ * Given a clicked square, returns the LEGAL move entry (the engine's own
+ * object, carrying .castle) whose participating rook stands on that square, or
+ * null. v1.2.4 round-124 (N02): the caller executes exactly that entry — the UI
+ * no longer derives a king destination of its own.
  */
+/**
+ * v1.2.4 round-124 (N02): one target square, two legal meanings (an ordinary
+ * king move and the castling destination). The player chooses; when the engine
+ * offers only one meaning the move runs directly.
+ */
+function _askCastleDisambiguation(from,to,cands){
+  const castleEntry=cands.find(function(m){return m&&m.castle;})||null;
+  const plainEntry=cands.find(function(m){return !m||!m.castle;})||null;
+  if(!castleEntry||!plainEntry||typeof _r94ShowDialog!=='function'){
+    executeMove(from,to,null,cands[0]||null);
+    return;
+  }
+  const _node=_r94ShowDialog({
+    titleKey:'castle_ambiguity_title',
+    msgKey:'castle_ambiguity_msg',
+    buttons:[
+      {key:'castle_ambiguity_plain',primary:true,action:function(){executeMove(from,to,null,plainEntry);}},
+      {key:'castle_ambiguity_castle',action:function(){executeMove(from,to,null,castleEntry);}},
+      {key:'btn_cancel',wide:true}
+    ]
+  });
+  window._castleDisambigNode=_node;
+  // v1.2.4 round-179 (B-01 / #7): _r94ShowDialog returns null when another
+  //   modal is already open (singleton). Silently continuing dropped the
+  //   user's click, and auto-playing either candidate would choose for them.
+  //   Tell the user to close the current dialog and let them retry.
+  if(!_node){
+    try{showToast(T('dialog_close_first'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  }
+}
+// v1.2.4 round-136: a clock timeout must not leave the modal castling choice covering the result —
+//   _r94ShowDialog is a singleton, so a later dialog (the game-over prompt) could not open either.
+function _closeCastleDisambigDialog(){
+  const _n=(typeof window!=='undefined')?window._castleDisambigNode:null;
+  if(!_n)return;
+  window._castleDisambigNode=null;
+  if(typeof _r94ForceRemoveDialog==='function')_r94ForceRemoveDialog(_n);
+}
+
+/**
+ * v1.2.4 round-124 (P14): the setup commit fixed the position; starting a game
+ * needs an EXPLICIT time-control choice. Untimed is the default and the previous
+ * game's dlgTimeControl is never inherited.
+ */
+function _askSetupGameStart(){
+  if(typeof document==='undefined'||!document.body||typeof document.createElement!=='function')return;
+  // v1.2.4 round-163 (C1-3): cancel keeps the user's in-progress time-control choice,
+  //   so only seed the default when there is no preserved config. Confirming clears it.
+  if(!window._setupStartCfg||typeof window._setupStartCfg!=='object'){
+    window._setupStartCfg={type:'off',baseSec:300,incrementSec:0,delaySec:0};
+    // v1.2.4 round-139b: the base field keeps its OWN edit draft (see _refreshSetupStartFields).
+    window._setupStartBaseDraft=null;
+    window._setupStartIncDraft=null;window._setupStartDelayDraft=null;
+  }
+  const ov=document.createElement('div');ov.className='dov app-modal';
+  ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-label',T('setup_start_title'));
+  const dlg=document.createElement('div');dlg.className='dlg';dlg.style.maxWidth='380px';
+  const types=[['off','time_control_off'],['sudden','time_control_sudden'],['fischer','time_control_fischer'],['bronstein','time_control_bronstein'],['usdelay','time_control_usdelay']];
+  let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'+T('setup_start_title')+'</h2>'
+    +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'+T('setup_start_msg')+'</div>'
+    // v1.2.4 round-124 (B10-06): the selector gets a visible label associated by id.
+    +'<label for="setupStartType" style="display:block;font-size:.78rem;color:var(--muted);margin-bottom:4px">'+T('time_control_type')+'</label>'
+    +'<select id="setupStartType" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;margin-bottom:10px" onchange="window._setupStartCfg.type=this.value;_refreshSetupStartFields()">';
+  for(const pair of types){html+='<option value="'+pair[0]+'"'+(pair[0]===window._setupStartCfg.type?' selected':'')+'>'+T(pair[1])+'</option>';}
+  html+='</select><div id="setupStartFields"></div>'
+    +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-s" style="flex:1 1 auto;justify-content:center;margin-top:4px" onclick="_cancelSetupGameStart()">'+T('btn_cancel')+'</button><button type="button" class="btn btn-p" style="flex:1 1 auto;justify-content:center;margin-top:4px" onclick="_confirmSetupGameStart()">'+T('setup_start_begin')+'</button></div>';
+  dlg.innerHTML=html;ov.appendChild(dlg);
+  // v1.2.4 round-162 (B1): the player can now back out of the start dialog and
+  //   stay in setup mode. Backdrop click and Escape both cancel.
+  ov.addEventListener('click',function(e){if(e.target===ov)_cancelSetupGameStart();});
+  _openModal(ov,dlg,function(){_cancelSetupGameStart();});
+  window._setupStartOverlay=ov;
+  _refreshSetupStartFields();
+}
+// v1.2.4 round-162 (B1): cancel the setup-start dialog WITHOUT leaving setup mode.
+// Keeps setupMode and _setupFEN so the board stays in the editor.
+function _cancelSetupGameStart(){
+  const ov=(typeof window!=='undefined')?window._setupStartOverlay:null;
+  // v1.2.4 round-164: render() below replaces the setup panel button that opened this
+  //   dialog; remember the modal's return-focus selector before closing and restore it
+  //   on the NEW node (the same pattern as _showSetupModifiedDialog).
+  const _reopenSel=(ov&&typeof _appModalStates!=='undefined'&&_appModalStates.get(ov))
+    ?_appModalStates.get(ov).previousSelector:null;
+  if(ov){
+    if(typeof _closeModal==='function')_closeModal(ov);
+    else if(ov.parentNode)ov.parentNode.removeChild(ov);
+  }
+  if(typeof window!=='undefined'){
+    window._setupStartOverlay=null;
+    // v1.2.4 round-163 (C1-3): keep _setupStartCfg and the field drafts intact so a
+    //   cancelled dialog can be reopened with the same time-control selection; setup
+    //   mode, the board, pieces and the pending flag are left exactly as they were.
+  }
+  try{if(typeof render==='function')render();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  if(_reopenSel&&typeof _restoreFocusBySelector==='function')_restoreFocusBySelector(_reopenSel);
+}
+// v1.2.4 round-164: drop the setup-start time-control selection and its raw field drafts.
+//   Cancel deliberately preserves them within the setup session (C1-3); this helper runs
+//   when the session itself ends (commit, reset/import, or leaving setup mode).
+function _clearSetupStartDraftState(){
+  if(typeof window==='undefined')return;
+  window._setupStartCfg=null;
+  window._setupStartBaseDraft=null;
+  window._setupStartIncDraft=null;
+  window._setupStartDelayDraft=null;
+}
+// v1.2.4 round-139e: the draft read and the listener wiring moved out of
+//   _refreshSetupStartFields — the round-139b/139d drafts pushed it past the cognitive
+//   complexity budget (Sonar S3776).
+function _setupStartDraft(key,fallback){
+  return (typeof window!=='undefined'&&window[key]!=null)?window[key]:fallback;
+}
+function _wireSetupStartDrafts(box){
+  for(const _d of [['#setupStartBase','_setupStartBaseDraft'],['#setupStartInc','_setupStartIncDraft'],['#setupStartDelay','_setupStartDelayDraft']]){
+    const _el=(box&&typeof box.querySelector==='function')?box.querySelector(_d[0]):null;
+    if(_el&&typeof _el.addEventListener==='function'){
+      _el.addEventListener('input',function(){if(typeof window!=='undefined')window[_d[1]]=this.value;});
+    }
+  }
+}
+function _refreshSetupStartFields(){
+  const box=(typeof document!=='undefined')?document.getElementById('setupStartFields'):null;
+  const cfg=window._setupStartCfg;if(!box||!cfg)return;
+  if(cfg.type==='off'){box.innerHTML='';return;}
+  // v1.2.4 round-124 (B8-06 / B10-06): every input has an id its visible label points
+  //   at (a screen reader can name the two numbers).
+  // v1.2.4 round-137b: the scaled branch must use the DECLARED value — round-137 dropped the clamp
+  //   helper but still emitted `k*scale`, so editing the base-time field threw a ReferenceError.
+  // v1.2.4 round-137c: editing must be able to CLEAR a field. Refilling it on input glued the next
+  //   keystrokes onto the old value (5 → backspace → type 12 = 512 minutes). An empty or out-of-range
+  //   field is refused at confirm time instead (time_control_invalid).
+  const num=function(id,label,value,min,max,key,scale){return '<div class="portrait-stack" style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><label for="'+id+'" style="font-size:.78rem;color:var(--muted);flex:1">'+label+'</label><input id="'+id+'" type="number" min="'+min+'" max="'+max+'" value="'+value+'" style="width:80px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.85rem;text-align:center" oninput="const v=this.valueAsNumber;if(Number.isNaN(v)||v<'+min+'||!Number.isInteger(v)||v>'+max+'){return;}window._setupStartCfg.'+key+'='+(scale?('v*'+scale):'v')+';"></div>';};
+  // v1.2.4 round-139b: rebuilding from the config alone would silently replace an UNCONFIRMED
+  //   entry (empty / out-of-range) with the previous value when the time-control type changes.
+  //   The raw text stays in its own draft and is re-displayed; confirm still validates the field.
+  let h=num('setupStartBase',T('time_control_base_min'),_setupStartDraft('_setupStartBaseDraft',Math.round(cfg.baseSec/60)),1,600,'baseSec',60);
+  if(cfg.type==='fischer')h+=num('setupStartInc',T('time_control_inc_sec'),_setupStartDraft('_setupStartIncDraft',cfg.incrementSec),0,60,'incrementSec',0);
+  if(cfg.type==='bronstein'||cfg.type==='usdelay')h+=num('setupStartDelay',T('time_control_delay_sec'),_setupStartDraft('_setupStartDelayDraft',cfg.delaySec),0,60,'delaySec',0);
+  box.innerHTML=h;
+  _wireSetupStartDrafts(box);
+}
+function _confirmSetupGameStart(){
+  const cfg=window._setupStartCfg;if(!cfg)return;
+  // v1.2.4 round-132: the field's oninput handler uses parseInt, which silently truncates
+  //   a decimal entry — validate the REAL value here and refuse to start until it is whole.
+  // v1.2.4 round-133: the clock config is built from the VALIDATED field values, not from
+  //   the parseInt-derived cfg the oninput handler left behind.
+  const _readField=function(id,fallback){
+    if(typeof document==='undefined')return {present:false,value:fallback};
+    const _el=document.getElementById(id);
+    if(!_el)return {present:false,value:fallback};
+    const _n=(typeof _el.valueAsNumber==='number')?_el.valueAsNumber:Number.parseFloat(_el.value);
+    return {present:true,value:_n};
+  };
+  // v1.2.4 round-134: the range belongs to the SAME parsed value the clock is built from.
+  //   The oninput clamp reads parseInt, which turns "1e3" into 1 and leaves the raw text in the
+  //   field, so the confirm step used to see 1000 and start a 1000-minute game. Only a value that
+  //   came from a real field is range-checked; a field-less type (off) keeps the stored config.
+  // v1.2.4 round-164: report a non-integer value and an out-of-range value separately, naming
+  //   the offending field's allowed range instead of reusing the generic whole-number message.
+  const _fieldSpecs=[
+    [_readField('setupStartBase',Math.round(cfg.baseSec/60)),'setupStartBase',1,600,'time_control_base_range'],
+    [_readField('setupStartInc',cfg.incrementSec),'setupStartInc',0,60,'time_control_inc_range'],
+    [_readField('setupStartDelay',cfg.delaySec),'setupStartDelay',0,60,'time_control_delay_range']
+  ];
+  if(!_fieldSpecs[0][0].present||!_fieldSpecs[1][0].present||!_fieldSpecs[2][0].present){
+    // Field-less time-control types keep their stored defaults; still reject non-integers.
+    for(const _sp of _fieldSpecs){
+      if(!_sp[0].present&&!Number.isInteger(_sp[0].value)){
+        try{showToast(T('time_control_invalid'));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+        return;
+      }
+    }
+  }
+  for(const _sp of _fieldSpecs){
+    const _info=_sp[0];
+    if(!_info.present)continue;
+    const _badInt=!Number.isFinite(_info.value)||!Number.isInteger(_info.value);
+    const _badRange=!_badInt&&(_info.value<_sp[2]||_info.value>_sp[3]);
+    if(_badInt||_badRange){
+      try{showToast(T(_badInt?'time_control_invalid':_sp[4]));}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      try{if(typeof document!=='undefined')document.getElementById(_sp[1]).focus();}catch(e){}
+      return;
+    }
+  }
+  const _baseMin=_fieldSpecs[0][0].value;
+  const _incSec=_fieldSpecs[1][0].value;
+  const _delaySec=_fieldSpecs[2][0].value;
+  // v1.2.4 round-163 (C1-3): re-validate the position before committing. An invalid
+  //   position stays in setup mode and shows the editor errors (dialog closed).
+  setupErrors=validateSetupPosition(gameState);
+  if(!Array.isArray(setupErrors))setupErrors=[];
+  if(setupErrors.length>0){
+    try{showToast(T('setup_error_title'));}catch(e){}
+    _cancelSetupGameStart();
+    return;
+  }
+  const ov=window._setupStartOverlay;
+  if(ov&&typeof _closeModal==='function')_closeModal(ov);
+  else if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);
+  window._setupStartOverlay=null;
+  _clearSetupStartDraftState();
+  // v1.2.4 round-163 (C1-3): destructive commit + toggleSetup now happen only here,
+  // after both the time fields and the position validated.
+  _commitSetupGameStart({type:cfg.type,baseSec:_baseMin*60,incrementSec:_incSec,delaySec:_delaySec});
+}
+
 function _getCastlingRookForClick(kingPos,clickedPos){
   if(!kingPos||!clickedPos||!gameState||!gameState.board)return null;
   try{
@@ -231,7 +509,7 @@ function _getCastlingRookForClick(kingPos,clickedPos){
         rookCol=m.castle==='kingside'?7:0;
       }
       if(rookCol>=0&&clickedPos.row===kingPos.row&&clickedPos.col===rookCol){
-        return {side:m.castle};
+        return m;
       }
     }
   }
@@ -239,8 +517,25 @@ function _getCastlingRookForClick(kingPos,clickedPos){
   }catch(e){return null;}
 }
 
-function executeMove(from,to,promotion){
+function executeMove(from,to,promotion,interp){
 try{
+// Terminal state is the FIRST gate at the single move funnel. A late engine
+// bestmove must not create a promotion overlay (or touch ponder state) after
+// the game has already ended.
+if(gameOver){console.warn('[executeMove] rejected: the game is already over');return false;}
+// v1.2.4 round-164: while exitReview(true) waits for an import to settle, the old game
+//   is paused and must not accept a move (which would otherwise mutate the board and
+//   race the import rollback). The AI dispatch path already has the same guard.
+if(typeof window!=='undefined'&&window._reviewExitResumeState!=null&&window._reviewExitResumeState===gameState){
+  console.warn('[executeMove] rejected: review exit import is still settling');
+  return false;
+}
+// v1.2.4 round-120 (R120-09): FIDE 9.3.1 — the side to move may claim the
+//   fifty-move draw before playing the move that completes the 50 moves. The
+//   gate runs before any side effect of this call (ponder handling, promotion
+//   overlay, state mutation), so a raised prompt leaves the game exactly as it
+//   was; declining consumes the click and the player may play again.
+if(typeof _offerPreMoveDrawClaim==='function'&&_offerPreMoveDrawClaim(from,to,promotion))return false;
 // Handle Ponder mode — if engine is pondering, check if the move matches the ponder move
 if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()&&typeof AndroidBridge.isPondering==='function'){
   if(AndroidBridge.isPondering()){
@@ -278,9 +573,27 @@ if(typeof _updateAIThinkDisplay==='function')_updateAIThinkDisplay();
 const piece=gameState.board[from.row][from.col];
 if(piece?.type==='pawn'&&!promotion){
 const pr=piece.color==='white'?0:7;
-if(to.row===pr){pendingPromotion={from,to,piece};render();return}
+if(to.row===pr){pendingPromotion={from,to,piece};render();return false}
 }
-if(!piece)return;
+if(!piece)return false;
+// v1.2.4 round-108 (B-01): game-over guard at the single move funnel.
+//   The two checks below (turn ownership, legal-move membership) do NOT catch
+//   this: a finished game does not change gameState.currentTurn and does not
+//   make moves illegal, so both still pass. Three reachable paths got here with
+//   gameOver already set:
+//   1. The promotion selector outlives a draw claim — halfMoveClock=100, pick a
+//      pawn, click the 8th rank, then accept the draw: pendingPromotion stays
+//      true and .prom-dov (z-index 110) sits ABOVE .gover (20), so the buttons
+//      stay clickable and doPromotion() calls executeMove directly.
+//   2. The promotion selector outlives a clock timeout.
+//   3. A LATE bestmove callback (round-84 BUG-01 documented exactly this window)
+//      whose move is legal and matches the side to move reaches the promotion
+//      branch INSIDE executeMove, which SETS pendingPromotion itself — so this
+//      path opens the selector with no user action at all.
+//   Each one appended a move after the game ended, corrupting moveRecords and
+//   the exported PGN while gameOver still read "draw"/"timeout".
+//   Reproduced on the real bundle in headless Chromium for paths 1 and 2.
+//   The guard itself now runs at function entry, BEFORE this promotion branch.
 // Defense-in-depth: only pawns can be promoted — discard spurious promotion
 // from any source (e.g., corrupted UCI parsing, tablebase, etc.)
 if(promotion&&piece.type!=='pawn')promotion=null;
@@ -299,16 +612,25 @@ if(promotion&&piece.type!=='pawn')promotion=null;
 //   cleared after every move (see below), so it can never be relied on here.
 if(piece.color!==gameState.currentTurn){
   console.warn('[executeMove] rejected: piece color does not match the side to move');
-  return;
+  return false;
 }
 const _vLegal=legalMoves(gameState,{row:from.row,col:from.col});
 let _vHit=null;
+// v1.2.4 round-124 (N02): an explicit interpretation (the engine entry the UI
+//   chose) must be honoured exactly — a square that is BOTH an ordinary king
+//   move and the castling destination has two entries and the first match is
+//   not a valid answer for the other meaning.
+const _hasInterp=!!interp;
+const _wantCastle=interp?(interp.castle||null):null;
 for(const _vlm of _vLegal){
-  if(_vlm.row===to.row&&_vlm.col===to.col&&(_vlm.promotion||null)===(promotion||null)){_vHit=_vlm;break;}
+  if(_vlm.row!==to.row||_vlm.col!==to.col)continue;
+  if((_vlm.promotion||null)!==(promotion||null))continue;
+  if(_hasInterp&&(_vlm.castle||null)!==_wantCastle)continue;
+  _vHit=_vlm;break;
 }
 if(!_vHit){
   console.warn('[executeMove] rejected: move not in the legal move list for the current position');
-  return;
+  return false;
 }
 // Promotion consistency: adopt the legal entry's own promotion field. A
 //   legal non-promotion target never carries .promotion, so a spurious
@@ -317,6 +639,7 @@ if(!_vHit){
 //   the field is truthy) is normalized away here.
 promotion=_vHit.promotion||null;
 stateHistory.push({state:cloneS(gameState),selectedSquare:selectedSquare?{...selectedSquare}:null,legalMvs:[...legalMvs],moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,gameOver,clocks:_snapshotClocks()});
+_redoStack=[];
 // v1.2.3 round-56 (A4): splice(1,1) not shift() — see ui-gameflow.js for the
 //   full rationale (stateHistory[0] must always remain the initial position).
 if(stateHistory.length>200)stateHistory.splice(1,1);
@@ -339,6 +662,11 @@ if(piece.type==='king'){
   // `to` is a plain {row,col} object without the castle flag.
   if(to?.castle){
     mv.castle=to.castle;
+  }else if(_hasInterp){
+    // v1.2.4 round-124 (N02): the chosen interpretation is authoritative — null
+    //   means "ordinary king move"; the stale-legalMvs fallback below would
+    //   otherwise re-attach the castling flag for the same square.
+    mv.castle=_vHit.castle||null;
   }else if(_vHit?.castle){
     // v1.2.4 round-84 (BUG-02 companion): the fresh legal hit carries the
     //   authoritative castle flag for Chess960 — checked BEFORE the stale
@@ -364,10 +692,35 @@ const epCap=piece.type==='pawn'&&gameState.enPassantTarget&&to.row===gameState.e
 const _epDir=piece.color==='white'?1:-1;
 const _epCapSq=epCap?gameState.board[to.row+_epDir][to.col]:undefined;
 const _capturedSq=gameState.board[to.row][to.col]||_epCapSq;
+// v1.2.4 round-160 (N11): continuing an imported game also drops the terminal record the
+//   import left on the old last step — a real eval stays and only loses its gameResult.
+const _prevEvalStep=moveRecords.length;
+if(typeof window!=='undefined'&&window._importedGameResult&&typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.peek==='function'){
+  const _pe=_reviewEvalCache.peek(_prevEvalStep);
+  if(_pe&&_pe.kind==='terminal'&&typeof _reviewEvalCache.delete==='function')_reviewEvalCache.delete(_prevEvalStep);
+  else if(_pe&&_pe.gameResult&&typeof _reviewEvalCache.set==='function'){const _ne=Object.assign({},_pe);delete _ne.gameResult;_reviewEvalCache.set(_prevEvalStep,_ne);}
+}
 const _elapsed=((_monoNow()-_turnStartTime)/1000).toFixed(1);moveRecords.push({notation,from:posAlg(from),to:posAlg(to),piece,captured:_capturedSq,isCheck:ic,isCastling:cast,promotion:promotion||null,time:_elapsed});setTurnStartTime(_monoNow());
+// v1.2.4 round-159 (N18/N19): continuing an imported game invalidates its imported [Result].
+if(typeof window!=='undefined')window._importedGameResult=null;
 // v1.0.4 EXPANSION (this round): commit the elapsed time to the moving side's clock.
 // This applies Fischer increment / Bronstein-US-delay deduction rules.
 if(typeof recordMoveEnd==='function')recordMoveEnd(piece.color);
+// v1.2.4 round-167 (K50) / round-169 (#32/#33): the clock state right AFTER this move completed
+//   (the turn change) is stored on the record itself. gameState is still the pre-move state here,
+//   so the NEW side to move is passed explicitly — otherwise the snapshot recomputes the mover's
+//   already-committed clock and reports the wrong side to move. The pre-move undo snapshot pushed
+//   into stateHistory above is unchanged.
+try{
+  if(typeof _snapshotClocks==='function'&&typeof gameClocks!=='undefined'&&gameClocks&&moveRecords.length){
+    const _clkRec=moveRecords[moveRecords.length-1];
+    const _nextTurn=(typeof OPP_COLOR!=='undefined'&&OPP_COLOR[piece.color])?OPP_COLOR[piece.color]:(piece.color==='white'?'black':'white');
+    if(_clkRec&&typeof _clkRec==='object'&&!_clkRec.turnClocks)_clkRec.turnClocks=_snapshotClocks(_nextTurn);
+  }
+}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+// v1.2.4 round-123 (R123-11): 拒绝记录只在本回合有效 —— 落子提交后清空，
+//   否则同一局面以后再出现时会被旧记录挡住（函数由 game-logic.js 提供）。
+if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
 // v1.0.4 EXPANSION (this round): compute and cache visual annotations
 // ([%csl]/[%cal]) for this move. The cache key is the moveRecords index.
 // Selection rules:
@@ -444,7 +797,8 @@ setTimeout(()=>{
 try{
 if(gameState.hash!==_hashAtSched)return; // stale — abort
 const gsr=!setupMode&&gameStatus(gameState);
-const _gsKey=gameState.hash+'|'+gameState.currentTurn;_cachedStatus=gsr;_cachedStatusKey=_gsKey;
+// v1.2.4 round-87 (T-05): include the move counters — see ui.js.
+const _gsKey=(gameState.posKey||gameState.hash)+'|'+gameState.currentTurn+'|'+gameState.halfMoveClock+'|'+(gameState.posCount?(gameState.posCount.get(gameState.posKey)||0):0);_cachedStatus=gsr;_cachedStatusKey=_gsKey;
 if(gsr&&!gameOver){
 gameOverSoundPlayed=false;_applyGameOver(gsr);
 requestAnimationFrame(()=>{updateAfterMove();});
@@ -455,11 +809,14 @@ requestAnimationFrame(()=>{updateAfterMove();});
 // to be fully populated first.
 try{if(typeof _checkPVDivergence==='function')_checkPVDivergence();}catch(e){console.warn('PVDivergence check failed:',e);}
 try{if(typeof _checkPVDivergenceSANs==='function')_checkPVDivergenceSANs();}catch(e){console.warn('PVDivergenceSANs check failed:',e);}
-if(!gameOver&&gameState.currentTurn!==playerColor){setTimeout(doAIMove,0);}
+// v1.2.4 round-86 (P0-39): do not start the AI move while the draw-claim
+  //   prompt is up -- the game is suspended until the player decides.
+  if(!gameOver&&!(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)&&gameState.currentTurn!==playerColor){setTimeout(doAIMove,0);}
 }
 }catch(e){console.error('executeMove deferred callback error:',e)}
 },_deferMs);
-}catch(e){console.error('executeMove error:',e)}}
+return true;
+}catch(e){console.error('executeMove error:',e);return false;}}
 
 // P3: Common animation cleanup for undo/redo/flip operations
 function _clearAnimationState(){
@@ -483,6 +840,30 @@ function _clearAnimationState(){
 
 function undoMove(){
 if(isAIThinking&&!setupMode)return;
+// v1.2.4 round-167 (K36): while exitReview(true) waits for an import to settle, the old game is
+//   paused — an undo would mutate the state the import is about to replace or roll back.
+//   Same gate as executeMove().
+if(typeof window!=='undefined'&&window._reviewExitResumeState!=null&&window._reviewExitResumeState===gameState){
+  console.warn('[undoMove] rejected: review exit import is still settling');
+  return;
+}
+// v1.0.2 FIX: When undo is at the end (no more history), give BUTTON_PRESS
+// feedback instead of the normal undo (PIECE_SELECT) feedback.
+// v1.2.4 round-120 (R120-10): a crash-recovered snapshot without a real
+//   stateHistory is restored with ONE synthetic base entry (recoveryBase) that
+//   holds the current position and an empty move list. Popping it would leave
+//   the board unchanged while deleting every restored move from moveRecords,
+//   so it is treated exactly like "nothing to undo". Real entries pushed after
+//   the restore stay fully undoable; the guard only fires at the base.
+const _undoTail=stateHistory.length?stateHistory[stateHistory.length-1]:null;
+if(stateHistory.length<=1||(_undoTail&&_undoTail.recoveryBase===true)){
+  HapticManager.fire('BUTTON_PRESS');
+  // v1.0.8 PHASE 22 supplement: error sound (nothing to undo)
+  try{if(typeof playSound==='function')playSound('error');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  return;
+}
+// v1.2.4 round-139d: only a REAL undo voids the in-flight request and the pending hint — a
+//   no-op undo (empty history or the synthetic recoveryBase) must leave the hint usable.
 // v1.2.4 round-84 (R77 BUG-01): undo rewinds the position, so any in-flight
 //   engine request for the pre-undo position is void — invalidate the epoch
 //   (a bestmove can sit in the Java postJsCallback queue even though the AI
@@ -491,14 +872,9 @@ if(isAIThinking&&!setupMode)return;
 //   would otherwise still accept it as current.
 if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('undo');
 if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
-// v1.0.2 FIX: When undo is at the end (no more history), give BUTTON_PRESS
-// feedback instead of the normal undo (PIECE_SELECT) feedback.
-if(stateHistory.length===0){
-  HapticManager.fire('BUTTON_PRESS');
-  // v1.0.8 PHASE 22 supplement: error sound (nothing to undo)
-  try{if(typeof playSound==='function')playSound('error');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  return;
-}
+// v1.2.4 round-139h: a hint whose 10 ms dispatch timer is still pending must be cancelled too,
+//   or its callback asks the engine about the post-undo position nobody asked about.
+if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
 // v1.0.8 PHASE 22 supplement: undo sound (逆向回旋音)
 try{if(typeof playSound==='function')playSound('undo');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 _cachedStatus=null;_cachedStatusKey='';_updateEvalDisplay(); // _resetEvalState now inside requestEngineEval()
@@ -512,7 +888,15 @@ let steps=0;
 // (The previous code read `prev.lastMove.from`, which is the move from BEFORE the
 // one being undone — that pointed to the wrong square, so auto-select never fired.)
 let _playerMoveFrom=null;
-while(stateHistory.length>0&&steps<3){
+let _undonePlayerMove=false;
+const _aiOpeningUndo=playerColor==='black'&&moveRecords.length===1&&stateHistory.length===2&&gameState.currentTurn===playerColor;
+while(stateHistory.length>1&&steps<3){
+// v1.2.4 round-121 (R121-02): the synthetic recovery base must never be popped
+//   — not even in a LATER iteration of this loop. The entry guard above only
+//   protected the FIRST pop: after undoing the player's own move it can still
+//   be the engine's turn, and the loop would continue into the synthetic base
+//   and wipe the restored move list.
+if(stateHistory[stateHistory.length-1]&&stateHistory[stateHistory.length-1].recoveryBase===true)break;
 // Capture the move being undone BEFORE we pop the state history entry.
 // After we restore, gameState will be the pre-move state — and the piece
 // that was moved will be back at this from-square.
@@ -525,18 +909,22 @@ if(!prev||!prev.state){
   if(prev)stateHistory.push(prev);
   break;
 }
-// Push current state to redo stack BEFORE restoring
-_redoStack.push({state:cloneS(gameState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,clocks:_snapshotClocks()});
+// Push current state to redo stack BEFORE restoring (a player move is redoable;
+// an AI-only opening move that is popped below must not leave a redo entry).
+const _redoSnapshot={state:cloneS(gameState),moveRecords:[...moveRecords],lastMove:lastMove?{...lastMove}:null,clocks:_snapshotClocks()};
 gameState=prev.state;
 // If the move being undone was a PLAYER move, capture its from-position.
 // The piece is now back at that square in the restored gameState.
+let _wasPlayerMove=false;
 if(_undoneMove?.from){
   const fromRow=_undoneMove.from.row,fromCol=_undoneMove.from.col;
   const pieceAtFrom=gameState.board[fromRow]&&gameState.board[fromRow][fromCol];
   if(pieceAtFrom?.color===playerColor){
+    _wasPlayerMove=true;_undonePlayerMove=true;
     _playerMoveFrom={row:fromRow,col:fromCol};
   }
 }
+if(!_aiOpeningUndo)_redoStack.push(_redoSnapshot);
 moveRecords=prev.moveRecords||[];lastMove=prev.lastMove;gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
 // v1.2.3 round-23 (Q3 fix): restore clocks from snapshot so the clock
 //   state stays in sync with the board state after undo.
@@ -544,6 +932,10 @@ _restoreClocks(prev.clocks);
 steps++;
 if(gameState.currentTurn===playerColor)break;
 }
+// v1.2.4 round-159 (N18/N19): undoing changes the line, so the imported [Result] no longer applies.
+if(typeof window!=='undefined'&&steps>0)window._importedGameResult=null;
+// v1.2.4 round-123 (R123-11): 撤销后本回合的拒绝记录失效（只在本回合有效）。
+if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
 // v1.0.5 Round-6 Rev64 (2026.6.27): Invalidate cached PGN-related data for the
 // undone moves. After undo, moveRecords is shorter; any cache entries keyed by
 // move index beyond the new length correspond to moves that no longer exist.
@@ -575,32 +967,18 @@ if(gameState.currentTurn===playerColor)break;
 // re-requested, annotations re-computed).
 if(typeof _invalidateCachesForUndoneMoves==='function'){
   _invalidateCachesForUndoneMoves(moveRecords.length);
-}else{
-  // Inline fallback (in case the function isn't defined yet — defensive)
-  try{
-    if(_reviewEvalCache !== undefined&&_reviewEvalCache){
-      const _keysToDelete=[];
-      if(typeof _reviewEvalCache.keys==='function'){
-        for(const k of _reviewEvalCache.keys()){
-          if(typeof k==='number'&&k>moveRecords.length)_keysToDelete.push(k);
-        }
-      }
-      for(const k of _keysToDelete)_reviewEvalCache.delete(k);
-    }
-  }catch(e){console.warn('undoMove: eval cache invalidation failed',e);}
-  try{
-    if(typeof _visualAnnotationsCache!=='undefined'&&_visualAnnotationsCache){
-      const _vaKeysToDelete=[];
-      for(const k of _visualAnnotationsCache.keys()){
-        if(typeof k==='number'&&k>=moveRecords.length)_vaKeysToDelete.push(k);
-      }
-      for(const k of _vaKeysToDelete)_visualAnnotationsCache.delete(k);
-    }
-  }catch(e){console.warn('undoMove: visual annotation cache invalidation failed',e);}
-  try{
-    if(typeof _cachedOriginalPGN!=='undefined')_cachedOriginalPGN=null;
-  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
+// v1.2.4 round-108 (C-01): the 43-line "Inline fallback" else-branch that used
+//   to sit here is REMOVED. _invalidateCachesForUndoneMoves is a function
+//   DECLARATION in ui.js, and build-chess.py concatenates every module into one
+//   <script>, so declarations hoist across the whole bundle — the
+//   typeof guard was always 'function' and the else branch was 100% unreachable
+//   in the shipped bundle. round-100 (T-39) had already recorded that this copy
+//   had DRIFTED from the authoritative implementation (it missed the
+//   '_initial' sentinel and the reviewCritical recompute) and was hand-fixed
+//   back into agreement — i.e. the same logic was maintained twice, which is the
+//   drift mechanism itself. A bundle-level load failure would mean no script runs
+//   at all, so there is nothing to defend against here.
 // After undo, select the piece at the player's original (from) position.
 // This is the position the piece was at BEFORE the player moved it, so the user
 // can see its legal moves and potentially make a different move.
@@ -619,15 +997,15 @@ if(_playerMoveFrom&&!gameOver){
 }else{
   selectedSquare=null;legalMvs=[];legalSet=new Set();
 }
-render();requestEngineEval();if(!gameOver&&!setupMode&&gameState.currentTurn!==playerColor){doAIMove();}}
+render();requestEngineEval();if(steps>0&&!gameOver&&!setupMode&&gameState.currentTurn!==playerColor){doAIMove();}}
 
 function redoMove(){
 if(isAIThinking)return;
-// v1.2.4 round-84 (R77 BUG-01): redo advances the position from the redo
-//   stack — same invalidation contract as undoMove (void in-flight engine
-//   requests computed for the pre-redo position, retire a pending hint).
-if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('redo');
-if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
+// v1.2.4 round-167 (K36): a redo during a settling review-exit import would mutate the paused game.
+if(typeof window!=='undefined'&&window._reviewExitResumeState!=null&&window._reviewExitResumeState===gameState){
+  console.warn('[redoMove] rejected: review exit import is still settling');
+  return;
+}
 // v1.0.2 FIX: When redo is at the end (empty redo stack), give BUTTON_PRESS
 // feedback instead of the normal redo feedback — consistent with undo behavior.
 if(_redoStack.length===0){
@@ -636,6 +1014,16 @@ if(_redoStack.length===0){
   try{if(typeof playSound==='function')playSound('error');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
   return;
 }
+// v1.2.4 round-139f: only a REAL redo voids the in-flight request and the pending hint — a
+//   no-op redo (empty redo stack) must leave the hint usable.
+// v1.2.4 round-84 (R77 BUG-01): redo advances the position from the redo
+//   stack — same invalidation contract as undoMove (void in-flight engine
+//   requests computed for the pre-redo position, retire a pending hint).
+if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('redo');
+if(isHintLoading){setHintLoading(false);setHintBarInfo('');setHintText('');}
+// v1.2.4 round-139h: a hint whose 10 ms dispatch timer is still pending must be cancelled too,
+//   or its callback asks the engine about the post-redo position nobody asked about.
+if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
 // v1.0.8 PHASE 22 supplement: redo sound (正向回旋音)
 try{if(typeof playSound==='function')playSound('redo');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 _cachedStatus=null;_cachedStatusKey='';_updateEvalDisplay();
@@ -660,8 +1048,14 @@ if(selectedSquare){
   }
 }else{legalMvs=[];legalSet=new Set();}
 moveRecords=nxt.moveRecords;lastMove=nxt.lastMove;gameOver=null;_gameOverStatusKey=null;gameOverSoundPlayed=false;
+// v1.2.4 round-175 (P1-06): redo can land on a terminal position (mate/stalemate/
+//   75-move/fivefold). Re-derive gameOver BEFORE _restoreClocks so the finished
+//   game does not disappear and its clock interval is not restarted.
+try{const _redoSt=gameStatus(gameState);if(_redoSt)_applyGameOver(_redoSt);}catch(e){console.warn('[UI] redo terminal status failed:',e?.message?e.message:e);}
 // v1.2.3 round-23 (Q3 fix): restore clocks from snapshot after redo too.
 _restoreClocks(nxt.clocks);
+// v1.2.4 round-123 (R123-11): 重做后本回合的拒绝记录失效（只在本回合有效）。
+if(typeof clearDrawClaimDeclined==='function')clearDrawClaimDeclined();
 // v1.0.2 FIX (first-principles): Redo must NOT trigger AI.
 // The redo stack contains moves that were ALREADY played (and then undone).
 // Each redo pops one entry and restores the corresponding state. Undo always
@@ -680,20 +1074,372 @@ render();requestEngineEval();
 HapticManager.fire('PIECE_SELECT');
 }
 
-function flipBoard(){
-  // v1.0.8 PHASE 22 supplement: flip sound (嗖声)
-  try{if(typeof playSound==='function')playSound('flip');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  // v1.0.8 PHASE 24 (bug fix): clear animation state so a mid-animation flip
-  //   doesn't leave an overlay at the wrong orientation.
+
+// ==========================================================================
+// v1.2.4 round-94: shared bilingual dialog framework.
+//   Style is deliberately the SAME as the existing .dov/.dlg/.dlg-btns
+//   modals (see _withPGNSaveCheck / stats.html _showStatsImportBackPrompt):
+//   z-index 10000, aria-modal, primary/secondary .btn, haptic feedback.
+//   EVERY multi-option dialog's BACK key and backdrop click execute the
+//   NEGATIVE choice (cancel / discard / later / no flip / do not enable).
+// ==========================================================================
+// round-114 (R-28): ARIA alone does not make a modal keyboard-accessible.
+// Keep focus ownership with each overlay so forced teardown follows the same
+// listener cleanup and focus-restoration path as an ordinary dismiss.
+const _appModalStates=new WeakMap();
+function _appModalFocusables(dlg){
+  return Array.from(dlg.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(function(el){
+    return !el.disabled&&el.getAttribute('aria-hidden')!=='true'&&el.tabIndex!==-1;
+  });
+}
+// v1.2.4 round-123 (R123-16): 焦点恢复必须落在「最后一次重绘之后」—— render()
+//   会整体重建 #app，把刚聚焦的节点换掉。render() 可能同步执行，也可能被节流
+//   到下一帧，所以连等两帧再定位：第一帧让已排队的重绘落地，第二帧在新 DOM
+//   上聚焦。
+function _restoreFocusBySelector(selector){
+  const _focus=function(){
+    // v1.2.4 round-154 (B11): if a modal opened after this close, it already owns the
+    //   focus — restoring the old trigger two frames later would steal it back.
+    const _ae=document.activeElement;
+    if(_ae&&_ae!==document.body&&typeof _ae.closest==='function'&&_ae.closest('.dov'))return false;
+    let el=null;
+    // v1.2.4 round-180 (B01): _a11yKeyOf() keys -- "id:<id>" or "k:<data-a11y-key>".
+    try{
+      if(typeof selector==='string'&&selector.indexOf('id:')===0)el=document.getElementById(selector.slice(3));
+      else if(typeof selector==='string'&&selector.indexOf('k:')===0){
+        const _k=selector.slice(2);const _l=document.querySelectorAll('[data-a11y-key]');
+        for(let _i=0;_i<_l.length;_i++){if(_l[_i].getAttribute('data-a11y-key')===_k){el=_l[_i];break;}}
+      }else el=document.querySelector(selector);
+    }catch(e){return false;}
+    if(!el||typeof el.focus!=='function')return false;
+    try{el.focus({preventScroll:true});}catch(e){try{el.focus();}catch(_){}}
+    return true;
+  };
+  requestAnimationFrame(function(){requestAnimationFrame(_focus);});
+}
+function _openModal(overlay,dlg,onEscape){
+  if(!overlay||!dlg)return null;
+  // v1.2.4 round-123 (R123-16): 记下可重定位的 selector —— 触发控件常被
+  //   render() 重建，旧节点断开后只能按 selector 找回新节点（头部「完成」
+  //   按钮的 id 由 ui.js 提供）。
+  const _prev=document.activeElement;
+  // v1.2.4 round-180 (B01): restore by stable key (id: or k:data-a11y-key) so
+  //   triggers rebuilt by render() are found again after the modal closes.
+  const _prevKey=(typeof _a11yKeyOf==='function')?_a11yKeyOf(_prev):((_prev&&_prev.id)?('id:'+_prev.id):'');
+  const state={previousFocus:_prev,previousSelector:_prevKey||null,onEscape:onEscape,keydown:null};
+  if(typeof dlg.hasAttribute!=='function'||!dlg.hasAttribute('tabindex'))dlg.setAttribute('tabindex','-1');
+  state.keydown=function(e){
+    if(_appModalStates.get(overlay)!==state)return;
+    if(e.key==='Escape'||e.key==='Esc'){
+      e.preventDefault();e.stopPropagation();
+      if(typeof state.onEscape==='function')state.onEscape();else _closeModal(overlay);
+      return;
+    }
+    if(e.key!=='Tab')return;
+    const items=_appModalFocusables(dlg);
+    if(!items.length){e.preventDefault();dlg.focus();return;}
+    const first=items[0],last=items[items.length-1],active=document.activeElement;
+    if(e.shiftKey&&(active===first||!dlg.contains(active))){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&(active===last||!dlg.contains(active))){e.preventDefault();first.focus();}
+  };
+  overlay.addEventListener('keydown',state.keydown);
+  _appModalStates.set(overlay,state);
+  if(!overlay.parentNode)document.body.appendChild(overlay);
+  const items=_appModalFocusables(dlg),target=items.length?items[0]:dlg;
+  try{target.focus({preventScroll:true});}catch(e){try{target.focus();}catch(_){}}
+  return overlay;
+}
+function _closeModal(overlay){
+  if(!overlay)return false;
+  const state=_appModalStates.get(overlay);
+  if(state){
+    try{overlay.removeEventListener('keydown',state.keydown);}catch(e){}
+    _appModalStates.delete(overlay);
+  }
+  const removed=!!overlay.parentNode;
+  try{overlay.remove();}catch(e){}
+  const previous=state&&state.previousFocus;
+  if(previous&&previous.isConnected&&typeof previous.focus==='function'){
+    try{previous.focus({preventScroll:true});}catch(e){try{previous.focus();}catch(_){}}
+  }else if(state&&state.previousSelector){
+    // v1.2.4 round-123 (R123-16): 旧节点已被 render() 换掉 —— 在最后一次
+    //   重绘之后按 selector 重新定位并聚焦新节点。
+    _restoreFocusBySelector(state.previousSelector);
+  }
+  return removed;
+}
+
+let _r94DialogVisible=false;
+let _r94DialogNode=null;
+let _r94DialogNegative=null;
+
+function _r94Esc(text){
+  return String(text==null?'':text).replace(/[&<>"']/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+/** Dismiss = NEGATIVE choice. Shared by BACK, backdrop and Cancel buttons. */
+function _r94DialogDismiss(expectedNode){
+  if(!_r94DialogVisible)return;
+  if(expectedNode&&_r94DialogNode!==expectedNode)return;
+  _r94DialogVisible=false;
+  const closingNode=_r94DialogNode;
+  if(closingNode)_closeModal(closingNode);
+  _r94DialogNode=null;
+  const negative=_r94DialogNegative;
+  _r94DialogNegative=null;
+  if(typeof negative==='function'){
+    try{negative();}catch(e){console.warn('[UI] r94 negative action failed:',e?.message?e.message:e);}
+  }
+}
+
+/**
+ * @param {object} opts {titleKey, msgKey|text, negative, buttons[]}
+ *   button = {key, primary, wide, action}. `action` runs AFTER the overlay
+ *   is removed so it may open a follow-up dialog (_showStatsImportBackPrompt).
+ */
+// v1.2.4 round-100 (T-37): force-remove the shared dialog overlay
+//   WITHOUT running its negative action. The overlay is body-appended
+//   (z-index:10000) and therefore survives render()'s innerHTML rebuild —
+//   a game-state reset (ui.js _resetGameUIState) would otherwise leave the
+//   backdrop masking the new game. This is the same "forced removal"
+//   convention the setup-exit / exit-confirm overlays use, and it keeps
+//   the overlay's ownership in this module (ui.js only calls this helper).
+function _r94ForceRemoveDialog(expectedNode){
+  // A caller that owns a dialog may remove ONLY that instance. In particular,
+  // a recovery timeout must never delete a newer dialog created by somebody
+  // else after the recovery prompt was dismissed.
+  if(expectedNode&&_r94DialogNode!==expectedNode)return false;
+  const removed=_r94DialogNode;
+  _r94DialogVisible=false;
+  _r94DialogNegative=null;
+  if(removed)_closeModal(removed);
+  _r94DialogNode=null;
+  return !!removed;
+}
+function _r94ShowDialog(opts){
+  if(_r94DialogVisible){
+    // v1.2.4 round-95 (C3): a stale "visible" flag (an older safety-net
+    //   removed our node) must not block EVERY later dialog. Recover.
+    if(!_r94DialogNode?.parentNode){
+      const staleNode=_r94DialogNode;
+      _r94DialogVisible=false;
+      _r94DialogNode=null;
+      _r94DialogNegative=null;
+      if(staleNode)_closeModal(staleNode);
+    }else return null;            // 真正已有弹窗，防重入
+  }
+  // Invalidate any pending onSettingsImported safety-net timers: they were
+  //   captured under an older generation and must not remove this dialog.
+  // round-98 (Sonar #12): call the accessor declared with the binding in
+  //   ai-bridge.js instead of a bare write to a name this file never declares.
+  if(typeof _bumpSettingsImportGen==='function')_bumpSettingsImportGen();
+  _r94DialogVisible=true;
+  _r94DialogNegative=(typeof opts.negative==='function')?opts.negative:null;
+  const title=T(opts.titleKey);
+  const msg=(opts.text!=null)?opts.text:T(opts.msgKey);
+  const ov=document.createElement('div');
+  ov.className='dov app-modal';
+  ov.setAttribute('role','dialog');
+  ov.setAttribute('aria-modal','true');
+  ov.setAttribute('aria-label',title);
+  const dlg=document.createElement('div');
+  dlg.className='dlg';
+  // v1.2.4 round-123 (R123-17 / F12): 竖屏规则 .dlg:not([style*="max-width"])
+  //   把没有内联 max-width 的弹窗拉成通栏全屏；这三个 JS 建的弹窗按 round-114
+  //   的约定写成 380px 卡片。
+  dlg.style.maxWidth='380px';
+  let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:12px;font-size:1.05rem">'
+    +_r94Esc(title)+'</h2>'
+    +'<div style="font-size:.88rem;color:var(--text,#f5e6c8);line-height:1.6;margin-bottom:14px">'
+    +_r94Esc(msg)+'</div>'
+    +'<div class="dlg-btns" style="display:flex;gap:6px;flex-wrap:wrap">';
+  const buttons=opts.buttons||[];
+  buttons.forEach(function(b,i){
+    html+='<button type="button" class="btn '+(b.primary?'btn-p':'btn-s')
+      +'" data-r94="'+i+'" style="flex:1 1 '+(b.wide?'100%':'auto')
+      +';justify-content:center;margin-top:4px">'+_r94Esc(T(b.key))+'</button>';
+  });
+  html+='</div>';
+  dlg.innerHTML=html;
+  ov.appendChild(dlg);
+  // Backdrop = negative choice (same handler as BACK).
+  ov.addEventListener('click',function(e){if(e.target===ov)_r94DialogDismiss(ov);});
+  buttons.forEach(function(b,i){
+    const el=dlg.querySelector('[data-r94="'+i+'"]');
+    if(!el)return;
+    el.addEventListener('click',function(){
+      // A detached button from an older dialog cannot close a newer one.
+      if(_r94DialogNode!==ov)return;
+      try{HapticManager.fire('BUTTON_PRESS');}catch(e){}
+      // Clear BEFORE the action: a positive action may open another dialog.
+      _r94DialogVisible=false;
+      _r94DialogNegative=null;
+      _closeModal(ov);
+      _r94DialogNode=null;
+      if(typeof b.action==='function'){
+        try{b.action();}catch(e){console.warn('[UI] r94 button action failed:',e?.message?e.message:e);}
+      }
+    });
+  });
+  _r94DialogNode=ov;
+  _openModal(ov,dlg,function(){_r94DialogDismiss(ov);});
+  return ov;
+}
+
+/** P1-17: stats-page PGN did not reach the main page. BACK = Discard. */
+function _showStatsPgnHandoffPrompt(pgnText,reqNo){
+  const _handoffOv=_r94ShowDialog({
+    titleKey:'stats_pgn_handoff_title',
+    msgKey:'stats_pgn_handoff_msg',
+    negative:null,
+    buttons:[
+      {key:'btn_retry',primary:true,action:function(){
+        if(typeof _showStatsImportBackPrompt==='function'){
+          // An explicit retry must re-take the request the handoff already recorded.
+          // v1.2.4 round-161 (N20): but ONLY its own request. The direct path records the
+          //   newer reqNo it took over; clearing that mark here let this old dialog's retry
+          //   re-import its old PGN over the newer game. A later request refuses the retry.
+          const _taken=(typeof window!=='undefined')?window._statsImportBackTakenReq:null;
+          if(_taken!=null&&reqNo!=null&&_taken>reqNo){
+            try{showToast(T('stats_import_back_superseded'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+            return;
+          }
+          if(typeof window!=='undefined')window._statsImportBackTakenReq=null;
+          _showStatsImportBackPrompt(pgnText,reqNo);
+        }
+      }},
+      {key:'btn_discard',primary:false,action:function(){/* 放弃导入内容 */}}
+    ]
+  });
+  // v1.2.4 round-139g: the fallback owns this request — without recording it, a delayed
+  //   receipt lets onResume() dispatch the same request again through the direct path, which
+  //   would import it twice or show a second prompt.
+  // v1.2.4 round-154 (N56): only a dialog that REALLY opened owns it — a refused handoff
+  //   must leave the number free for the direct path, not swallow the import silently.
+  if(_handoffOv&&typeof window!=='undefined'&&reqNo!=null)window._statsImportBackTakenReq=reqNo;
+  // v1.2.4 round-163 (C1-8): explicit takeover result for the Java receipt protocol.
+  return !!_handoffOv;
+}
+
+/** P1-18: engine exists but JS bridge is gone. BACK = Later (no retry). */
+function _showBridgeUnavailableDialog(){
+  _r94ShowDialog({
+    titleKey:'bridge_unavailable_title',
+    msgKey:'bridge_unavailable_msg',
+    negative:null,
+    buttons:[
+      {key:'btn_retry',primary:true,action:function(){
+        try{
+          // v1.2.4 round-100 (T-04/T-24): call the dedicated re-arm entry
+          //   point. The old code called _attemptEngineInit(), whose
+          //   _engineInitAttempted guard made the Retry button a NO-OP after
+          //   a successful startup init (the dialog is shown when the engine
+          //   RE-CREATION threw, i.e. initEngine() had already succeeded).
+          //   The unreachable else-if branch (AndroidBridge.initEngine) was
+          //   removed: _attemptEngineInit is a function declaration, so the
+          //   'typeof ... === function' test never fell through to it.
+          if(typeof _retryEngineInit==='function')_retryEngineInit();
+        }catch(e){console.warn('[UI] engine re-init failed:',e?.message?e.message:e);}
+      }},
+      {key:'btn_later',primary:false,action:function(){/* 消极：不重试 */}}
+    ]
+  });
+}
+
+/** P1-14: single-button detail for a FAILED settings import. BACK = close. */
+function _showImportFailureDetail(msg){
+  _r94ShowDialog({
+    titleKey:'import_failed_title',
+    text:msg,
+    negative:null,
+    buttons:[{key:'btn_cancel',primary:false,action:function(){}}]
+  });
+}
+
+/** P1-11: enabling autoConfig recomputes live Threads/Hash. BACK = Cancel. */
+function _showAutoConfigConfirm(onConfirm){
+  _r94ShowDialog({
+    titleKey:'autoconfig_overwrite_title',
+    msgKey:'autoconfig_overwrite_msg',
+    negative:null,
+    buttons:[
+      {key:'btn_continue',primary:true,action:function(){
+        if(typeof onConfirm==='function')onConfirm();
+      }},
+      {key:'btn_cancel',primary:false,action:function(){/* 不开启 */}}
+    ]
+  });
+}
+
+/** P1-40: three-way flip. BACK = Cancel (no flip at all). */
+function _showFlipModeDialog(){
+  _r94ShowDialog({
+    titleKey:'flip_mode_title',
+    msgKey:'flip_mode_msg',
+    negative:function(){/* 消极：不翻转 */},
+    buttons:[
+      {key:'flip_view_only',primary:false,action:function(){_applyFlipViewOnly();}},
+      {key:'flip_switch_side',primary:false,action:function(){_applyFlipSwitchSide();}},
+      {key:'btn_cancel',primary:false,wide:true,action:function(){}}
+    ]
+  });
+}
+
+function _r94IsFlipped(){
+  return (typeof playerColor!=='undefined'&&playerColor==='black')
+    !==(typeof boardFlipped!=='undefined'&&boardFlipped);
+}
+
+/** Camera only — playerColor (and therefore AI turn / PGN names) is untouched. */
+function _applyFlipViewOnly(){
+  try{if(typeof playSound==='function')playSound('flip');}catch(e){}
+  _clearAnimationState();
+  // round-98 (Sonar #14): accessor declared with the binding in game-logic.js.
+  if(typeof _flipBoardFlipped==='function')_flipBoardFlipped();
+  selectedSquare=null;legalMvs=[];legalSet=new Set();
+  _cachedBwrap=null;
+  render();
+  showToast(_r94IsFlipped()?T('view_black'):T('view_white'));
+}
+
+/** Explicit side switch — kept behind the dialog so the consequence is clear. */
+function _applyFlipSwitchSide(){
   _clearAnimationState();
   playerColor=OPP_COLOR[playerColor];
+  // v1.2.4 round-131: the side really changed, so an in-flight AI request belongs to the
+  //   OLD side — invalidate it, stop the engine and drop the safety timer before the new
+  //   side dispatches. _applyFlipViewOnly() stays camera-only.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('flip-switch-side');
+  try{
+    if(typeof _engineStopHard==='function')_engineStopHard();
+    else if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.engineStop==='function')AndroidBridge.engineStop();
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);setAiSafetyTimerId(null);}
+  isAIThinking=false;
+  // v1.2.4 round-136: an invalidated request is not a timeout — the next search must start with
+  //   a fresh retry budget, or the third dispatch reports a timeout without dispatching at all.
+  setAiRetryCount(0);
+  // v1.2.4 round-132: a pending HINT request of the old side is void too — its watchdog
+  //   must not restart an engine search and a late onHintMove must be dropped.
+  if(typeof _clearHintSafetyTimer==='function')_clearHintSafetyTimer();
+  setHintLoading(false);setHintText('');setHintBarInfo('');
   selectedSquare=null;legalMvs=[];legalSet=new Set();
   _cachedBwrap=null;
   render();
   requestEngineEval();
-  // If after flip it's AI's turn, trigger AI move
   if(!gameOver&&!setupMode&&!isAIThinking&&gameState.currentTurn!==playerColor){doAIMove();}
-  showToast(playerColor==='white'?T('view_white'):T('view_black'));
+  showToast(_r94IsFlipped()?T('view_black'):T('view_white'));
+}
+// ==========================================================================
+
+// v1.2.4 round-94 (P1-40): 🔃 used to swap playerColor (the human's SIDE),
+//   which made the engine immediately play a move the human never asked
+//   for and flipped the eval bar / control map / exported PGN names.
+//   Now the button opens an explicit mode dialog; BACK = Cancel.
+function flipBoard(){
+  if(typeof _showFlipModeDialog==='function')_showFlipModeDialog();
 }
 
 // === Quick free opening: start new game with current color, no opening ===
@@ -707,14 +1453,10 @@ function quickFreeOpening(){
   // castlingRights to false, making the 🔁 markers disappear.
   // Fix: clear setupMode and related state BEFORE calling startGame(), so
   // exitSetup() is never called on the new gameState.
-  if(typeof setupMode!=='undefined'&&setupMode){
-    setupMode=false;
-    setupMarkerMode=null;
-    setupPiece=null;
-    setupErrors=[];
-    setupHistory=[];
-    setupRedoStack=[];
-  }
+  // v1.2.4 round-152 (B04): DO NOT clear setup state here — startGame() calls
+  //   _withPGNSaveCheck(_startGameImpl), which shows a save prompt when there
+  //   is an existing game. If the user cancels, they should remain in setup mode.
+  //   The cleanup is already done inside _startGameImpl (ui-gameflow.js:59-66).
   showNewGameDialog=false;
   dlgPlayerColor=playerColor;
   dlgOpeningId=null;
@@ -726,6 +1468,32 @@ function quickFreeOpening(){
   dlgChess960=false;dlgChess960SPID=-1; // round-54 (PR56 CR#3): -1 is the "random" sentinel (ui.js declaration); null coerces to 0 in >= comparisons and broke both the dialog preview and _startGameImpl's randomSPID pick.
   startGame();
   showToast(T('new_game_free'));
+}
+
+// === v1.2.4 round-182 (F3): visible high-contrast switch ===
+// Shared by the header toolbar button and language re-renders. The visible
+// state text is aria-hidden; the role=switch + aria-checked state carries the
+// state for assistive technology.
+function _a11yContrastBtnInner(){
+  const stateTxt=T(a11yContrastOn?'contrast_state_on':'contrast_state_off');
+  return '<span aria-hidden="true">◒</span> '+T('contrast')+' <span aria-hidden="true">('+stateTxt+')</span>';
+}
+function _refreshA11yContrastButton(){
+  const btn=document.getElementById('btnContrast');
+  if(!btn)return;
+  if(typeof btn.setAttribute==='function'){
+    btn.setAttribute('aria-checked',a11yContrastOn?'true':'false');
+    btn.setAttribute('aria-label',T('contrast'));
+  }
+  btn.innerHTML=_a11yContrastBtnInner();
+}
+function toggleA11yContrast(){
+  const on=!a11yContrastOn;
+  _applyA11yContrast(on);
+  _persistA11yContrastPreference(on);
+  try{if(typeof Store!=='undefined'&&Store&&typeof Store.dispatch==='function')Store.dispatch('SET_A11Y_CONTRAST',on);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  _refreshA11yContrastButton();
+  try{if(typeof showToast==='function')showToast(on?T('contrast_on'):T('contrast_off'),1800);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
 
 // === Toggle sound on/off (toolbar button) ===
@@ -799,10 +1567,13 @@ function _clearHintSafetyTimer(){
 
 function getHint(){
   if(gameOver||isAIThinking||reviewMode||gameState.currentTurn!==playerColor)return;
+  // v1.2.4 round-150: a second click while a hint search is in flight re-armed the watchdog
+  //   and sent a second engineHint, so the first answer was dropped by the JS side.
+  if(isHintLoading)return;
   if(!_engineReady){showToast(T('engine_not_ready'));return;}
   // v1.0.8 PHASE 22 supplement: hint sound (柔和三角波) — requesting AI hint
   try{if(typeof playSound==='function')playSound('hint');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-  isHintLoading=true;hintText='';_aiBarInfo='';aiThinkInfo=T('thinking');_hintBarInfo=T('thinking');
+  isHintLoading=true;hintText='';_aiBarInfo='';aiThinkInfo='';_hintBarInfo='';
   // v1.2.4 round-85 (PR #64 review): arm the hint watchdog (see
   //   _armHintSafetyTimer above). Cleared on normal completion paths by its
   //   own isHintLoading re-check.
@@ -811,9 +1582,24 @@ function getHint(){
   _ponderGen++;_ponderBarInfo='';_ponderMoveSAN='';_pendingPonderMoveUCI=null;
   // Clear previous MultiPV data
   _multiPVLines=[];_multiPVResult=null;
+  // v1.2.4 round-112 (F-05a): the MultiPV DISPLAY cache must be cleared as
+  //   well. The per-line display cache (_multiPVDisplayCache) is keyed by
+  //   the line signature; the first progress tick of the new hint search
+  //   produces the SAME signature as the previous search (same position,
+  //   same PV), so the cache reported "nothing changed" and the hint bar
+  //   stayed stuck on "思考中..." instead of showing the new line.
+  //   Only the DISPLAY cache is cleared here -- no engine state is touched.
+  _clearMultiPVDisplayCache();
   _updateAIThinkDisplay();
   render();
-  setTimeout(()=>{
+  const _hintFenAtDispatch=(typeof generateFEN==='function')?generateFEN(gameState):'';
+  window._hintDispatchTimer=setTimeout(()=>{
+    window._hintDispatchTimer=0;
+    // v1.2.4 round-139h: only send while the request still belongs to this position — an
+    //   undo/redo retires it (and cancels this timer); anything else that moved the board
+    //   must not get a hint nobody is waiting for.
+    if(!isHintLoading)return;
+    if(_hintFenAtDispatch&&typeof generateFEN==='function'&&generateFEN(gameState)!==_hintFenAtDispatch)return;
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()){
       try{AndroidBridge.engineHint((typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(generateFEN(gameState)):generateFEN(gameState));}catch(e){console.error('engineHint error:',e);_clearHintSafetyTimer();setHintLoading(false);setHintBarInfo('');setHintText(T('hint_request_failed'));render();}
       return;
@@ -841,13 +1627,18 @@ function setDifficultyLevel(level){
     return;
   }
   aiLevel=level;
+  let _synced=false;
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge&&typeof AndroidBridge.syncGameDifficulty==='function'){
       AndroidBridge.syncGameDifficulty(level);
+      _synced=true;
     }
   }catch(e){
     console.warn('[AI] syncGameDifficulty failed:',e?.message?e.message:e);
   }
+  // v1.2.4 round-148: only a selection that actually reached Java is "pending"; without a
+  //   bridge there is no callback to clear it, so it must not be armed.
+  if(_synced&&typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(level);
   render();
 }
 
@@ -949,13 +1740,20 @@ function toggleSetup(){if(isAIThinking&&!setupMode){return;}_cachedStatus=null;_
 _clearAnimationState();
 // v1.0.8 PHASE 22 supplement: setup-toggle sound (木质放置音)
 try{if(typeof playSound==='function')playSound('setupToggle');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
-// v1.0.2 FIX (audit): extract common reset out of both branches.
-gameOver=null;_gameOverStatusKey=null;
-if(setupMode){setupPiece='pawn';setupColor='white';selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;gameOverSoundPlayed=false;setupErrors=[];setupHistory=[];
+// v1.2.4 round-124 (B9-03): freeze the clock BEFORE the terminal state is cleared —
+//   _pauseGameClock()'s !gameOver guard must still see a finished game, otherwise the
+//   wait after a resignation / timeout is committed into the old clock. A LIVE game
+//   still settles the time spent so far.
 // v1.2.3 round-48 (BUG-1): pause the game clock while in setup mode — the
 //   tick early-returns on setupMode (ui-gameflow.js), so record the freeze;
 //   the matching exit branch below calls _resumeGameClock().
-if(typeof _pauseGameClock==='function')_pauseGameClock();
+if(setupMode&&typeof _pauseGameClock==='function')_pauseGameClock();
+// v1.2.4 round-150: remember the terminal state BEFORE the common reset below — entering
+//   setup clears gameOver, and the exit tail would then revive a finished game.
+const _preSetupOver={gameOver:gameOver,status:_gameOverStatusKey};
+// v1.0.2 FIX (audit): extract common reset out of both branches.
+gameOver=null;_gameOverStatusKey=null;
+if(setupMode){setupPiece='pawn';setupColor='white';selectedSquare=null;legalMvs=[];legalSet=new Set();lastMove=null;gameOverSoundPlayed=false;setupErrors=[];setupHistory=[];
 // v1.0.8: Initialize castle-marker set and en-passant marker on gameState.
 // v1.2.3 round-49 Stage-3 (BUG-13 follow-up): the seeding logic was extracted
 //   VERBATIM to _seedSetupMarkersFromState() (shared with the setup-modified
@@ -971,7 +1769,7 @@ _seedSetupMarkersFromState();
 //   convention (window._animRetryTimerId) — no new top-level let/const in the
 //   concatenated global scope.
 if(typeof window!=='undefined'&&typeof cloneS==='function'){
-  window._setupEntrySnap={state:cloneS(gameState),fen:(typeof generateFEN==='function')?generateFEN(gameState):null};
+  window._setupEntrySnap={state:cloneS(gameState),fen:(typeof generateFEN==='function')?generateFEN(gameState):null,over:_preSetupOver};
 }
 // Reset marker mode
 setupMarkerMode=null;
@@ -1007,6 +1805,7 @@ if(gameState.setupCastleMarks&&gameState.setupCastleMarks.size>0){
 //       reaches it in setup mode — the header uses exitSetup() — but it stays
 //       as the safety net for console/evaluateJavascript invocation).
 const _entrySnap=(typeof window!=='undefined')?window._setupEntrySnap:null;
+const _entryOver=_entrySnap?_entrySnap.over:null;
 if(_entrySnap&&_entrySnap.fen&&moveRecords&&moveRecords.some(function(r){return r!=null;})&&typeof generateFEN==='function'){
   const _fenPosKey=function(f){return String(f).split(' ').slice(0,4).join(' ');};
   if(_fenPosKey(generateFEN(gameState))!==_fenPosKey(_entrySnap.fen)){
@@ -1018,7 +1817,7 @@ if(_entrySnap&&_entrySnap.fen&&moveRecords&&moveRecords.some(function(r){return 
   }
 }
 window._setupEntrySnap=null;
-_finishToggleSetupExit()}render()}
+_finishToggleSetupExit(_entryOver)}render()}
 
 // v1.2.3 round-49 (BUG-13): shared tail of the toggle-exit path (clock resume
 //   + marker cleanup + cache invalidation + AI-move kickoff).
@@ -1026,7 +1825,8 @@ _finishToggleSetupExit()}render()}
 //   longer routes here — restore now rolls back IN PLACE and stays in setup
 //   mode, so this helper is only the fall-through epilogue of the silent
 //   (unmodified-position) toggle exit above.
-function _finishToggleSetupExit(){
+function _finishToggleSetupExit(entryOver){
+if(typeof _clearSetupStartDraftState==='function')_clearSetupStartDraftState();
 // v1.2.3 round-48 (BUG-1): resume the game clock — rebase the side-to-move's
 //   lastMoveTimestamp before the next 200ms tick, otherwise the whole setup
 //   session is deducted in one lump. This tail is ALSO the exit path for
@@ -1043,7 +1843,23 @@ gameState.setupCastleMarks=new Set();
 // a 'play' value that gameStatus() never returns — dead check. Simplified to
 // a direct call which internally decides whether to apply game-over.
 _applyGameOver(gameStatus(gameState));
-_sfEvalReady=false;_evalLoading=true;requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
+// v1.2.4 round-150: an untouched setup exit must not revive a finished game — restore the
+//   terminal state the entry captured (the tail's !gameOver guard then skips doAIMove).
+if(entryOver&&entryOver.gameOver){gameOver=entryOver.gameOver;_gameOverStatusKey=entryOver.status;}
+setSfEvalReady(false);
+// v1.2.4 round-126: a pending setup start dispatches NOTHING — do not mark the eval as
+//   running while the player is still choosing the time control.
+if(typeof isSetupStartPending==='function'&&isSetupStartPending()){render();return;}
+// v1.2.4 round-100 (T-35): only PRE-SET the "evaluating" flag when the
+//   engine is actually ready. requestEngineEval() returns early while the
+//   engine is not ready (ai-bridge.js) and does NOT clear _evalLoading, so
+//   a pre-set true latched FOREVER: the eval bar stayed stuck on
+//   "analyzing" and the engine heartbeat's `_evalRunning` exclusion
+//   (ui.js) blinded the restart watchdog for the rest of the session.
+//   When the engine is not ready the flag stays false and the eventual
+//   onEngineReady -> requestEngineEval() re-arms it.
+setEvalLoading(!!_engineReady);
+requestEngineEval();if(!gameOver&&gameState.currentTurn!==playerColor){doAIMove()}}
 
 // v1.2.3 round-49 (BUG-13): bilingual strings for the setup-modified confirm
 //   dialog. The canonical _i18n T-table lives in game-logic.js, which is OUT
@@ -1058,7 +1874,8 @@ function _tSetupExit(key){
     setup_exit_modified_title:{zh:'♟️ 棋盘已被改动',en:'♟️ Position modified'},
     setup_exit_modified_msg:{zh:'你在摆棋模式中修改了局面，但当前对局已有棋谱记录。直接继续对局会让棋盘与棋谱不再对应（PGN 导出将缺少 [FEN] 标记）。',en:'You modified the position in setup mode, but this game already has a move history. Resuming directly would desync the board from the recorded moves (PGN export would lack a [FEN] tag).'},
     setup_exit_restart:{zh:'🔄 重开新局（以此局面）',en:'🔄 New game from this position'},
-    setup_exit_restore:{zh:'↩️ 还原棋盘，继续本局',en:'↩️ Restore board, continue game'}
+    setup_exit_restore:{zh:'↩️ 还原棋盘，继续本局',en:'↩️ Restore board, continue game'},
+    setup_exit_restore_unavailable:{zh:'此存档未记录摆棋前的原始棋盘，无法自动还原。你可以取消后手动调整，或直接以此局面开始新局。',en:'This saved game did not record the pre-setup position, so the board cannot be restored automatically. Cancel to adjust it manually, or start a new game from this position.'}
   };
   const cur=(typeof _lang!=='undefined')?_lang:'zh';
   const e=local[key];
@@ -1082,11 +1899,18 @@ function _restoreSetupEntrySnap(snap){
   gameState.fullMoveNumber=st.fullMoveNumber;
   gameState.moveHistory=st.moveHistory?st.moveHistory.slice():[];
   gameState.posCount=new Map(st.posCount);
+  // v1.2.4 round-141: cloneS() carries posKey and gameStatus() prefers it over a
+  //   recompute, so restoring without it made repetition counting read the EDITED
+  //   setup position until the next syncHash().
+  gameState.posKey=st.posKey;
   gameState.wk=st.wk?{...st.wk}:null;
   gameState.bk=st.bk?{...st.bk}:null;
   gameState.hash=st.hash||0;
   if(st.chess960)gameState.chess960=true;else delete gameState.chess960;
   if(st.spid!=null)gameState.spid=st.spid;else delete gameState.spid;
+  // v1.2.4 round-154 (B30): cloneS() carries the flag, so a restore that dropped it made
+  //   repetition counting read the setup-edited position as if it were fully known.
+  if(st.repetitionUnknown)gameState.repetitionUnknown=true;else delete gameState.repetitionUnknown;
 }
 
 // v1.2.3 round-49 (BUG-13): "position modified during setup" confirm dialog.
@@ -1111,19 +1935,27 @@ function _restoreSetupEntrySnap(snap){
 //   re-arm the stale snapshot).
 function _showSetupModifiedDialog(snap){
   const overlay=document.createElement('div');
-  overlay.className='dov';
+  overlay.className='dov app-modal';
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
-  overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:10000;padding:10px;box-sizing:border-box';
+  overlay.setAttribute('aria-label',_tSetupExit('setup_exit_modified_title'));
   overlay.onclick=function(e){if(e.target===overlay){_dismiss(null);}};
   const dlg=document.createElement('div');
   dlg.className='dlg';
-  dlg.style.cssText='max-width:380px;background:var(--card,#2a1a0a);border:1px solid var(--border,#4a3520);border-radius:12px;padding:20px;width:90%;color:var(--text,#f5e6c8)';
+  // v1.2.4 round-123 (R123-17 / F12): 竖屏规则 .dlg:not([style*="max-width"])
+  //   把没有内联 max-width 的弹窗拉成通栏全屏；这三个 JS 建的弹窗按 round-114
+  //   的约定写成 380px 卡片。
+  dlg.style.maxWidth='380px';
+  // v1.2.4 round-164: an old snapshot may carry a sentinel baseline with state:null
+  //   (no original board to restore). Hiding the no-op restore button avoids a dead choice;
+  //   restart-from-this-position and cancel stay available unchanged.
+  const _canRestore=!!(snap&&snap.state);
   let html='<h2 style="color:var(--accent2,#7eb8da);margin-bottom:14px;font-size:1.05rem">'+_tSetupExit('setup_exit_modified_title')+'</h2>';
   html+='<p style="font-size:.82rem;line-height:1.6;margin-bottom:16px">'+_tSetupExit('setup_exit_modified_msg')+'</p>';
+  if(!_canRestore)html+='<p style="font-size:.78rem;line-height:1.55;color:var(--muted);margin:-6px 0 14px">'+_tSetupExit('setup_exit_restore_unavailable')+'</p>';
   html+='<div style="display:flex;flex-direction:column;gap:8px">';
   html+='<button class="btn btn-p" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(\'restart\')">'+_tSetupExit('setup_exit_restart')+'</button>';
-  html+='<button class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(\'restore\')">'+_tSetupExit('setup_exit_restore')+'</button>';
+  if(_canRestore)html+='<button class="btn" style="width:100%;justify-content:center;gap:8px;padding:12px;font-size:.9rem" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(\'restore\')">'+_tSetupExit('setup_exit_restore')+'</button>';
   html+='</div>';
   html+='<div style="margin-top:10px;text-align:center"><button class="btn" style="font-size:.78rem;padding:6px 14px" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(null)">'+T('cancel')+'</button></div>';
   dlg.innerHTML=html;
@@ -1131,7 +1963,12 @@ function _showSetupModifiedDialog(snap){
   function _dismiss(choice){
     window._setupExitDialogDismiss=null;
     window._setupExitDialogOverlay=null;
-    overlay.remove();
+    // v1.2.4 round-125: the branches below repaint, and renderInternal() replaces the
+    //   button that opened this dialog — _closeModal() focuses the STILL-CONNECTED old
+    //   node, so the focus has to be re-applied on the NEW node after the repaint.
+    const _reopenSel=(typeof _appModalStates!=='undefined'&&_appModalStates.get(overlay))
+      ?_appModalStates.get(overlay).previousSelector:null;
+    _closeModal(overlay);
     if(choice==='restart'){
       // Null the snapshot FIRST: this bypasses the modification gate now
       // living in exitSetup() (and the legacy toggle-exit gate), so the
@@ -1147,32 +1984,32 @@ function _showSetupModifiedDialog(snap){
       if(setupMode)window._setupEntrySnap=snap;
       return;
     }
-    if(choice==='restore'){
-      // v1.2.3 round-49 Stage-3 (review-2 P1): roll the board back to the
-      //   pre-setup snapshot and STAY in setup mode (the old "exit and resume
-      //   the game" behavior was only safe on the non-destructive toggle
-      //   path, and desynced board/moveRecords/PGN-anchor/undo whenever the
-      //   dialog fired after _exitSetupImpl's restart). Keep the snapshot
-      //   ARMED: the restored board compares EQUAL to snap.fen, so the next
-      //   Done exits silently; any further modification re-arms the dialog.
-      //   Re-seed the castle/ep markers from the restored castlingRights /
-      //   enPassantTarget — validateSetupPosition re-derives the rights from
-      //   the markers on the next Done, so un-seeded (user-modified) markers
-      //   would desync the markers from the restored board.
+    if(choice==='restore'&&_canRestore){
+      // v1.2.3 round-49 Stage-3 (review-2 P1): roll the board back to the pre-setup
+      //   snapshot and re-seed the castle/ep markers from the restored rights.
+      // v1.2.4 round-171 (#47): "还原棋盘，继续本局" must continue the ORIGINAL game, not
+      //   stay in setup mode or start a new one — after rolling back, take the silent
+      //   toggle-exit epilogue (state cleared + snapshot dropped + clock/eval/AI resumed).
+      //   Only 'restart' routes through _exitSetupImpl (which commits a NEW game).
       _restoreSetupEntrySnap(snap);
       _seedSetupMarkersFromState();
+      setupMode=false;
+      window._setupEntrySnap=null;
+      if(typeof _finishToggleSetupExit==='function')_finishToggleSetupExit(snap.over);
       render();
+      if(_reopenSel)_restoreFocusBySelector(_reopenSel);
       return;
     }
     // Cancel / backdrop / Back: stay in setup mode; re-arm the baseline so
     // the next toggle-exit still detects the modification.
     window._setupEntrySnap=snap;
     render();
+    if(_reopenSel)_restoreFocusBySelector(_reopenSel);
   }
   overlay._cb=_dismiss;
   window._setupExitDialogDismiss=function(){_dismiss(null);};
   window._setupExitDialogOverlay=overlay;
-  document.body.appendChild(overlay);
+  _openModal(overlay,dlg,function(){_dismiss(null);});
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
 }
 
@@ -1201,7 +2038,7 @@ if(_doneSnap&&_doneSnap.fen&&moveRecords&&moveRecords.some(function(r){return r!
     return;
   }
 }
-_withPGNSaveCheck(_exitSetupImpl);}
+if(_withPGNSaveCheck(_exitSetupImpl)===false)return;} // round-176 (B-13)
 
 // v1.0.8 PHASE 29 (task 4 verification): Castle rights + en passant marker
 //   preservation audit. The full data flow has been verified end-to-end:
@@ -1268,7 +2105,21 @@ _withPGNSaveCheck(_exitSetupImpl);}
 //   is either null or a valid {row,col} object before proceeding. This
 //   catches any future regression that might leave these fields in an
 //   inconsistent state.
+// v1.2.4 round-163 (C1-3): opening the start dialog is NON-destructive. The board,
+// setupMode, markers and _setupFEN stay untouched until _confirmSetupGameStart().
 function _exitSetupImpl(){
+  setupErrors=validateSetupPosition(gameState);
+  if(!Array.isArray(setupErrors))setupErrors=[];
+  if(setupErrors.length>0){render();return;}
+  if(typeof setSetupStartPending==='function')setSetupStartPending(false);
+  if(typeof _askSetupGameStart==='function')_askSetupGameStart();
+}
+
+// v1.2.4 round-163 (C1-3): commit the setup position as a new game. Runs ONLY from
+// _confirmSetupGameStart() after validation. toggleSetup() exits setup mode while
+// setupStartPending stays true so _finishToggleSetupExit() skips clock/eval/AI; this
+// function then finishes those steps with the validated time control.
+function _commitSetupGameStart(tc){
 // v1.2.3 round-49 Stage-3 (review-2 P1): drop the setup-entry snapshot BEFORE
 //   the destructive restart below. The modification gate has already run (in
 //   exitSetup(), pre-destruction); a lingering snapshot here could re-trigger
@@ -1322,13 +2173,13 @@ if(typeof _updateEvalDisplay==='function')_updateEvalDisplay();
 //   ai-bridge.generateFEN, this site, and the Chess960-mode detection
 //   below).
 if(typeof _setupFEN!=='undefined'&&typeof generateFEN==='function'){
-  _setupFEN=generateFEN(gameState);
+  if(typeof _setSetupFEN==='function')_setSetupFEN(generateFEN(gameState));
   if(typeof toShredderCastling==='function'&&typeof _needsShredderFEN==='function'&&gameState.castlingRights){
     if(_needsShredderFEN(gameState)){
       const parts=_setupFEN.split(' ');
       if(parts.length>=3){
         parts[2]=toShredderCastling(gameState.castlingRights,gameState.board);
-        _setupFEN=parts.join(' ');
+        if(typeof _setSetupFEN==='function')_setSetupFEN(parts.join(' '));
       }
     }
   }
@@ -1357,13 +2208,29 @@ if(gameState.enPassantTarget){
     gameState.enPassantTarget=null;
   }
 }
+// Setup commit starts a NEW repetition history: no count from the previous
+// game may survive, and the committed position itself is the first occurrence.
+// v1.2.4 round-124 (B8-14): the previous game's "history could not be rebuilt" marker
+//   must not survive either — cloneS() copies it into every later state, which would
+//   disable threefold claims and the fivefold draw for this NEW game (whose history
+//   is fully known: one occurrence). Ordinary move clones and the original game's
+//   restore keep the marker.
+gameState.repetitionUnknown=false;
+gameState.posCount=new Map([[gameState.posKey,1]]);
+// v1.2.4 round-124 (P14): _resetGameUIState() already nulled the old clocks.
+//   NONE are rebuilt here — the previous game's dlgTimeControl must never leak
+//   into a game the user has not started yet. _askSetupGameStart() asks.
 moveRecords=[];
-stateHistory=[{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null}];
+setStateHistory([{state:cloneS(gameState),selectedSquare:null,legalMvs:[],moveRecords:[],lastMove:null,gameOver:null,clocks:_snapshotClocks()}]);
 lastMove=null;
 _redoStack=[];
 gameOver=null;_gameOverStatusKey=null;
 gameOverSoundPlayed=false;
 _ecoEnabled=false; // Setup mode — disable ECO recognition
+// v1.2.4 round-100 (T-26): publish through the owner's setter — after a
+//   setup commit the position is not the standard array, so the AI must
+//   not apply a standard ECO continuation to it.
+if(typeof setEcoEnabled==='function')setEcoEnabled(false);
 // Clear the setup-mode transient input fields. setupEpMark and
 // setupCastleMarks are the user's marker placements during setup; after
 // validation, the authoritative state is enPassantTarget / castlingRights
@@ -1393,9 +2260,11 @@ if(typeof setChess960Mode==='function'&&typeof isChess960Mode==='function'&&type
   if(_needsChess960&&!isChess960Mode()){
     setChess960Mode(true);
     if(gameVariant !== undefined)gameVariant='chess960'; // treat as Chess960 for PGN export
-  }else if(!_needsChess960&&isChess960Mode()&&(gameVariant === undefined||gameVariant!=='chess960')){
+  }else if(!_needsChess960&&isChess960Mode()&&gameVariant!=='chess960'){
     // Setup produced a standard position — disable Chess960 mode unless we're
     // in an explicit Chess960 game (gameVariant === 'chess960').
+    // v1.2.4 round-153: the guard above now MATCHES this comment; an explicit
+    //   Chess960 game keeps the engine mode and its SP-ID even with no castling rights.
     setChess960Mode(false);
     // v1.2.3 round-23 (Q1 fix): clear gameSPID too. Previously the previous
     //   game's SP-ID persisted when a non-Chess960 setup was applied, so
@@ -1407,10 +2276,31 @@ if(typeof setChess960Mode==='function'&&typeof isChess960Mode==='function'&&type
 // If the setup position has black to move, prepend null placeholder so the first
 // real move (black's) lands in the black slot, not the white slot.
 _prependBlackToMovePlaceholder();
-toggleSetup()}
+// v1.2.4 round-163 (C1-3): exit setup with pending=true so _finishToggleSetupExit()
+// skips clock resume/eval/AI; the tail below finishes them with the chosen clock.
+if(typeof setSetupStartPending==='function')setSetupStartPending(true);
+// v1.2.4 round-169 (#34): leave setup explicitly — a legacy pending-start recovery can sit
+//   outside setup mode, where toggleSetup() would ENTER setup instead of leaving it.
+if(typeof setupMode!=='undefined'&&setupMode)toggleSetup();
+else if(typeof _finishToggleSetupExit==='function')_finishToggleSetupExit(null);
+if(typeof setSetupStartPending==='function')setSetupStartPending(false);
+if(typeof setDlgTimeControl==='function'&&tc)setDlgTimeControl(tc);
+if(typeof initGameClocks==='function')initGameClocks();
+// v1.2.4 round-124 (B5-12): the first move's elapsed time starts HERE — the
+//   wait in this dialog is not thinking time and must not reach %emt.
+if(typeof setTurnStartTime==='function')setTurnStartTime(_monoNow());
+// The initial undo snapshot was taken before the choice — refresh its clocks.
+if(Array.isArray(stateHistory)&&stateHistory.length&&typeof _snapshotClocks==='function')stateHistory[0].clocks=_snapshotClocks();
+if(typeof render==='function')render();
+if(typeof requestEngineEval==='function')requestEngineEval();
+if(!gameOver&&gameState.currentTurn!==playerColor&&typeof doAIMove==='function'){doAIMove();}
+}
 
 function setupClick(r,c){
 if(!setupMode||isAIThinking)return;
+// v1.2.4 round-154 (N57/N58): with no piece tool and no marker tool the click changes
+//   nothing, so it must not clear the redo stack or push a no-op undo entry.
+if(!setupPiece&&!setupMarkerMode)return;
 HapticManager.fire('PIECE_SELECT');
 // v1.0.8: Snapshot must also capture setupCastleMarks + setupEpMark so that
 // undo/redo correctly restores the marker state alongside the board.
@@ -1481,7 +2371,7 @@ if(setupMarkerMode==='ep'){
   setupErrors=[];
   render();return;
 }
-// If we placed a piece but no marker mode, render now.
+// If we placed a piece but no marker mode, render now (every other path returned above).
 if(setupPiece&&setupPiece!=='delete'){render();return}
 }
 
@@ -1521,17 +2411,39 @@ setupErrors=[];render();}
 // Checks if there are any moves; if so, shows a "💾是否保存PGN文件？" dialog.
 // The callback is executed after the user chooses (or immediately if no moves).
 function _withPGNSaveCheck(callback){
+  // v1.2.4 round-158 (N21): while a save-then-continue export awaits its receipt the
+  //   skip flag is held set; refuse instead of letting the next action bypass the prompt.
+  if(_pgnExportPendingAction||_pgnExportStaleTimer){
+    showSavePGNPrompt=false;
+    _pendingActionAfterSave=null;
+    _skipPGNSavePrompt=false;
+    try{showToast(T('pgn_save_busy'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    render();
+    // v1.2.4 round-160 (N25): tell the caller this action was refused (not taken over).
+    return false;
+  }
   if(_skipPGNSavePrompt||!moveRecords||!moveRecords.some(function(r){return r!=null;})){
     callback();
-    return;
+    return true;
   }
   _pendingActionAfterSave=callback;
   showSavePGNPrompt=true;
   render();
+  return true;
 }
 
 function _savePGNYes(){
   showSavePGNPrompt=false;
+  // v1.2.4 round-154 (N59): the export receipt carries no request id, so a second
+  //   "save then continue" would be settled by the FIRST export's late receipt and
+  //   replace the game before its own file was written. Refuse it instead.
+  if(_pgnExportPendingAction||_pgnExportStaleTimer){
+    _pendingActionAfterSave=null;
+    _skipPGNSavePrompt=false;
+    try{showToast(T('pgn_save_busy'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    render();
+    return;
+  }
   _skipPGNSavePrompt=true;
   // v1.1.1 Phase 66: exportPGNToFile now shows an annotation dialog (async).
   //   We must defer the pending action until AFTER the dialog is dismissed,
@@ -1541,7 +2453,16 @@ function _savePGNYes(){
   //   is still active.
   var cb=_pendingActionAfterSave;
   _pendingActionAfterSave=null;
-  try{exportPGNToFile();}catch(e){console.warn('PGN export during save prompt failed',e);}
+  // v1.2.4 round-153 (O03): park the pending action BEFORE the export starts. The
+  //   annotation answer only REQUESTS the write (the SAF picker is still open), so the
+  //   follow-up may run only on this export's success receipt — onPGNExported(true).
+  // v1.2.4 round-163 (C1-5/C1-6): this save-then-continue path forces variation
+  // inclusion (without touching the global showVariations preference) and passes
+  // its pending token so the snapshot is refreshed right before PGN construction.
+  let _saveExportToken=null;
+  if(cb)_saveExportToken=_pgnSaveAwaitReceipt(cb);
+  try{exportPGNToFile(true,_saveExportToken);}catch(e){console.warn('PGN export during save prompt failed',e);_pgnExportReceipt(false);}
+  if(typeof window!=='undefined')window._pgnExportDialogResult=undefined;
   if(cb){
     // Wait for the annotation dialog to be dismissed before executing cb.
     // Poll every 200ms; if dialog is not active (never opened or dismissed),
@@ -1550,18 +2471,26 @@ function _savePGNYes(){
     //   dialog flag is never cleared (e.g. dismiss callback fails to fire),
     //   execute cb anyway and reset _skipPGNSavePrompt — prevents an
     //   unbounded polling loop that leaks memory across the session.
+    // v1.2.4 round-160 (N23): this poll may only settle its OWN registration.
+    const _myExportToken=_pgnExportPendingToken;
     let _polls=0;
     const MAX_POLLS=50;
     function _waitForDialog(){
-      if(typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive&&_polls<MAX_POLLS){
+      if(_pgnExportPendingToken!==_myExportToken)return;
+      const _active=typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive;
+      if(_active&&_polls<MAX_POLLS){
         _polls++;
         setTimeout(_waitForDialog,200);
-      }else{
-        if(_polls>=MAX_POLLS){
-          console.warn('[UI] _savePGNYes: gave up waiting for PGN export dialog after 10s — proceeding with pending action.');
-        }
-        try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
-        _skipPGNSavePrompt=false;
+        return;
+      }
+      // v1.2.4 round-136: still open after 10 s, or explicitly cancelled → the export
+      //   was never requested, so the action is abandoned and the game is kept.
+      // v1.2.4 round-153 (O03): a CONFIRMED export is no longer run from here — the
+      //   parked action waits for onPGNExported instead (success starts the follow-up,
+      //   cancel/failure/timeout keeps the current game).
+      if(_active||(typeof window!=='undefined'&&window._pgnExportDialogResult===null)){
+        console.warn('[UI] _savePGNYes: the PGN export was not confirmed — the pending action is abandoned.');
+        _pgnExportReceipt(false);
       }
     }
     setTimeout(_waitForDialog,200);
@@ -1569,6 +2498,346 @@ function _savePGNYes(){
     _skipPGNSavePrompt=false;
   }
   render();
+}
+
+// v1.2.4 round-153 (O03): the save-then-continue follow-up waits for the export receipt.
+let _pgnExportPendingAction=null;
+let _pgnExportPendingTimer=0;
+// v1.2.4 round-154 (N59): a timed-out export may still report back later. Until that receipt
+//   (or a bounded grace) has passed, a new follow-up could be settled by it — so the slot is
+//   guarded, not just the pending action.
+let _pgnExportStaleTimer=0;
+// v1.2.4 round-156 (N07/N08): the timed-out export's id, so its late receipt can end the
+//   grace window above without running the follow-up that was already cancelled.
+let _pgnExportStaleId=null;
+// v1.2.4 round-155 (N12/N13): identity of the export this parked action waits for; the
+//   native picker announces it via onPGNExportStarted before it can report back.
+let _pgnExportPendingId=null;
+// v1.2.4 round-158 (N48/N24-N26): the game generation and move count this parked
+//   follow-up applies to; a replacement game or later moves invalidate it.
+let _pgnExportPendingGen=null;
+let _pgnExportPendingMoves=null;
+// v1.2.4 round-159 (N51/N52): the move LINE itself, so an equal-length undo+new line is not replaced.
+let _pgnExportPendingSeq=null;
+// v1.2.4 round-160 (N12): the exported [Result] too — a clock timeout changes it without a move.
+let _pgnExportPendingResult=null;
+// v1.2.4 round-160 (N23): one identity per registration, so an older dialog poll cannot settle
+//   a later parked action (the same callback may be registered twice).
+let _pgnExportPendingToken=0;
+// v1.2.4 round-166 (CR#07): completeness snapshot of the built PGN (clock/time/annotation
+//   tags + their source signatures). The receipt rejects a truncated export and a game
+//   whose clock/time/annotation source changed after construction.
+let _pgnExportPendingIntegrity=null;
+// v1.2.4 round-167 (K41): whether THIS parked action's own export has been requested yet (set
+//   when its annotation answer actually builds the PGN). A start receipt that arrives earlier
+//   belongs to a normal export still in flight and must not bind the parked action.
+let _pgnExportPendingRequested=false;
+function _pgnExportMoveSeq(){
+  if(typeof moveRecords==='undefined'||!Array.isArray(moveRecords))return null;
+  // v1.2.4 round-160 (N24): isCastling separates a plain king move from a Chess960 castle
+  //   with the same from/to/promotion.
+  // v1.2.4 round-167 (K37/K40): every field the serializer reads from a record travels in the
+  //   signature, so a variation/comment added after construction also invalidates it.
+  return moveRecords.map(function(r){
+    if(r==null)return '-';
+    return JSON.stringify([r.from,r.to,r.promotion||null,!!r.isCastling,
+      r.notation||null,r.comment||null,r.time==null?null:String(r.time),
+      typeof r.clockSec==='number'?r.clockSec:null,r.variations||null]);
+  }).join('|');
+}
+function _pgnExportResultNow(){
+  try{return (typeof _deriveGameResult==='function')?_deriveGameResult():null;}catch(e){return null;}
+}
+function _pgnExportClockTimeSig(){
+  return (typeof moveRecords!=='undefined'&&Array.isArray(moveRecords)?moveRecords:[]).map(function(r){
+    if(!r)return '-';
+    return JSON.stringify([typeof r.clockSec==='number'?r.clockSec:null,r.time==null?null:String(r.time)]);
+  }).join('|');
+}
+function _pgnExportAnnotationsSig(includeAnn){
+  // v1.2.4 round-169 (#12): sign the annotation TEXT the serializer would write for the steps
+  //   this export covers (0..moveRecords.length) under the SAME include-annotations option.
+  //   Depth/seldepth/WDL/mateConfirmed/terminal flags all change [%eval] or the initial /
+  //   every-5-moves comment; steps outside the export and unticked annotations must not block.
+  const parts=[];
+  try{
+    const recs=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords:[];
+    if(includeAnn&&typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.keys==='function'){
+      const _off=(typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1;
+      for(let i=0;i<=recs.length;i++){
+        if(i>0&&!recs[i-1])continue; // the serializer skips null (skipped-token) records
+        const e=typeof _reviewEvalCache.peek==='function'?_reviewEvalCache.peek(i):null;
+        if(!e)continue;
+        const tag=typeof formatEvalTag==='function'?formatEvalTag(e):'';
+        const _annStep=(i===0)||((_off+Math.floor((i-1)/2))%5===0);
+        const ann=(_annStep&&typeof formatEvalAnnotation==='function')?formatEvalAnnotation(e):'';
+        parts.push('e'+String(i)+':'+JSON.stringify([tag,ann,e.kind||null,e.result||null,e.mateConfirmed===true]));
+      }
+    }
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  try{
+    // v1.2.4 round-167 (K38): [%csl]/[%cal] come from the visual-annotation cache, not from a
+    //   move record — a change there must invalidate the receipt too (only when exported).
+    if(includeAnn&&typeof _visualAnnotationsCache!=='undefined'&&_visualAnnotationsCache&&typeof _visualAnnotationsCache.keys==='function'){
+      for(const k of _visualAnnotationsCache.keys()){
+        const va=_visualAnnotationsCache.get(k)||null;
+        if(!va&&k!=='_initial')continue;
+        parts.push('v'+String(k)+':'+(va?JSON.stringify([va.csl||null,va.cal||null]):'null'));
+      }
+    }
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  // v1.2.4 round-168 (A00 pre-fix, Sonar javascript:S2871): explicit code-unit comparator —
+  //   identical order to the default string sort.
+  parts.sort(function(a,b){return a<b?-1:(a>b?1:0);});
+  return parts.join(';');
+}
+function _pgnExportHasSerializableEval(recs){
+  try{
+    if(typeof _reviewEvalCache==='undefined'||!_reviewEvalCache)return false;
+    if(!(typeof _reviewEvalCache.size==='number'&&_reviewEvalCache.size>0))return false;
+    if(typeof _reviewEvalCache.peek!=='function'||typeof formatEvalTag!=='function')return true;
+    // v1.2.4 round-167 (K39): a terminal entry (draw / resignation / timeout) writes no
+    //   [%eval] tag at all, so only an entry the serializer can actually tag makes it required.
+    //   Step 0 is the pre-move comment, steps 1..len are the per-move ones.
+    for(let i=0;i<=recs.length;i++){
+      if(formatEvalTag(_reviewEvalCache.peek(i)))return true;
+    }
+    return false;
+  }catch(e){return false;}
+}
+function _pgnExportMainlineMoves(text){
+  // v1.2.4 round-169 (#13/#29/#30): mainline half-moves with their OWN comment, in order.
+  //   Variations (...) are skipped entirely (their tags must never stand in for a mainline
+  //   tag) and comments attach to the preceding mainline move. Move numbers, NAGs and the
+  //   result token are not moves.
+  const out=[];
+  const raw=typeof text==='string'?text:'';
+  const sep=raw.indexOf('\n\n');
+  let body=sep>=0?raw.slice(sep+2):raw;
+  if(sep<0){
+    // No blank line (header-only blocks in fixtures): drop the leading tag lines so they are
+    // not mistaken for mainline moves.
+    const lines=raw.split('\n');
+    let li=0;
+    while(li<lines.length){
+      const t=lines[li].trim();
+      if(t&&t.charAt(0)==='['&&t.charAt(t.length-1)===']'){li++;continue;}
+      break;
+    }
+    body=lines.slice(li).join('\n');
+  }
+  let i=0;
+  while(i<body.length){
+    const ch=body.charAt(i);
+    if(ch==='('){
+      let depth=0;
+      while(i<body.length){
+        const c=body.charAt(i);
+        if(c==='{'){const e=body.indexOf('}',i+1);i=e<0?body.length:e+1;continue;}
+        if(c==='(')depth++;
+        else if(c===')')depth--;
+        i++;
+        if(depth<=0)break;
+      }
+      continue;
+    }
+    if(ch==='{'){
+      const e=body.indexOf('}',i+1);
+      const cbody=e<0?body.slice(i+1):body.slice(i+1,e);
+      if(out.length)out[out.length-1].comment+=' '+cbody;
+      i=e<0?body.length:e+1;
+      continue;
+    }
+    if(/\s/.test(ch)){i++;continue;}
+    let j=i;
+    while(j<body.length){
+      const c=body.charAt(j);
+      if(/\s/.test(c)||c==='{'||c==='('||c===')')break;
+      j++;
+    }
+    const tok=body.slice(i,j);
+    i=j;
+    if(/^\d+\.+$/.test(tok)||tok==='1-0'||tok==='0-1'||tok==='1/2-1/2'||tok==='*'||/^\$\d+$/.test(tok))continue;
+    out.push({san:tok,comment:''});
+  }
+  return out;
+}
+function _pgnExportStepTagsOk(text,recs,timed){
+  // v1.2.4 round-167 (K37) / round-169 (#13/#29/#30): compare the built text with the tags the
+  //   serializer must write for each record that carries source data, at THAT record's mainline
+  //   move. A global text.indexOf() accepted a tag written for another move (or inside a
+  //   variation) when two moves share the same value.
+  try{
+    const moves=_pgnExportMainlineMoves(text);
+    let mi=0;
+    for(let i=0;i<recs.length;i++){
+      const r=recs[i];
+      if(!r)continue;
+      const mv=moves[mi++];
+      if(!mv)return false;
+      if(timed){
+        if(typeof r.clockSec==='number'&&typeof formatClkTag==='function'){
+          const t=formatClkTag(r.clockSec);
+          if(t&&mv.comment.indexOf(t)<0)return false;
+        }
+      }else if(r.time&&typeof formatEmtTag==='function'){
+        const t=formatEmtTag(Number.parseFloat(r.time));
+        if(t&&mv.comment.indexOf(t)<0)return false;
+      }
+    }
+    return mi===moves.length;
+  }catch(e){console.warn('[UI]',e?.message?e.message:e);}
+  return true;
+}
+function _pgnSaveRecordBuilt(token,pgn,includeAnn){
+  if(token===undefined||token===null)return false;
+  if(token!==_pgnExportPendingToken||!_pgnExportPendingAction)return false;
+  const recs=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords:[];
+  const hasMoves=recs.some(Boolean);
+  const timed=typeof gameClocks!=='undefined'&&!!gameClocks;
+  const needClk=timed&&hasMoves;
+  const needEmt=!timed&&recs.some(function(r){return r&&r.time;});
+  const needEval=!!includeAnn&&_pgnExportHasSerializableEval(recs);
+  const text=typeof pgn==='string'?pgn:'';
+  _pgnExportPendingIntegrity={
+    pgnOk:text.length>0&&/^\s*\[Event\s+"/.test(text),
+    clockOk:!needClk||text.indexOf('[%clk ')>=0,
+    timeOk:!needEmt||text.indexOf('[%emt ')>=0,
+    annOk:!needEval||text.indexOf('[%eval ')>=0,
+    stepOk:_pgnExportStepTagsOk(text,recs,timed),
+    clockSig:_pgnExportClockTimeSig(),
+    annSig:_pgnExportAnnotationsSig(includeAnn),
+    includeAnn:!!includeAnn
+  };
+  return true;
+}
+function _pgnSaveAwaitReceipt(cb){
+  _pgnExportPendingAction=cb;
+  _pgnExportPendingIntegrity=null;
+  _pgnExportPendingId=null;
+  _pgnExportPendingRequested=false;
+  _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
+  _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
+  _pgnExportPendingSeq=_pgnExportMoveSeq();
+  _pgnExportPendingResult=_pgnExportResultNow();
+  _pgnExportPendingToken++;
+  const _registeredToken=_pgnExportPendingToken;
+  showSavePGNPrompt=false;
+  _pendingActionAfterSave=null;
+  if(_pgnExportPendingTimer)clearTimeout(_pgnExportPendingTimer);
+  // shortcut: a picker that never reports back would strand the action; cancel (keep
+  // the game) is the safe outcome, so bound the wait — upgrade if a slower flow exists.
+  _pgnExportPendingTimer=setTimeout(function(){
+    _pgnExportPendingTimer=0;
+    const _timedOutId=_pgnExportPendingId;
+    _pgnExportReceipt(false);
+    // the abandoned export can still deliver its receipt: refuse follow-ups for one more
+    // window instead of letting that receipt settle them (set AFTER the local settle,
+    // which clears both timers).
+    _pgnExportStaleId=_timedOutId;
+    _pgnExportStaleTimer=setTimeout(function(){_pgnExportStaleTimer=0;_pgnExportStaleId=null;},60000);
+  },60000);
+  return _registeredToken;
+}
+// v1.2.4 round-163 (C1-6): the annotation dialog can stay open while the AI moves.
+// Refresh the parked receipt snapshot at the SAME synchronous instant as
+// _buildPGNString() (inside the export callback), so the validation still rejects
+// any move arriving AFTER construction but does not misjudge pre-build changes.
+function _pgnSaveRefreshSnapshot(token){
+  if(token===undefined||token===null)return false;
+  if(token!==_pgnExportPendingToken||!_pgnExportPendingAction)return false;
+  // v1.2.4 round-167 (K41): the annotation answer is in — THIS action's picker request follows.
+  _pgnExportPendingRequested=true;
+  _pgnExportPendingIntegrity=null;
+  _pgnExportPendingGen=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
+  _pgnExportPendingMoves=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
+  _pgnExportPendingSeq=_pgnExportMoveSeq();
+  _pgnExportPendingResult=_pgnExportResultNow();
+  return true;
+}
+function _pgnExportStarted(requestId){
+  if(requestId==null)return;
+  // v1.2.4 round-167 (K41): a start receipt that arrives before THIS parked action's own
+  //   export was requested belongs to a normal export still in flight — binding it would let
+  //   that export's receipt run the follow-up and discard the current game.
+  if(!_pgnExportPendingRequested)return;
+  // v1.2.4 round-158 (N22/N23): a normal export started while a save-then-continue
+  //   export is already identified must not replace its id.
+  if(_pgnExportPendingAction&&_pgnExportPendingId==null)_pgnExportPendingId=requestId;
+}
+function _pgnExportReceipt(ok,requestId){
+  // v1.2.4 round-176 (B-14): an id-less receipt is meaningful only while a parked
+  //   action is actually waiting for it; otherwise it must not clear timers/slots
+  //   that another flow just armed.
+  if(requestId==null&&!_pgnExportPendingAction)return;
+  if(requestId!=null){
+    // v1.2.4 round-156 (N07/N08): the timed-out export reporting back ends its grace
+    //   window, but its follow-up was cancelled and must not run.
+    if(_pgnExportStaleId!=null&&requestId===_pgnExportStaleId){
+      if(_pgnExportStaleTimer){clearTimeout(_pgnExportStaleTimer);_pgnExportStaleTimer=0;}
+      _pgnExportStaleId=null;
+      return;
+    }
+    // v1.2.4 round-155 (N12/N13): a receipt naming a different export belongs to an
+    //   abandoned request and must not settle the one parked now. An id-less receipt
+    //   (old APK) keeps the round-154 behaviour.
+    if(requestId!==_pgnExportPendingId)return;
+  }
+  if(_pgnExportPendingTimer){clearTimeout(_pgnExportPendingTimer);_pgnExportPendingTimer=0;}
+  if(_pgnExportStaleTimer){clearTimeout(_pgnExportStaleTimer);_pgnExportStaleTimer=0;}
+  _pgnExportStaleId=null;
+  const cb=_pgnExportPendingAction;
+  const _gen=_pgnExportPendingGen;
+  const _moves=_pgnExportPendingMoves;
+  const _seq=_pgnExportPendingSeq;
+  const _res=_pgnExportPendingResult;
+  const _integ=_pgnExportPendingIntegrity;
+  _pgnExportPendingAction=null;
+  _pgnExportPendingId=null;
+  _pgnExportPendingGen=null;
+  _pgnExportPendingMoves=null;
+  _pgnExportPendingSeq=null;
+  _pgnExportPendingResult=null;
+  _pgnExportPendingIntegrity=null;
+  _pgnExportPendingRequested=false;
+  _pgnExportPendingToken++;
+  _skipPGNSavePrompt=false;
+  if(!cb)return;
+  if(!ok){
+    try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
+  // v1.2.4 round-158 (N48/N24-N26): a matching id proves the file was written, not that
+  //   the game or its moves are still the ones exported — keep the current game then.
+  const _genNow=(typeof _pgnImportGeneration==='undefined')?null:_pgnImportGeneration;
+  const _movesNow=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:null;
+  if(_gen!==_genNow){
+    console.warn('[UI] _pgnExportReceipt: the game was replaced while the export was pending — follow-up skipped.');
+    return;
+  }
+  if(_moves!==_movesNow||_seq!==_pgnExportMoveSeq()){
+    console.warn('[UI] _pgnExportReceipt: moves changed after the export — follow-up skipped, please save again.');
+    try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
+  // v1.2.4 round-160 (N12): a clock timeout changes the result while the moves stay put — the
+  //   saved file still reads '*', so keep the current game for a fresh save.
+  if(_res!==_pgnExportResultNow()){
+    console.warn('[UI] _pgnExportReceipt: the game result changed after the export — follow-up skipped, please save again.');
+    try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
+  // v1.2.4 round-166 (CR#07): a receipt must also reject an export whose built PGN
+  //   lost its clock/time/annotation tags (truncated build) or whose clock/time/eval
+  //   source changed between construction and the receipt.
+  if(!_integ||!_integ.pgnOk||!_integ.clockOk||!_integ.timeOk||!_integ.annOk||!_integ.stepOk
+     ||_integ.clockSig!==_pgnExportClockTimeSig()
+     ||_integ.annSig!==_pgnExportAnnotationsSig(_integ.includeAnn)){
+    console.warn('[UI] _pgnExportReceipt: clock/time/annotation data was truncated or changed — follow-up skipped.');
+    try{showToast(T('pgn_save_followup_cancelled'),3750);}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+    return;
+  }
+  try{cb();}catch(e){console.warn('[UI] pending action after PGN save failed:',e?.message??e);}
 }
 
 function _savePGNNo(){
@@ -1611,37 +2880,73 @@ function _savePGNCancel(){
  *   BACK press feel dead while the browser stayed open.
  */
 function handleBackPress(){
-  // v1.2.3 round-51 (BACK-A): exit-confirmation dialog — topmost priority.
-  //   It is a body-appended z-index:10000 overlay (never co-exists with the
-  //   other body-appended dialogs below, but if it ever did it would be the
-  //   newest). BACK = Cancel (stay in the app), matching its visible Cancel
-  //   button and the backdrop click.
-  if(typeof window!=='undefined'&&typeof window._exitConfirmDialogDismiss==='function'){
-    window._exitConfirmDialogDismiss();
-    return;
-  }
-  // v1.1.1 Phase 65: Export annotation dialog — back button = Cancel
-  if(typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive){
-    if(typeof _pgnExportDialogDismiss==='function')_pgnExportDialogDismiss();
-    return;
-  }
-  // v1.1.2 Phase 68: Partial-eval-coverage dialog — back button = Cancel
-  //   (matches the export annotation dialog pattern).
+  // v1.2.4 round-103 (T-20) + round-104 (T-06): BACK must close the VISIBLE
+  //   topmost layer. The draw-claim prompt is rendered INSIDE #app as a plain
+  //   `.dov` (z-index:300, ui.js _renderDrawClaimDialog), so EVERY body-appended
+  //   full-screen overlay covers it. round-103 moved only exit-confirm and r94;
+  //   the export-annotation (z:10000), setup-modified (z:10000) and
+  //   partial-eval (z:100000) dialogs were still checked AFTER the claim, so a
+  //   covered claim was silently declined and the visible dialog stayed open.
+  //   The order below now follows the real stacking — highest z-index first —
+  //   and only then the in-#app prompt.
+  // v1.1.2 Phase 68: Partial-eval-coverage dialog — z-index:100000, the
+  //   topmost overlay of all. BACK = Cancel.
   if(typeof _pgnPartialEvalDialogActive!=='undefined'&&_pgnPartialEvalDialogActive){
     if(typeof _pgnPartialEvalDialogDismiss==='function')_pgnPartialEvalDialogDismiss();
     return;
   }
-  // v1.2.3 round-49 (BUG-13): setup-modified confirm dialog — back = Cancel
-  //   (stay in setup mode; matches the dialog's visible Cancel button).
+  // v1.2.4 round-162 (B-03): save-failed second confirmation sits above the exit dialog.
+  //   BACK = Cancel (stay in the game), matching its visible Cancel button.
+  if(typeof window!=='undefined'&&typeof window._exitSaveFailDialogDismiss==='function'){
+    window._exitSaveFailDialogDismiss();
+    return;
+  }
+  // v1.2.3 round-51 (BACK-A): exit-confirmation dialog — body-appended
+  //   z-index:10000 overlay. BACK = Cancel (stay in the app), matching its
+  //   visible Cancel button and the backdrop click.
+  if(typeof window!=='undefined'&&typeof window._exitConfirmDialogDismiss==='function'){
+    window._exitConfirmDialogDismiss();
+    return;
+  }
+  // v1.2.4 round-94: shared dialogs. BACK always executes the NEGATIVE
+  //   choice (cancel / discard / later / no flip / do-not-enable), mirroring
+  //   the existing _savePGNCancel / _exitConfirmDialogDismiss pattern.
+  if(_r94DialogVisible!==undefined&&_r94DialogVisible){
+    _r94DialogDismiss();
+    return;
+  }
+  // v1.1.1 Phase 65: Export annotation dialog — body-appended z-index:10000.
+  //   BACK = Cancel.
+  if(typeof _pgnExportDialogActive!=='undefined'&&_pgnExportDialogActive){
+    if(typeof _pgnExportDialogDismiss==='function')_pgnExportDialogDismiss();
+    return;
+  }
+  // v1.2.3 round-49 (BUG-13): setup-modified confirm dialog — body-appended
+  //   z-index:10000. BACK = Cancel (stay in setup mode; matches its visible
+  //   Cancel button).
   if(typeof window!=='undefined'&&typeof window._setupExitDialogDismiss==='function'){
     window._setupExitDialogDismiss();
     return;
   }
-  // v1.0.8 UI: Promotion dialog takes highest priority — it blocks all other
-  // input and must be dismissed before any other overlay can be closed.
+  // v1.2.4 round-162 (B1): BACK cancels the setup-start dialog (stays in setup
+//   mode) instead of being a no-op. Level ordering around this branch is unchanged.
+  if(typeof window!=='undefined'&&window._setupStartOverlay){
+    if(typeof _cancelSetupGameStart==='function')_cancelSetupGameStart();
+    return;
+  }
+  // Promotion (z-index:320) paints above the draw-claim prompt (z-index:300).
+  // BACK therefore dismisses promotion first; accepting/declining a covered
+  // draw claim here would close the wrong layer.
   if(pendingPromotion){
     pendingPromotion=null;
     render();
+    return;
+  }
+  // Back press = "Continue Playing" (declining the claim), matching the
+  // dialog's secondary button and the product decision that the Android
+  // back gesture must never silently ACCEPT a draw.
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt){
+    _declineDrawClaim();
     return;
   }
   // v1.0.8 UI: Save-PGN prompt — back button = Cancel (matches the visible
@@ -1662,6 +2967,9 @@ function handleBackPress(){
     render();
     return;
   }
+  // v1.2.4 round-100 (T-38): the draw-claim prompt was moved to the
+  //   TOP of this function — see the note there. It now matches the
+  //   render order (ui.js _renderDialogs draws it last / on top).
   // v1.2.3 round-51 (BACK-B): file browser FIRST among the dialog-group
   //   checks — its overlay (body-appended, inner .dov z-index 300 later in
   //   DOM order) always paints on top of the header dialogs, so it is the
@@ -1773,15 +3081,17 @@ function _showExitConfirmDialog(){
     return;
   }
   const overlay=document.createElement('div');
-  overlay.className='dov';
+  overlay.className='dov app-modal';
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
   overlay.setAttribute('aria-label',T('exit_confirm_title'));
-  overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:10000;padding:10px;box-sizing:border-box';
   overlay.onclick=function(e){if(e.target===overlay){_dismiss();}};
   const dlg=document.createElement('div');
   dlg.className='dlg';
-  dlg.style.cssText='max-width:360px;background:var(--card,#2a1a0a);border:1px solid var(--border,#4a3520);border-radius:12px;padding:20px;width:90%;color:var(--text,#f5e6c8)';
+  // v1.2.4 round-123 (R123-17 / F12): 竖屏规则 .dlg:not([style*="max-width"])
+  //   把没有内联 max-width 的弹窗拉成通栏全屏；这三个 JS 建的弹窗按 round-114
+  //   的约定写成 380px 卡片。
+  dlg.style.maxWidth='380px';
   let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:14px;font-size:1.05rem">'+_esc(T('exit_confirm_title'))+'</h2>';
   html+='<p style="font-size:.85rem;line-height:1.6;margin-bottom:16px">'+_esc(T('exit_confirm_msg'))+'</p>';
   html+='<div style="display:flex;gap:8px;flex-wrap:wrap">';
@@ -1790,10 +3100,13 @@ function _showExitConfirmDialog(){
   html+='</div>';
   dlg.innerHTML=html;
   overlay.appendChild(dlg);
+  let _settled=false;
   function _dismiss(exit){
+    if(_settled)return;
+    _settled=true;
     window._exitConfirmDialogDismiss=null;
     window._exitConfirmDialogOverlay=null;
-    overlay.remove();
+    _closeModal(overlay);
     if(exit){
       // v1.2.3 round-51 (BACK-A): flush the review eval cache BEFORE the
       //   bridge call — exitApp() finishes the Activity on the main thread,
@@ -1802,17 +3115,34 @@ function _showExitConfirmDialog(){
       //   already guaranteed the freshest eval data hit disk. Both paths
       //   are idempotent (the cache write is a whole-file replace).
       try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+      // v1.2.4 round-124 (exit save): the dialog promises the game is saved — write
+      //   the recovery snapshot before the Activity is finished.
+      // v1.2.4 round-162 (B-03): when BOTH backends failed (nativeOk===false && localOk===false)
+      //   show a SECOND confirmation ("存档写入失败，仍要退出？") instead of exiting silently.
+      // v1.2.4 round-163 (C1-2): suppression is scoped to THIS exit request only (the local
+      //   _settled guard above); a NEW explicit exit always runs its own save + failure confirm.
+      let _sr=null;
       try{
-        if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){
-          AndroidBridge.exitApp();
-        }else{
-          // Bridge unavailable (broken page) — nothing else to do; stay put.
-          console.error('[UI] AndroidBridge.exitApp unavailable — cannot exit');
+        if(typeof window!=='undefined'&&typeof window._saveRecoverySnapshot==='function'){
+          _sr=window._saveRecoverySnapshot(true);
         }
-      }catch(e){console.error('[UI] exitApp failed:',e);}
+      }catch(e){
+        // v1.2.4 round-166 (CR#03): a throw while building the snapshot is a save
+        // failure too — it must enter the second confirmation, never exit silently.
+        console.warn('[UI]',e?.message?e.message:e);
+        _sr={attempted:true,skipped:false,nativeOk:false,localOk:false,reason:'error'};
+      }
+      // v1.2.4 round-167 (K43): a snapshot BUILD failure (reason:'error') is a save failure even
+      //   when the result reports attempted:false — untouched / applying stay normal skips.
+      if(_sr&&((_sr.attempted===true&&_sr.nativeOk!==true&&_sr.localOk!==true)||_sr.reason==='error')){
+        _showExitSaveFailedDialog();
+        return;
+      }
+      _doExitAppNow();
       return;
     }
-    // Cancel: stay in the app — nothing else to do (the overlay is gone).
+    // Cancel: stay in the app. Do NOT arm a cross-request suppression window:
+    // a later explicit exit must still save and confirm normally (C1-2).
     render();
   }
   overlay._cb=_dismiss;
@@ -1823,8 +3153,63 @@ function _showExitConfirmDialog(){
   //   a z-index:10000 backdrop masking the new game).
   window._exitConfirmDialogDismiss=function(){_dismiss(false);};
   window._exitConfirmDialogOverlay=overlay;
-  document.body.appendChild(overlay);
+  _openModal(overlay,dlg,function(){_dismiss(false);});
   try{HapticManager.fire('BUTTON_PRESS');}catch(e){console.warn('[UI]',e?.message?e.message:e);}
+}
+
+// v1.2.4 round-162 (B-03): shared exitApp call (also used after the save-failed confirm).
+function _doExitAppNow(){
+  try{
+    if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){
+      AndroidBridge.exitApp();
+    }else{
+      console.error('[UI] AndroidBridge.exitApp unavailable — cannot exit');
+    }
+  }catch(e){console.error('[UI] exitApp failed:',e);}
+}
+
+// v1.2.4 round-162 (B-03): second confirmation when the exit snapshot failed on BOTH
+// backends. Its own overlay + own BACK hook (the first dialog's hook is already null).
+// BACK / backdrop / Cancel = stay in the game; "仍要退出" = exitApp directly (no recursion).
+function _showExitSaveFailedDialog(){
+  if(typeof window!=='undefined'&&typeof window._exitSaveFailDialogDismiss==='function')return;
+  const overlay=document.createElement('div');
+  overlay.className='dov app-modal';
+  overlay.setAttribute('role','dialog');
+  overlay.setAttribute('aria-modal','true');
+  overlay.setAttribute('aria-label',T('exit_save_failed_title'));
+  const dlg=document.createElement('div');
+  dlg.className='dlg';
+  dlg.style.maxWidth='380px';
+  let html='<h2 style="color:var(--accent2,#ffd700);margin-bottom:14px;font-size:1.05rem">'+_esc(T('exit_save_failed_title'))+'</h2>';
+  html+='<p style="font-size:.85rem;line-height:1.6;margin-bottom:16px">'+_esc(T('exit_save_failed_msg'))+'</p>';
+  html+='<div style="display:flex;gap:8px;flex-wrap:wrap">';
+  html+='<button class="btn btn-p" style="flex:1;justify-content:center;padding:12px;font-size:.9rem;background:#c0392b;border-color:#a93226" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(true)">'+_esc(T('btn_exit_anyway'))+'</button>';
+  html+='<button class="btn" style="flex:1;justify-content:center;padding:12px;font-size:.9rem" onclick="try{HapticManager.fire(\'BUTTON_PRESS\')}catch(_){};this.closest(\'.dov\')._cb(false)">'+_esc(T('btn_cancel'))+'</button>';
+  html+='</div>';
+  dlg.innerHTML=html;
+  overlay.appendChild(dlg);
+  let _settled=false;
+  function _dismiss(exitAnyway){
+    if(_settled)return;
+    _settled=true;
+    // v1.2.4 round-169 (#31): render() below replaces the button that opened this dialog;
+    //   capture the modal's return-focus selector before closing and re-apply it on the NEW
+    //   node afterwards (same pattern as _cancelSetupGameStart).
+    const _reopenSel=(typeof _appModalStates!=='undefined'&&_appModalStates.get(overlay))
+      ?_appModalStates.get(overlay).previousSelector:null;
+    window._exitSaveFailDialogDismiss=null;
+    window._exitSaveFailDialogOverlay=null;
+    _closeModal(overlay);
+    if(exitAnyway){_doExitAppNow();return;}
+    if(typeof render==='function')render();
+    if(_reopenSel&&typeof _restoreFocusBySelector==='function')_restoreFocusBySelector(_reopenSel);
+  }
+  overlay._cb=_dismiss;
+  overlay.onclick=function(e){if(e.target===overlay)_dismiss(false);};
+  window._exitSaveFailDialogDismiss=function(){_dismiss(false);};
+  window._exitSaveFailDialogOverlay=overlay;
+  _openModal(overlay,dlg,function(){_dismiss(false);});
 }
 
 /**
@@ -1846,6 +3231,10 @@ function _renameHumanPlayer(){
   let _newName='';
   try{_newName=prompt(T('rename_player_prompt'),_current)||'';}catch(e){_newName='';}
   _newName=_newName.trim();
+  // v1.2.4 round-176 (B-15): store a PGN-safe value — strip control characters and
+  //   replace backslash/double-quote before any consumer sees the stored name. The
+  //   export path still runs normalizeTagValue; this keeps the stored value itself safe.
+  _newName=_newName.replace(/[\u0000-\u001f\u007f]/g,'').replace(/[\\"]/g,"'");
   if(_newName.length>30)_newName=_newName.substring(0,30);
   // If the user typed the default name or cancelled, clear the rename
   if(!_newName||_newName===T('you')||_newName==='你'||_newName==='You'){
@@ -1881,16 +3270,24 @@ function _renameHumanPlayer(){
  *
  * @param {string} pgnText — The PGN text imported on the stats page.
  */
-function _showStatsImportBackPrompt(pgnText){
+function _showStatsImportBackPrompt(pgnText,reqNo){
   if(!pgnText){
     showToast(T('stats_import_back_no_pgn'));
-    return;
+    return false;
   }
+  // v1.2.4 round-126: the SAME request must not be taken over twice when the handoff
+  //   script runs again — only a new request number imports.
+  // v1.2.4 round-163 (C1-8): an already-taken duplicate is still handled (true).
+  // v1.2.4 round-160 (N25): a request refused because a save is busy has NOT been taken
+  //   over, so its number is registered only after _withPGNSaveCheck() accepts the action.
+  if(reqNo!=null&&window._statsImportBackTakenReq===reqNo)return true;
+  var _markTaken=function(){if(reqNo!=null)window._statsImportBackTakenReq=reqNo;};
   // v1.0.8 PHASE 19 (bug fix): Close over pgnText directly instead of stashing
   // in a module-level global. The global stash had a race: if this function was
   // called twice before the first save-prompt resolved, the second call would
   // overwrite the stash and the first import would be silently lost.
   var importAction=function(){
+    _markTaken();
     try{
       // v1.0.8 PHASE 34: use async import with worker offloading
       // v1.2.3 round-53 (S9383): void-marks the intentional fire-and-forget
@@ -1910,7 +3307,9 @@ function _showStatsImportBackPrompt(pgnText){
   };
   // Use the existing _withPGNSaveCheck mechanism: if there are move records,
   // show the "💾 Save PGN file?" prompt first; otherwise import directly.
-  _withPGNSaveCheck(importAction);
+  if(_withPGNSaveCheck(importAction)===false)return false;   // v1.2.4 round-160 (N25): busy = not taken
+  _markTaken();
+  return true;
 }
 
 /**
@@ -1955,6 +3354,17 @@ function _resignGame(){
         }
       }catch(e){console.warn('[UI]',e?.message?e.message:e);}
     }
+    // v1.2.4 round-176 (B-05): invalidate the engine request epoch for the finished
+    //   game (same as _onGameClockExpired) so a late bestmove/go-failure receipt is
+    //   discarded at the identity guard instead of touching post-game state.
+    if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('resign');
+    if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+    // v1.2.4 round-152 (R16): clear hint state so the safety timer doesn't restart
+    //   the engine on a game that already ended.
+    if(typeof isHintLoading!=='undefined')isHintLoading=false;
+    if(typeof _hintBarInfo!=='undefined')_hintBarInfo='';
+    if(typeof _hintSafetyTimerId!=='undefined'&&_hintSafetyTimerId){clearTimeout(_hintSafetyTimerId);_hintSafetyTimerId=null;}
+    if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
   }catch(e){console.warn('[UI]',e?.message?e.message:e);}
   // Stop the game clock
   // v1.0.8 PHASE 19 (bug fix): gameClocks.running=false was a no-op (the field
@@ -1990,7 +3400,7 @@ function _resignGame(){
 // Paste PGN from clipboard — uses prompt() for simplicity
 // v1.0.2: Wrapped with _withPGNSaveCheck to prompt save before clearing
 function _doPastePGN(){
-  _withPGNSaveCheck(function(){
+  if(_withPGNSaveCheck(function(){ // round-176 (B-13)
     // v1.2.3 round-48 (RED-7): _resetRvVirtualState() call removed — virtual
     //   list pipeline disabled by design; bookkeeping deleted.
     const text=prompt(T('pgn_paste_hint'));
@@ -2023,25 +3433,219 @@ function _doPastePGN(){
     }else{
       importPGN(text);
     }
-  });
+  })===false)return; // round-176 (B-13)
 }
 
 // v1.0.2: Wrapper for importFEN with PGN save check
 function _importFENWithSaveCheck(){
-  _withPGNSaveCheck(function(){
+  if(_withPGNSaveCheck(function(){ // round-176 (B-13)
     // v1.2.3 round-48 (RED-7): _resetRvVirtualState() call removed — virtual
     //   list pipeline disabled by design; bookkeeping deleted.
     importFEN();
-  });
+  })===false)return;
 }
 
 // v1.0.2: Wrapper for importPGNFile with PGN save check
 function _importPGNFileWithSaveCheck(){
-  _withPGNSaveCheck(function(){
+  if(_withPGNSaveCheck(function(){ // round-176 (B-13)
     // v1.2.3 round-48 (RED-7): _resetRvVirtualState() call removed — virtual
     //   list pipeline disabled by design; bookkeeping deleted.
     importPGNFile();
-  });
+  })===false)return;
 }
 
-export {sqClick,_getCastlingRookForClick,executeMove,_clearAnimationState,undoMove,redoMove,flipBoard,quickFreeOpening,toggleSound,doPromotion,getHint,setDifficultyLevel,toggleSetup,exitSetup,_exitSetupImpl,setupClick,undoSetupClick,redoSetupClick,_withPGNSaveCheck,_savePGNYes,_savePGNNo,_savePGNCancel,handleBackPress,_showExitConfirmDialog,_doPastePGN,_importFENWithSaveCheck,_importPGNFileWithSaveCheck,_renameHumanPlayer,_showStatsImportBackPrompt,_resignGame};
+// ==========================================================================
+// v1.2.4 round-180 (B04/B05): delegated keyboard model.
+//   * main board grid: arrows / Home / End move the roving tab stop (logical
+//     a11yCurKey), Enter / Space play the focused square (sqClick).
+//   * role=switch .toggle and listbox [role=option] items: arrows move the
+//     roving stop, Enter / Space activate (click).
+//   * review overlay: while reviewMode is on and no .dov dialog is open, Tab
+//     is trapped inside .review-overlay.
+//   * focusin records window._a11yFocusKey so a render triggered by a touch
+//     tap (activeElement already moved to body) can still restore focus.
+// ==========================================================================
+// v1.2.4 round-180 (B04): pure visual-direction step for the board grid.
+//   flip=true means the board is seen from Black's side (matches ui.js flip).
+function _a11yStep(r,c,key,flip){
+  let vr=r,vc=c;
+  if(key==='ArrowUp')vr+=flip?1:-1; else if(key==='ArrowDown')vr+=flip?-1:1;
+  else if(key==='ArrowLeft')vc+=flip?1:-1; else if(key==='ArrowRight')vc+=flip?-1:1;
+  else if(key==='Home')vc=flip?7:0; else if(key==='End')vc=flip?0:7;
+  else return null;
+  return (vr<0||vr>7||vc<0||vc>7)?null:{vr:vr,vc:vc};
+}
+function _a11yBoardKey(t,e){
+  const k=e&&e.key;
+  const grid=document.getElementById('board-grid');
+  if(!grid)return false;
+  const squares=grid.querySelectorAll('.sq');
+  if(!squares.length)return false;
+  const dr=Number(t.getAttribute('data-r')),dc=Number(t.getAttribute('data-c'));
+  if(!isFinite(dr)||!isFinite(dc))return false;
+  const flip=(typeof playerColor!=='undefined'&&playerColor==='black')!==(typeof boardFlipped!=='undefined'&&boardFlipped);
+  const step=_a11yStep(dr,dc,k,flip);
+  if(!step)return false;
+  const rr=step.vr,cc=step.vc;
+  _a11yCurKey=rr*8+cc;
+  const vr=flip?7-rr:rr,vc=flip?7-cc:cc,di=vr*8+vc;
+  for(let i=0;i<squares.length;i++){squares[i].setAttribute('tabindex',i===di?'0':'-1');}
+  try{squares[di].focus();}catch(_e){}
+  return true;
+}
+function _a11yOptionActivatable(el){
+  if(!el||typeof el.getAttribute!=='function')return false;
+  if(el.classList&&el.classList.contains('mvar'))return false;
+  const cls=String(el.getAttribute('class')||'');
+  if(/(^|\s)mvar(\s|$)/.test(cls))return false;
+  if(el.getAttribute('aria-disabled')==='true'||el.getAttribute('disabled')!==null)return false;
+  return el.getAttribute('onclick')!==null;
+}
+function _a11yMoveRoving(t,opts,idx){
+  for(let i=0;i<opts.length;i++){
+    opts[i].setAttribute('tabindex',i===idx?'0':'-1');
+    opts[i].setAttribute('aria-selected',i===idx?'true':'false');
+  }
+  const key=(typeof opts[idx].getAttribute==='function')?opts[idx].getAttribute('data-a11y-key'):null;
+  if(key&&key.indexOf('move:')===0){const n=parseInt(key.slice(5),10);if(!isNaN(n))_a11yMoveCur=n;}
+  try{opts[idx].focus();}catch(_e){}
+}
+function _a11yKeydown(e){
+  try{
+    if(!e||e.defaultPrevented)return;
+    // v1.2.4 round-180 (B01): Escape dismisses the topmost rendered dialog
+    // through the same handleBackPress() route as the Android BACK button.
+    // App-modal overlays opened via _openModal run their own Escape handler
+    // and stopPropagation, so this branch only sees render-type dialogs and
+    // the review overlay (no dialog open => no side effect).
+    if(e.key==='Escape'||e.key==='Esc'){
+      if(typeof document!=='undefined'&&document.querySelector&&document.querySelector('[role="dialog"][aria-modal="true"]')){
+        e.preventDefault();
+        if(typeof handleBackPress==='function')handleBackPress();
+      }
+      return;
+    }
+    const t=e.target;
+    if(!t||typeof t.closest!=='function')return;
+    if(t.classList&&t.classList.contains('sq')&&t.closest('#board-grid')){
+      if(_a11yBoardKey(t,e)){e.preventDefault();return;}
+      if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){
+        e.preventDefault();
+        const rr=Number(t.getAttribute('data-r')),cc=Number(t.getAttribute('data-c'));
+        if(typeof sqClick==='function'&&isFinite(rr)&&isFinite(cc))sqClick(rr,cc);
+      }
+      return;
+    }
+    if(t.classList&&t.classList.contains('toggle')){
+      if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){
+        e.preventDefault();
+        if(typeof t.click==='function')t.click();
+      }
+      return;
+    }
+    if(typeof t.getAttribute==='function'&&t.getAttribute('role')==='option'){
+      const list=t.closest('[role="listbox"]');
+      if(!list)return;
+      if(!_a11yOptionActivatable(t))return;
+      const opts=Array.prototype.slice.call(list.querySelectorAll('[role="option"]')).filter(_a11yOptionActivatable);
+      const idx=opts.indexOf(t);
+      if(idx<0)return;
+      if(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='Home'||e.key==='End'){
+        e.preventDefault();
+        let n=idx;
+        if(e.key==='ArrowDown')n=Math.min(opts.length-1,idx+1);
+        else if(e.key==='ArrowUp')n=Math.max(0,idx-1);
+        else if(e.key==='End')n=opts.length-1;
+        _a11yMoveRoving(t,opts,n);
+      }else if(e.key==='Enter'||e.key===' '||e.key==='Spacebar'){
+        e.preventDefault();
+        _a11yMoveRoving(t,opts,idx);
+        if(typeof t.click==='function'&&t.getAttribute('onclick')!==null)t.click();
+      }
+    }
+  }catch(err){}
+}
+// v1.2.4 round-180 (B02/B05): topmost rendered dialog + Tab wrap. Covers both
+//   render-type .dov dialogs (new game / about / confirm ...) and the review
+//   overlay; app-modal .dov dialogs opened via _openModal keep their own trap.
+function _a11yTopDialog(){
+  try{
+    if(typeof document==='undefined'||!document.querySelectorAll)return null;
+    const list=document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+    for(let i=list.length-1;i>=0;i--){
+      const el=list[i];
+      if(!el||!el.getAttribute||el.getAttribute('aria-hidden')==='true')continue;
+      try{if(typeof _appModalStates!=='undefined'&&_appModalStates.has&&_appModalStates.has(el))continue;}catch(_e){}
+      return el;
+    }
+  }catch(_e){}
+  return null;
+}
+// Pure focus-wrap decision: returns true when Tab / Shift+Tab was handled.
+function _a11yTabWrap(e,root){
+  if(!e||e.key!=='Tab'||e.defaultPrevented)return false;
+  const dlg=root||_a11yTopDialog();
+  if(!dlg||typeof dlg.querySelector!=='function')return false;
+  const box=dlg.querySelector('.dlg')||dlg;
+  const items=_appModalFocusables(box);
+  if(!items.length){e.preventDefault();try{box.focus();}catch(_e){}return true;}
+  const first=items[0],last=items[items.length-1],active=document.activeElement;
+  if(e.shiftKey){
+    if(active===first||!box.contains(active)){e.preventDefault();try{last.focus();}catch(_e){}return true;}
+  }else if(active===last||!box.contains(active)){
+    e.preventDefault();try{first.focus();}catch(_e){}return true;
+  }
+  return false;
+}
+// Put initial focus inside a rendered dialog (B02) when focus is not already
+// there (e.g. a fresh open, or the previous owner was destroyed by render()).
+function _a11yArmRenderedDialogs(){
+  try{
+    const dlg=_a11yTopDialog();
+    if(!dlg)return false;
+    const box=dlg.querySelector('.dlg')||dlg;
+    if(typeof box.hasAttribute==='function'&&!box.hasAttribute('tabindex'))box.setAttribute('tabindex','-1');
+    const active=document.activeElement;
+    if(active&&active!==document.body&&typeof dlg.contains==='function'&&dlg.contains(active))return true;
+    const items=_appModalFocusables(box);
+    const target=items[0]||box;
+    try{target.focus({preventScroll:true});}catch(_e){try{target.focus();}catch(__){}}
+    return true;
+  }catch(_e){return false;}
+}
+function _a11ySkipClick(ev){
+  try{if(ev&&typeof ev.preventDefault==='function')ev.preventDefault();}catch(e){}
+  if(ev){try{ev.stopPropagation();}catch(e){}}
+  var b=null;
+  try{b=document.querySelector('#board-grid .sq[tabindex="0"]');}catch(e){}
+  if(!b){try{b=document.querySelector('#board-grid .sq');}catch(e){}}
+  if(b&&typeof b.focus==='function'){try{b.focus();}catch(e){}}
+  return false;
+}
+function _a11yReviewTrap(e){
+  try{
+    if(!e||e.key!=='Tab')return;
+    _a11yTabWrap(e);
+  }catch(err){}
+}
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){
+  document.addEventListener('keydown',_a11yKeydown);
+  document.addEventListener('keydown',_a11yReviewTrap,true);
+  document.addEventListener('focusin',function(e){
+    try{if(typeof window!=='undefined')window._a11yFocusKey=_a11yKeyOf(e.target);}catch(_e){}
+  },true);
+  // v1.2.4 round-180 (B03/S-03): an actual blur must clear the touch fallback;
+  //   otherwise a render right after blur would steal focus back to the old field.
+  document.addEventListener('focusout',function(e){
+    try{
+      const _t=e&&e.target;if(!_t)return;
+      const _k=_a11yKeyOf(_t);
+      if(!_k||typeof window==='undefined'||window._a11yFocusKey!==_k)return;
+      const _ra=e.relatedTarget;
+      if(_ra&&_ra!==document.body&&_a11yKeyOf(_ra))return;
+      window._a11yFocusKey='';
+    }catch(_e){}
+  },true);
+}
+
+export {_a11yStep,_a11yKeydown,_a11yReviewTrap,_a11yTabWrap,_a11yTopDialog,_a11yArmRenderedDialogs,_a11yBoardKey,_a11yMoveRoving,_openModal,_closeModal,_r94ShowDialog,_r94DialogDismiss,_showStatsPgnHandoffPrompt,_showBridgeUnavailableDialog,_showImportFailureDetail,_showAutoConfigConfirm,_showFlipModeDialog,_applyFlipViewOnly,_applyFlipSwitchSide,sqClick,_getCastlingRookForClick,executeMove,_clearAnimationState,undoMove,redoMove,flipBoard,quickFreeOpening,toggleSound,toggleA11yContrast,doPromotion,getHint,setDifficultyLevel,toggleSetup,exitSetup,_exitSetupImpl,setupClick,undoSetupClick,redoSetupClick,_withPGNSaveCheck,_savePGNYes,_savePGNNo,_savePGNCancel,handleBackPress,_showExitConfirmDialog,_doPastePGN,_importFENWithSaveCheck,_importPGNFileWithSaveCheck,_renameHumanPlayer,_showStatsImportBackPrompt,_resignGame};

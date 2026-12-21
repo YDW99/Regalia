@@ -68,21 +68,58 @@ def read_source(relative: str, revision: str | None) -> str:
     )
 
 
-def method(source: str, signature: str) -> str:
-    start = source.find(signature)
-    if start < 0:
-        raise AssertionError(f"missing production method: {signature}")
-    opening = source.find("{", start)
+def _matching_brace(source: str, opening: int) -> int:
+    """Index of the '}' that closes the '{' at opening, or -1.
+
+    String/char literals and comments are skipped: a naive brace counter terminates
+    early on a brace inside one, which silently truncated the extracted body.
+    """
     depth = 0
-    for index in range(opening, len(source)):
+    index = opening
+    length = len(source)
+    while index < length:
         char = source[index]
-        if char == "{":
+        if char == '"':
+            index += 1
+            while index < length and source[index] != '"':
+                if source[index] == "\\":
+                    index += 1
+                index += 1
+        elif char == "'":
+            index += 1
+            while index < length and source[index] != "'":
+                if source[index] == "\\":
+                    index += 1
+                index += 1
+        elif char == "/" and index + 1 < length and source[index + 1] == "/":
+            while index < length and source[index] != "\n":
+                index += 1
+            continue
+        elif char == "/" and index + 1 < length and source[index + 1] == "*":
+            index += 2
+            while index + 1 < length and not (source[index] == "*" and source[index + 1] == "/"):
+                index += 1
+            index += 1
+        elif char == "{":
             depth += 1
         elif char == "}":
             depth -= 1
             if depth == 0:
-                return source[start : index + 1]
-    raise AssertionError(f"unterminated production method: {signature}")
+                return index
+        index += 1
+    return -1
+
+
+def method(source: str, signature: str) -> str:
+    """Return one method verbatim, skipping string/char literals and comments."""
+    start = source.find(signature)
+    if start < 0:
+        raise AssertionError(f"missing production method: {signature}")
+    opening = source.find("{", start)
+    end = _matching_brace(source, opening)
+    if end < 0:
+        raise AssertionError(f"unterminated production method: {signature}")
+    return source[start : end + 1]
 
 
 def toolchain() -> tuple[str, str]:
@@ -123,6 +160,7 @@ public final class @@CLASS@@ {
 
   // ---- production fields the two extracted methods touch -----------------
   volatile boolean engineReady = true;
+  volatile boolean _initInFlight = false;
   CountDownLatch uciOkLatchHolder;
   CountDownLatch readyOkLatchHolder;
   CountDownLatch _stopLatch;
@@ -147,7 +185,13 @@ public final class @@CLASS@@ {
   final Object _evalOptionLock = new Object();
   volatile boolean _evalDeepBatchRequested = true;
   final Object _discardFlagLock = new Object();
+  // The fixed baseline resets the single boolean; the candidate resets the per-stop pending
+  // discard count (round-169 #120). Both fields exist so either shape compiles.
   volatile boolean _discardingPonderBestmove = true;
+  volatile int _pendingBestmoveDiscards = 1;
+  // v1.2.4 round-175 (P1-02): resetEngineRuntimeState now retires the go-claim ledger.
+  volatile long _goDispatchSeq = 0;
+  volatile long _goClaimSeq = 0;
   final ConcurrentHashMap<Integer, Object> _multiPVData =
       new ConcurrentHashMap<Integer, Object>();
   static volatile boolean sEngineThreadDied = true;
@@ -163,6 +207,11 @@ public final class @@CLASS@@ {
   boolean isProcessAlive() { return engineProcess != null && engineProcess.isAlive(); }
   void destroyForciblySafe() { if (engineProcess != null) engineProcess.destroyForcibly(); }
   void clearEngineThreadDeadFlag() { sEngineThreadDied = false; }
+  // v1.2.4 round-124 (B22): cleanupFailedEngine() invalidates the readyok session
+  //   before anything else; the double records the call (the fixed baseline never
+  //   calls it, so declaring it keeps both harness shapes compilable).
+  int invalidatedSessions = 0;
+  void invalidateEngineSession() { invalidatedSessions++; }
 
 @@CLEANUP@@
 
@@ -226,6 +275,10 @@ public final class @@CLASS@@ {
            "flag=" + h.isUciHandshakeActive);
 
     if (expectStale) {
+      report("baseline control: ready-ok failure hook is absent",
+             h.failedReadyOkRequests == 0, "failedReadyOkRequests=" + h.failedReadyOkRequests);
+      report("baseline control: session invalidation is absent",
+             h.invalidatedSessions == 0, "invalidatedSessions=" + h.invalidatedSessions);
       report("baseline control: the discard flag survives a failed handshake",
              h._discardingPonderBestmove, "discarding=" + h._discardingPonderBestmove);
       report("baseline control: the eval-batch flag survives a failed handshake",
@@ -235,6 +288,10 @@ public final class @@CLASS@@ {
       report("baseline control: stale MultiPV rows survive",
              !h._multiPVData.isEmpty(), "rows=" + h._multiPVData.size());
     } else {
+      report("failed ready-ok requests were recorded",
+             h.failedReadyOkRequests >= 1, "failedReadyOkRequests=" + h.failedReadyOkRequests);
+      report("engine session was invalidated",
+             h.invalidatedSessions >= 1, "invalidatedSessions=" + h.invalidatedSessions);
       report("no stale ponder flag survives", !h._isPondering,
              "pondering=" + h._isPondering);
       report("no stale go-issued marker survives", !h._goIssuedForCurrentState,
@@ -252,7 +309,7 @@ public final class @@CLASS@@ {
       report("no stale batch-requested flag survives", !h._evalDeepBatchRequested,
              "requested=" + h._evalDeepBatchRequested);
       report("the discard flag that would swallow the first bestmove is cleared",
-             !h._discardingPonderBestmove, "discarding=" + h._discardingPonderBestmove);
+             h._pendingBestmoveDiscards == 0, "discards=" + h._pendingBestmoveDiscards);
       report("stale MultiPV rows are dropped", h._multiPVData.isEmpty(),
              "rows=" + h._multiPVData.size());
       report("the engine-thread-dead flag is cleared", !sEngineThreadDied,
@@ -265,14 +322,14 @@ public final class @@CLASS@@ {
       boolean second = false;
       try { h.cleanupFailedEngine(); } catch (Throwable t) { second = true; }
       report("a second cleanup is a harmless no-op",
-             !second && h.currentState == STATE_NONE && !h._discardingPonderBestmove,
+             !second && h.currentState == STATE_NONE && h._pendingBestmoveDiscards == 0,
              "threw=" + second);
 
       @@CLASS@@ bare = new @@CLASS@@();
       boolean bareThrew = false;
       try { bare.cleanupFailedEngine(); } catch (Throwable t) { bareThrew = true; }
       report("cleanup with no resources still resets the runtime state",
-             !bareThrew && !bare._discardingPonderBestmove
+             !bareThrew && bare._pendingBestmoveDiscards == 0
              && bare.currentState == STATE_NONE && !bare._evalDeepBatchActive,
              "threw=" + bareThrew);
     }
@@ -312,6 +369,9 @@ def main() -> int:
     assert "currentState = STATE_NONE" in cleanup, \
         "cleanupFailedEngine no longer returns the state machine to STATE_NONE"
     print("PASS the production cleanup resets the runtime state and the state machine")
+    assert "invalidateEngineSession();" in cleanup, \
+        "cleanupFailedEngine no longer invalidates the readyok session"
+    print("PASS the production cleanup invalidates the readyok session first")
 
     try:
         baseline_source = read_source(NATIVE, BASELINE_REF)

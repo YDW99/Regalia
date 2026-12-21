@@ -13,8 +13,10 @@ expected_naming = int(sys.argv[3])
 data = json.loads(path.read_text(encoding='utf-8'))
 results = [r for run in data.get('runs', []) for r in run.get('results', [])]
 counts = Counter(r.get('ruleId', '') for r in results)
-assert len(results) == expected_total, (len(results), expected_total)
-assert counts['MethodNamingConventions'] == expected_naming, counts['MethodNamingConventions']
+if not (len(results) == expected_total):
+    raise SystemExit("FAIL: " + str((len(results), expected_total)))
+if not (counts['MethodNamingConventions'] == expected_naming):
+    raise SystemExit("FAIL: " + str(counts['MethodNamingConventions']))
 print(f'PMD-SARIF OK: total={len(results)} MethodNamingConventions={counts["MethodNamingConventions"]}')
 for rule in ('ControlStatementBraces', 'MethodNamingConventions', 'UnusedPrivateMethod', 'SingularField'):
     print(f'{rule}={counts[rule]}')

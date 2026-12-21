@@ -68,11 +68,37 @@ def expect_assertion(call, marker: str | None = None) -> str:
 
 
 def copy_payload(destination: Path) -> None:
-    for source in payload_files(ROOT):
+    sources = list(payload_files(ROOT))
+    present = set()
+    for source in sources:
         relative = source.relative_to(ROOT)
+        present.add(relative)
+        # round-169 (#86): the temp worktree keeps the HEAD type of a path. Clear
+        #   any conflicting file (when the payload now needs a directory) or
+        #   directory (when it now needs a file) BEFORE copying, while keeping the
+        #   real .git pointer untouched; otherwise copy2/mkdir fails or the prune
+        #   below deletes the freshly copied file.
+        for ancestor in relative.parents:
+            if not ancestor.parts or ancestor.parts[0] == ".git":
+                break
+            existing = destination / ancestor
+            if existing.exists() and not existing.is_dir():
+                existing.unlink()
         target = destination / relative
+        if target.is_dir():
+            shutil.rmtree(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+    # v1.2.4 round-160 (N35): a worktree created from HEAD keeps the HEAD copy of
+    #   a tracked file deleted from the workspace; drop files outside the current
+    #   payload so the positive case really tests the working tree.
+    if (destination / ".git").exists():
+        for directory, dirnames, filenames in os.walk(destination):
+            dirnames[:] = [name for name in dirnames if name != ".git"]
+            for filename in filenames:
+                path = Path(directory) / filename
+                if filename != ".git" and path.relative_to(destination) not in present:
+                    path.unlink()
 
 
 def pruned_archive(source: Path, destination: Path, remove: str) -> None:
@@ -218,10 +244,14 @@ def test_git_baseline() -> None:
         subprocess.run(["git", "worktree", "add", "--detach", str(worktree), "HEAD"],
                        cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
         try:
+            # Exercise the CURRENT payload, not only the historical HEAD used
+            # to create this disposable worktree. The .git directory remains
+            # real, while every reviewed working-tree change is overlaid.
+            copy_payload(worktree)
             clean = run_source_gate(worktree)
             if clean.returncode != 0 or "SOURCE-V11-GATE OK (27 checks)" not in clean.stdout:
-                raise AssertionError("clean committed checkout failed fixed-base source gate")
-            passed("clean committed checkout passes with a base independent of HEAD")
+                raise AssertionError("current source checkout failed fixed-base source gate\n" + clean.stdout)
+            passed("complete current source checkout passes with a base independent of HEAD")
 
             # v1.2.4 round-83: the out-of-scope Java probe moves from MainActivity
             #   (legitimately allowed for the version-header bump) to RootDetector,
@@ -240,7 +270,9 @@ def test_git_baseline() -> None:
             if committed.returncode == 0 or "Java changes are an allowed subset" not in committed.stdout:
                 raise AssertionError("committed extra Java edit was accepted")
             passed("uncommitted and committed out-of-scope Java edits both fail")
-            subprocess.run(["git", "reset", "--hard", "HEAD~1"], cwd=worktree, check=True, stdout=subprocess.DEVNULL)
+            # Restore only the probe bytes. The temporary negative-test commit
+            # remains in this disposable worktree; no history rewrite is needed.
+            main_activity.write_bytes(original)
 
             build = worktree / "build.gradle"
             original_build = build.read_bytes()
@@ -257,7 +289,17 @@ def test_git_baseline() -> None:
             protected = run_source_gate(worktree)
             if protected.returncode == 0 or "unchanged build dependencies and configuration" not in protected.stdout:
                 raise AssertionError("protected build configuration edit was accepted")
-            passed("active build configuration edit fails against fixed base")
+            # v1.2.4 round-166 (CR#24): change ONLY the string content inside the
+            #   single-quoted Groovy literal — no embedded quote, so the file stays
+            #   syntactically valid Groovy and fails because the effective form changed.
+            tampered = original_build.replace(
+                b"Create or place the keystore at that path",
+                b"Create or place the keystore at that path; delete ../version.properties")
+            build.write_bytes(tampered)
+            protected = run_source_gate(worktree)
+            if protected.returncode == 0 or "unchanged build dependencies and configuration" not in protected.stdout:
+                raise AssertionError("tampered round-152 keystore diagnostic was accepted")
+            passed("active build configuration and keystore-diagnostic edits fail against fixed base")
             build.write_bytes(original_build)
 
             license_path = worktree / "LICENSE&NOTICE.zip"

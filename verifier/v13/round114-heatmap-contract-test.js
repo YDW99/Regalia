@@ -19,16 +19,39 @@
 
 /* Round 114 R-19: out-of-order heatmap completion against the real stats renderer. */
 'use strict';
+
+// v1.2.4 round-185 (round-185): scan for the first
+// inline <script> block without a backtracking HTML-parsing regexp.
+function _extractFirstInlineScript(html){
+  const source=String(html||'');
+  const lower=source.toLowerCase();
+  let cursor=0;
+  while(cursor<lower.length){
+    const open=lower.indexOf('<script',cursor);
+    if(open<0)return null;
+    const boundary=lower.charAt(open+7);
+    if(boundary && !' \t\r\n\f>/'.includes(boundary)){cursor=open+7;continue;}
+    const tagEnd=lower.indexOf('>',open+7);
+    if(tagEnd<0)return null;
+    const attrs=lower.slice(open+7,tagEnd).replace(/\s+/g,'');
+    if(attrs.includes('src=')){cursor=tagEnd+1;continue;}
+    const close=lower.indexOf('</script',tagEnd+1);
+    if(close<0)return null;
+    const closeEnd=lower.indexOf('>',close+8);
+    if(closeEnd<0)return null;
+    return source.slice(tagEnd+1,close);
+  }
+  return null;
+}
 const fs=require('fs'),path=require('path'),vm=require('vm'),{execFileSync}=require('child_process');
 const H=require('./bundle-harness.js');
 const root=H.root,relative='src/main/assets/stats.html';
 const revIndex=process.argv.indexOf('--git-rev');
 const revision=revIndex>=0?process.argv[revIndex+1]:null;
 const html=revision?execFileSync('git',['show',`${revision}:${relative}`],{cwd:root,encoding:'utf8'}):fs.readFileSync(path.join(root,relative),'utf8');
-// codeql[js/bad-html-filtering-regexp] this extracts the project's OWN inline
-//   script from stats.html into a Node vm context; there is no HTML sink to XSS.
-const match=html.match(/<script>([\s\S]*?)<\/script>/);
-if(!match)throw new Error('stats inline script not found');
+// Extract the project's own inline stats script for the Node vm context.
+const scriptSource=_extractFirstInlineScript(html);
+if(scriptSource===null)throw new Error('stats inline script not found');
 let passed=0,failed=0;
 function check(ok,label){if(ok){passed++;console.log('PASS '+label);}else{failed++;console.log('FAIL '+label);}}
 function harness(){
@@ -36,7 +59,7 @@ function harness(){
   sandbox.addEventListener=()=>{};sandbox.window.addEventListener=()=>{};
   const contentEl=H.makeSandbox().document.createElement();
   sandbox.document.getElementById=id=>id==='content'?contentEl:null;
-  vm.runInContext(match[1],sandbox,{filename:'stats.html'});
+  vm.runInContext(scriptSource,sandbox,{filename:'stats.html'});
   const run=code=>vm.runInContext(code,sandbox,{filename:'heatmap-contract.js'});
   run("globalThis._r114Requests=[];globalThis._r114RenderCalls=0;render=function(){_r114RenderCalls++;};_computeHeatmapStatsAsync=function(boards){return new Promise(function(resolve,reject){_r114Requests.push({boards:boards,resolve:resolve,reject:reject});});};");
   function renderPgn(pgn){
@@ -76,13 +99,41 @@ const A='1. e4 e5 2. Nf3 Nc6',B='1. d4 d5 2. c4 e6';
     const h=harness();
     check(h.run("typeof _invalidateHeatmapCache")==='function','PGN invalidation has one generation-aware production helper');
     if(h.run("typeof _invalidateHeatmapCache")==='function'){
-      h.renderPgn(A);const generation=h.run('_heatmapGeneration');h.run('_invalidateHeatmapCache();');h.renderPgn(A);
-      check(h.requests.length===2&&h.run('_heatmapGeneration')===generation+1,'new PGN generation restarts the same content key without reusing its old task');
+      h.renderPgn(A);const generation=h.run('_heatmapGeneration');const before=h.requests.length;
+      // round-153: the current file-import path always carries a token — a foreign one must be
+      //   dropped before it can touch the PGN or the heatmap generation.
+      const importedBefore=h.run('_statsImportedPGN');
+      // round-169 (#107): give the previous game real records/evals so the stale
+      //   token check can prove they survive, and the matching token clears them.
+      h.run("_payload.moveRecords=[{notation:'old-move'}];_payload.evals=[{eval:42}];");
+      h.run("_statsSetImportToken('r153-current');onStatsPGNFileRead('1. c4 e5 *','','r153-stale');");
+      check(h.run('_payload.pgn')===A&&h.run('_heatmapGeneration')===generation,'a result carrying a foreign import token changes neither the PGN nor the heatmap generation');
+      check(h.run('_statsImportedPGN')===importedBefore,'a result carrying a foreign import token leaves the return-to-game PGN untouched');
+      check(h.run("_payload.moveRecords&&_payload.moveRecords.length===1&&_payload.moveRecords[0].notation==='old-move'&&_payload.evals&&_payload.evals.length===1&&_payload.evals[0].eval===42"),
+        'a result carrying a foreign import token leaves the previous moveRecords and evals untouched');
+      h.run("onStatsPGNFileRead('1. d4 d5 *','','r153-current')");
+      // v1.2.4 round-154: check the import RESULT before renderPgn(A) rebuilds _payload —
+      //   a token-matching read that no longer writes the PGN would otherwise stay green.
+      check(h.run('_payload.pgn')==='1. d4 d5 *','a token-matching import commits its PGN to the payload');
+      check(h.run('_payload.moveRecords===null&&_payload.evals===null'),
+        'a token-matching import clears the previous moveRecords and evals');
+      check(h.run('_statsImportedPGN')==='1. d4 d5 *','a token-matching import commits the same PGN to the return-to-game path');
+      h.run('_r114RenderCalls=0');h.renderPgn(A);
+      check(h.requests.length===before+1&&h.run('_heatmapGeneration')===generation+1,'new PGN generation restarts the same content key without reusing its old task');
       h.requests[0].resolve({result:{owner:'pre-import'}});await flush();
       check(h.run('_heatmapCacheResult')===null&&h.run('_r114RenderCalls')===0,'pre-import completion is invalid even when content key is unchanged');
       h.requests[1].resolve({result:{owner:'post-import'}});await flush();
       check(h.run("_heatmapCacheResult&&_heatmapCacheResult.owner")==='post-import','post-import request remains valid');
     }
+  }
+  {
+    // round-169 (#106): a foreign-token file receipt must not cancel the current
+    //   heatmap task; the current task still commits and re-renders once.
+    const h=harness();h.renderPgn(A);
+    h.run("_statsSetImportToken('r153-current');onStatsPGNFileRead('1. c4 e5 *','','r153-stale');");
+    h.requests[0].resolve({result:{owner:'still-current'}});await flush();
+    check(h.run("_heatmapCacheResult&&_heatmapCacheResult.owner")==='still-current'&&h.run('_r114RenderCalls')===1,
+      'a foreign import token does not cancel the in-flight heatmap task');
   }
   {
     const h=harness();h.renderPgn(A);h.renderPgn('*');

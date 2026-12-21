@@ -56,8 +56,8 @@ GPL v3 (DroidFish-derived or Stockfish):
       write/flush/fsync/Os.rename). Project-original code, classified
       GPL v3 to match its GPL v3 persistence callers (StockfishNative,
       PgnCacheManager) — same rationale as StatsActivity. Added in
-      v1.2.3 round-77; explicitly listed here since v1.2.4 (previously
-      only covered by the catch-all clause).
+      v1.2.3 round-77. It was NOT listed here until v1.2.4 (it was only
+      covered by the catch-all clause); the list is now explicit.
   - src/main/java/com/Regalia/EngineHealthMonitor.java
       Heartbeat monitoring, zombie detection, auto-recovery backoff.
       Derived from DroidFish engine health patterns.
@@ -75,6 +75,11 @@ GPL v3 (DroidFish-derived or Stockfish):
   - src/main/java/com/Regalia/EngineConfigHelper.java
       Engine configuration (auto-config, hardware detection, UCI option
       setters). Derived from DroidFish EngineOptionsDialog.java patterns.
+  - src/main/java/com/Regalia/WebViewHardening.java
+      Shared package-private WebView hardening helper (Safe Browsing,
+      textZoom, force-dark reflection fallback). Project-original code,
+      classified GPL v3 in v1.2.4 round-186 to match the GPL v3
+      StatsActivity host and keep both WebView pages on one hardened path.
   - src/main/java/com/Regalia/StatsActivity.java
       Classified GPL v3 to match the stats.html asset it exclusively
       hosts (the two form an inseparable @JavascriptInterface unit).
@@ -101,10 +106,22 @@ GPL v3 (DroidFish-derived or Stockfish):
       PGN encoding/decoding patterns derived from DroidFish PGN parsing
       (Copyright (C) Peter Österlund). Implements the 1994 PGN spec plus
       NAG / [%emt] / [%csl] / [%cal] / TimeControl extensions.
+  - src/main/assets/chess.src/position-notation.js
+      Shared strict FEN / X-FEN / Shredder-FEN parser. Project-original code,
+      classified GPL v3 in v1.2.4 round-188 because it is linked into the
+      GPL v3 Statistics page and replaces its private parser.
+  - src/main/assets/chess.src/evaluation-report.js
+      Shared White-POV / Player-POV evaluation-report helpers. Project-original
+      code, classified GPL v3 in v1.2.4 round-188 to match its Statistics-page
+      caller. No new third-party code or data is included.
+  - src/main/assets/stats.html.tpl
+      Source template for the generated Statistics page; GPL v3 to match the
+      DroidFish-derived parsing code in the generated stats.html.
   - src/main/assets/stats.html
       PGN parsing logic derived from DroidFish GameTree/PgnToken/
       PgnScanner. Statistics rendering and analysis are original code;
-      GPL v3 to match the derived parsing code.
+      GPL v3 to match the derived parsing code. Generated from stats.html.tpl
+      from v1.2.4 round-188 onward.
   - src/main/assets/chess.src/index.html.tpl
       CSS layout patterns and theme variable structure follow
       DroidFish-derived conventions; bundled with the GPL v3 JS modules,
@@ -215,9 +232,24 @@ released under CC0 1.0 Universal (public domain dedication).
 The endgame tablebase probe feature queries the public Lichess
 tablebase API (https://tablebase.lichess.ovh) over HTTPS with
 certificate pinning (TlsSecurityHelper). This is the app's ONLY network
-access, and only on explicit user request; it sends the queried board
-position (FEN) to the service. It is an online service, not a bundled
-component; see PRIVACY.md for the data-flow disclosure.
+access; it sends the queried board position (FEN) to the service. It is an
+online service, not a bundled component; see PRIVACY.md for the data-flow
+disclosure.
+
+  - Trigger paths (TWO, since v1.2.4 round-85): (a) the explicit tablebase
+    query button, sent only on user request; (b) an automatic probe before
+    an AI move when the AI difficulty level is 7 AND the position has 7 or
+    fewer pieces AND the position is not already in the local tablebase
+    cache (a cache hit makes no request).
+  - round-100 (2026-12-03) accuracy correction: this paragraph previously
+    read "only on explicit user request", which described only trigger (a)
+    and had been stale since round-85 added the automatic AI-level-7 probe.
+    The sentence above is the corrected wording; no other statement in this
+    file was changed, and no historical entry was rewritten.
+  - Only chess position data (FEN) is sent: the piece placement, the side to
+    move, the castling rights, the en-passant square and the two move
+    counters (half-move clock and full-move number). No personal data, no
+    account, no identifiers, no game metadata.
 
   - Service: https://lichess.org (tablebase API documentation:
     https://lichess.org/api#tag/Tablebase)
@@ -232,3 +264,64 @@ Full license texts
   - LICENSES/README.md — index of all license/notice files in this tree
   - NOTICE-DroidFish — detailed DroidFish derivation mapping
   - NOTICE-gradle    — Gradle notice
+
+
+Round-100 note (2026-12-03) — documentation accuracy, append-only
+-------------------------------------------------------------
+
+- §7 (Lichess tablebase API) was corrected in place: it previously said the
+  probe runs "only on explicit user request", which described only trigger
+  (a) and had been stale since v1.2.4 round-85 added the automatic
+  AI-level-7 probe (trigger (b)). The corrected paragraph lists both
+  trigger paths and the exact FEN fields that leave the device. No other
+  statement in this file was touched; the per-file license classification in
+  §1 is UNCHANGED (AGPL v3 = 7 Java files, GPL v3 = 13 Java files, plus the
+  GPL v3 JS modules, `stats.html`, `index.html.tpl` and `engine_jni.cpp`).
+- No third-party component was added, removed or upgraded in round-100, so
+  §2 (Stockfish 19, 100,695,968 B, SHA-256 `ffd8fc20…1daf8`), §3 (DroidFish),
+  §4 (libc++_shared.so / NDK 27.2.12479018), §5 (Gradle) and §6 (ECO data)
+  are unchanged.
+- `LICENSE&NOTICE.zip` was NOT modified and is NOT re-shipped in this round:
+  the maintainer-updated archive (56,536 B, SHA-256 `6deebe3a…`) always
+  takes precedence over any automated rebuild.
+- The round-99 `chess.html` line count in the per-directory ledgers was
+  corrected in round-100 from "25804 LF" to **25803 LF** (the builder printed
+  `count('\n') + 1`, one too high for a file that ends with a newline; the
+  true LF count is what `wc -l` reports). The builder itself was fixed in the
+  same round, so the printed number now equals the LF count again. No
+  bundle SHA was rewritten: every historical SHA remains in the ledgers.
+- The round-100 bundle (`chess.html`) was rebuilt. Its authoritative
+  identity (LF count / byte size / SHA-256) is recorded in the per-directory
+  license ledgers and pinned in `verifier/v11|source_archive.py` and
+  `verifier/v13/source_archive.py` (`BUNDLE_SHA256`); this note deliberately
+  does not duplicate the value, because the bundle is rebuilt again whenever
+  a `chess.src/*` module changes. The round-99 pin
+  `e98729fb55417215b7b964415a3d3317f61ed581b6de8fc8dff9e5f881a014d0`
+  (1586950 B / 25803 LF) is retained as history in those ledgers.
+
+Round-186 note (2026-12-21): `src/main/java/com/Regalia/WebViewHardening.java`
+was added and listed in §1 above (project-original, GPL v3). The Java file
+classification is now AGPL v3 = 7 files, GPL v3 = 14 files (21 total); no
+other Java file changed classification, and no third-party component was
+added, removed or upgraded. `LICENSE&NOTICE.zip` is deliberately untouched
+(the maintainer-updated archive remains authoritative); root `NOTICE` is the
+current classification list.
+
+Round-188 note (2026-12-21): `position-notation.js`, `evaluation-report.js`
+and `stats.html.tpl` were added and are listed under GPL v3 in §1 above.
+`stats.html` is now generated from the template plus those two shared modules.
+The added modules are project-original code (no new third-party component,
+data set, dependency or network endpoint); the Java classification remains
+AGPL v3 = 7 files, GPL v3 = 14 files (21 total). `LICENSE&NOTICE.zip` is
+deliberately left untouched; root `NOTICE` is the current classification list,
+and the archive still records the owner-maintained prior snapshot.
+
+Round-192 note (2026-12-22): no Java file, JS module, third-party component,
+data set, dependency or network endpoint was added or reclassified. The
+change is limited to existing GPL v3 JS source files (`tablebase.js`,
+`game-logic.js`), the rebuilt `chess.html`, AGPL v3 verifier/documentation
+files and an embedded figure in the manual. The Java classification remains
+AGPL v3 = 7 files, GPL v3 = 14 files (21 total), and the 15 license ledgers
+are unchanged. `LICENSE&NOTICE.zip` is deliberately untouched; the
+maintainer-updated archive remains authoritative and root `NOTICE` is the
+current classification list.

@@ -45,15 +45,22 @@
 
 #include <jni.h>
 #include <android/log.h>
-#include <unistd.h>
 #include <string.h>
 #include <errno.h>
 #include <sys/stat.h>
 
+// v1.2.4 round-108 (C-12): <unistd.h> and the LOGI / LOGW macros are removed.
+//   This file was cut from 500+ lines down to a single nativeChmod() in v1.0.2
+//   (see the history note above), and these were leftovers of that reduction:
+//   - <unistd.h> supplies read/write/close/access/unlink/... — none of which
+//     this file calls. chmod comes from <sys/stat.h>, string handling from
+//     <string.h>. A stale header makes readers assume POSIX low-level I/O is
+//     still in play.
+//   - LOGI / LOGW are defined but never used.
+//   LOGE is deliberately KEPT: it is the only errno diagnostic exit left after
+//   round-91 P1-6 (no path logging), used at nativeChmod's failure branch.
 #define TAG "EngineJniBridge"
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
-#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 
 /**
  * Native chmod -- sets file permissions to 0700 (rwx------).
@@ -97,7 +104,11 @@ Java_com_Regalia_StockfishNative_nativeChmod(JNIEnv *env, jclass, jstring jPath)
         int saved_errno = errno;
         char errbuf[256];
         strerror_r(saved_errno, errbuf, sizeof(errbuf));
-        LOGE("nativeChmod failed for %s: %s (errno=%d)", path, errbuf, saved_errno);
+        // v1.2.4 round-91 (P1-6): never print the app-private absolute
+        //   path. Log.e survives the release proguard strip (only
+        //   Log.v/d/i/w are removed), so the old format leaked it to
+        //   logcat on every chmod failure.
+        LOGE("nativeChmod failed: %s (errno=%d)", errbuf, saved_errno);
     }
     env->ReleaseStringUTFChars(jPath, path);
     return (result == 0) ? JNI_TRUE : JNI_FALSE;

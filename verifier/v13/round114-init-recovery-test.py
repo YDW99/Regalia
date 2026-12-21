@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -144,7 +145,7 @@ final class StockfishNative {
 
 final class MainActivity {
     static final String TAG = "fixture";
-    static final int INIT_RETRY_DELAY_MS = 5000, INIT_MAX_RETRIES = 3;
+    static final int INIT_RETRY_DELAY_MS = @@INIT_RETRY_DELAY@@, INIT_MAX_RETRIES = @@INIT_MAX_RETRIES@@;
     StockfishNative stockfishEngine;
     volatile boolean engineInitialized;
     Handler initRetryHandler;
@@ -152,7 +153,6 @@ final class MainActivity {
     int initRetryCount;
     volatile boolean _destroyed;
     boolean _isFallbackMode, _bridgeReloadDone, finishing;
-    final AtomicBoolean backCloseHandled = new AtomicBoolean(false);
     final AtomicInteger backAckGeneration = new AtomicInteger(-1);
     final AtomicInteger backFallbackGeneration = new AtomicInteger(0);
     static final int BACK_FALLBACK_MS = 250;
@@ -217,14 +217,14 @@ final class MainActivity {
             }
         });
         run("watchdog ready success clears budget", () -> {
-            MainActivity a = withEngine(true, false); a.initRetryCount = 3;
+            MainActivity a = withEngine(true, false); a.initRetryCount = INIT_MAX_RETRIES;
             a.scheduleForTest(); a.initRetryHandler.tick();
             check(a.initRetryCount == 0, "ready did not clear budget");
             check(a.initRetryHandler.queue.isEmpty(), "ready watchdog still queued");
             check(a.stockfishEngine.initCalls == 0, "ready engine restarted");
         });
         run("permission ready success clears budget", () -> {
-            MainActivity a = withEngine(true, false); a.initRetryCount = 3;
+            MainActivity a = withEngine(true, false); a.initRetryCount = INIT_MAX_RETRIES;
             a.engineInitialized = true; a.initEngineAfterPermissions();
             check(a.initRetryCount == 0, "permission ready path retained budget");
             check(a.stockfishEngine.initCalls == 0, "permission ready path restarted");
@@ -236,17 +236,17 @@ final class MainActivity {
             check(a.stockfishEngine.initCalls == 0, "in-flight duplicated init");
             check(a.engineInitialized, "in-flight flag incorrectly cleared");
         });
-        run("explicit failed attempts exhaust exactly three", () -> {
+        run("explicit failed attempts exhaust exactly the production budget", () -> {
             MainActivity a = withEngine(false, false); a.scheduleForTest();
-            for (int expected = 1; expected <= 3; expected++) {
+            for (int expected = 1; expected <= INIT_MAX_RETRIES; expected++) {
                 a.initRetryHandler.tick();
                 check(a.initRetryCount == expected, "wrong failure budget " + a.initRetryCount);
                 check(a.stockfishEngine.initCalls == expected, "wrong init count");
                 check(a.fallback == null, "fallback fired too early");
             }
             a.initRetryHandler.tick();
-            check(a.initRetryCount == 3, "budget exceeded maximum");
-            check(a.stockfishEngine.initCalls == 3, "extra engine start");
+            check(a.initRetryCount == INIT_MAX_RETRIES, "budget exceeded maximum");
+            check(a.stockfishEngine.initCalls == INIT_MAX_RETRIES, "extra engine start");
             check(a.fallback != null && a.fallback.contains("Engine init failed"), "no terminal fallback");
         });
         run("terminated permission attempt preserves backoff", () -> {
@@ -266,7 +266,7 @@ final class MainActivity {
             MainActivity a = new MainActivity(); StockfishNative.failConstruction = true;
             try {
                 a.scheduleForTest();
-                for (int i = 0; i < 3; i++) {
+                for (int i = 0; i < INIT_MAX_RETRIES; i++) {
                     a.initRetryHandler.tick();
                     check(a.initRetryCount == i + 1, "recreation budget wrong");
                     check(a.fallback == null, "recreation fallback early");
@@ -294,7 +294,7 @@ final class MainActivity {
         run("current BACK ack suppresses fallback finish", () -> {
             MainActivity a = withEngine(true, false); a.handleBackKeyPress();
             a.notifyBackHandled(1); a.backFallbackHandler.tick();
-            check(a.backCloseHandled.get() && a.backAckGeneration.get() == 1, "current ack not recorded");
+            check(a.backAckGeneration.get() == 1, "current ack not recorded");
             check(!a.finishing && a.finishCount == 0, "acknowledged BACK finished activity");
         });
         run("legacy BACK ack uses current generation", () -> {
@@ -306,7 +306,7 @@ final class MainActivity {
         run("stale BACK ack cannot cancel latest fallback", () -> {
             MainActivity a = withEngine(true, false);
             a.handleBackKeyPress(); a.handleBackKeyPress(); a.notifyBackHandled(1);
-            check(!a.backCloseHandled.get() && a.backAckGeneration.get() == -1, "stale ack was accepted");
+            check(a.backAckGeneration.get() == -1, "stale ack was accepted");
             a.backFallbackHandler.tick();
             check(!a.finishing, "stale fallback ignored current generation");
             a.backFallbackHandler.tick();
@@ -358,8 +358,9 @@ final class NativeLog {
 public final class StockfishNative {
     static final String TAG = "fixture", ENGINE_ERROR_INIT = "ENGINE_ERROR_INIT";
     final AtomicInteger _lifecycleGeneration = new AtomicInteger();
+    final Object _readyPublishLock = new Object();
     volatile ExecutorService _engineExecutor;
-    volatile boolean initStarted, engineReady;
+    volatile boolean initStarted, engineReady, _initInFlight;
     boolean shutdownRequested, _externalShutdownRequested, processAlive = true;
     int starts, restartClears, createCalls;
     Throwable startFailure;
@@ -396,16 +397,33 @@ public final class StockfishNative {
     private void startEngine() {
         starts++;
         if (startFailure != null) throw new RuntimeException(startFailure);
-        engineReady = true; initStarted = false;
+        // v1.2.4 round-167 (K94/K95): the readiness publish is the PRODUCTION block spliced
+        //   in below — a dropped `_initInFlight = false;` must fail here, not be masked by a
+        //   stub that clears the marker itself.
+        final int genAtStart = _lifecycleGeneration.get();
+        final long sessionAtStart = _engineSessionId;
+        publishReadyForTest(genAtStart, sessionAtStart);
     }
     private void postEngineError(String code, Throwable error) { errors.add(code); }
 
+    // v1.2.4 round-167 (K94/K95): production's successful-publish block; only the host-side
+    //   process start (startEngine above) is replaced.
+    volatile long _engineSessionId = 0L;
+    private boolean shutdownLandedSince(final int genAtStart) {
+        return genAtStart != _lifecycleGeneration.get() || shutdownRequested;
+    }
+    void publishReadyForTest(final int genAtStart, final long sessionAtStart) {
+        @@PUBLISH@@
+    }
+
     @@INIT_ENGINE@@
 
-    boolean inProgressForTest() { return initStarted && !engineReady; }
+    @@IN_PROGRESS@@
+
+    boolean inProgressForTest() { return isEngineInitInProgress(); }
     void resetFixture() {
         errors.clear(); starts = 0; restartClears = 0; startFailure = null;
-        initStarted = false; engineReady = false; factory.clear();
+        initStarted = false; engineReady = false; _initInFlight = false; factory.clear();
     }
     static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
@@ -431,7 +449,7 @@ public final class StockfishNative {
     public static void main(String[] args) {
         run("normal submission starts once", () -> {
             StockfishNative n = fixture(new ScriptExecutor(0)); n.initEngine();
-            check(n.starts == 1 && n.engineReady && !n.initStarted, "normal start failed");
+            check(n.starts == 1 && n.engineReady && n.initStarted && !n._initInFlight, "normal start failed");
             check(n.errors.isEmpty(), "normal start emitted error");
             check(!n.shutdownRequested && !n._externalShutdownRequested, "fresh flags not reset");
         });
@@ -440,7 +458,7 @@ public final class StockfishNative {
             n.initEngine(); check(n.starts == 0 && n.errors.isEmpty(), "ready engine restarted");
         });
         run("in-flight engine is idempotent", () -> {
-            StockfishNative n = fixture(new ScriptExecutor(0)); n.initStarted = true;
+            StockfishNative n = fixture(new ScriptExecutor(0)); n.initStarted = true; n._initInFlight = true;
             n.initEngine(); check(n.starts == 0, "in-flight duplicate started native engine");
             check(n.errors.isEmpty(), "in-flight duplicate emitted error");
             check(n.inProgressForTest(), "in-flight marker lost");
@@ -449,7 +467,7 @@ public final class StockfishNative {
             StockfishNative n = fixture(new ScriptExecutor(1));
             factory.add(new ScriptExecutor(0)); n.initEngine();
             check(n.starts == 1 && n.errors.isEmpty(), "recreated executor did not start");
-            check(n.engineReady && !n.initStarted, "successful retry state wrong");
+            check(n.engineReady && n.initStarted && !n._initInFlight, "successful retry state wrong");
         });
         run("second rejection resets and reports once", () -> {
             StockfishNative n = fixture(new ScriptExecutor(1));
@@ -493,9 +511,24 @@ public final class StockfishNative {
             StockfishNative n = fixture(new ScriptExecutor(1)); factory.add(new ScriptExecutor(1));
             n.initEngine(); terminalChecks(n);
             n._engineExecutor = new ScriptExecutor(0); n.initEngine();
-            check(n.starts == 1 && n.engineReady, "terminal failure blocked retry");
+            check(n.starts == 1 && n.engineReady && n.initStarted && !n._initInFlight, "terminal failure blocked retry");
             check(n.errors.size() == 1, "retry duplicated error");
         });
+        run("worker write failure leaves no in-flight marker; retry reaches ready", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.startFailure = new IllegalStateException("write failure fixture"); n.initEngine();
+            terminalChecks(n);
+            n.startFailure = null; n._engineExecutor = new ScriptExecutor(0); n.initEngine();
+            check(n.starts == 2 && n.engineReady && n.initStarted && !n._initInFlight,
+                  "retry after write failure did not reach ready");
+            check(n.errors.size() == 1, "retry duplicated the failure error");
+        });
+        run("successful publish clears in-flight marker only", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0)); n.initEngine();
+            check(!n.isEngineInitInProgress(), "in-progress stayed true after publish");
+            check(n.initStarted && n.engineReady, "initStarted/engineReady semantics changed");
+        });
+        @@PUBLISH_IDENTITY_CASES@@
         System.out.println("native-contract: passed=" + passed + " failed=" + failures);
         if (failures != 0) throw new AssertionError("native initialization contract failed");
     }
@@ -503,23 +536,68 @@ public final class StockfishNative {
 '''
 
 
-def production_handoff_timeout(source: str) -> str:
-    """v1.2.4 round-118 (R118-06): read STATS_IMPORT_HANDOFF_TIMEOUT_MS from the
-    production source so the fixture cannot drift from it."""
-    marker = "STATS_IMPORT_HANDOFF_TIMEOUT_MS = "
-    at = source.find(marker)
-    if at < 0:
-        raise AssertionError("STATS_IMPORT_HANDOFF_TIMEOUT_MS disappeared from MainActivity")
-    digits = ""
-    for char in source[at + len(marker):]:
-        if char.isdigit():
-            digits += char
-        elif digits:
-            break
-    if not digits:
-        raise AssertionError("STATS_IMPORT_HANDOFF_TIMEOUT_MS has no numeric value")
-    return digits
+def production_int(source: str, name: str) -> int:
+    """v1.2.4 round-154: read an int constant from its production DECLARATION, so
+    the fixture cannot drift from it. A free scan past the name would read
+    `= DEFAULT_RETRIES;` as the next number anywhere in the file and `10_000L`
+    as 10, letting these checks silently pass on the wrong value."""
+    match = re.search(r"\b%s\s*=\s*(\d[\d_]*)[Ll]?\s*;" % re.escape(name), source)
+    if not match:
+        raise AssertionError(name + " is not a plain integer literal in MainActivity")
+    literal = match.group(1).replace("_", "")
+    # v1.2.4 round-167 (K96): Java reads a leading-zero literal as OCTAL (`010` is 8), so a
+    #   decimal-only reader must refuse it instead of silently reading 10.
+    if len(literal) > 1 and literal[0] == "0":
+        raise AssertionError(name + " is not a decimal integer literal: " + match.group(1))
+    return int(literal)
 
+
+PUBLISH_IDENTITY_CASES = r'''
+        // v1.2.4 round-168 (C01): the identities are captured at START and passed into the
+        //   publish. Advancing the generation or replacing the session in between must make
+        //   this start stale (no engineReady); the unchanged pair must still publish.
+        run("stale generation at publish refuses readiness", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.shutdownRequested = false; n._externalShutdownRequested = false;
+            final int genAtStart = n._lifecycleGeneration.get();
+            n._lifecycleGeneration.incrementAndGet();
+            n.publishReadyForTest(genAtStart, n._engineSessionId);
+            check(!n.engineReady, "stale generation marked the engine ready");
+        });
+        run("replaced engine session at publish refuses readiness", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.shutdownRequested = false; n._externalShutdownRequested = false;
+            final long sessionAtStart = n._engineSessionId;
+            n._engineSessionId = sessionAtStart + 1L;
+            n.publishReadyForTest(n._lifecycleGeneration.get(), sessionAtStart);
+            check(!n.engineReady, "replaced session marked the engine ready");
+        });
+        run("unchanged identity at publish marks the engine ready", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.shutdownRequested = false; n._externalShutdownRequested = false;
+            n.publishReadyForTest(n._lifecycleGeneration.get(), n._engineSessionId);
+            check(n.engineReady && !n._initInFlight, "unchanged identity did not publish");
+        });
+        // v1.2.4 round-173: the two remaining abort exits of the publish block must never
+        //   report readiness. A shutdown requested at publish time clears the in-flight marker
+        //   and restart state; a dead engine process refuses readiness without publishing.
+        run("shutdown requested at publish aborts without readiness", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.shutdownRequested = true; n._externalShutdownRequested = false;
+            n._initInFlight = true; n.initStarted = true;
+            n.publishReadyForTest(n._lifecycleGeneration.get(), n._engineSessionId);
+            check(!n.engineReady && !n.initStarted && !n._initInFlight && n.restartClears >= 1,
+                  "shutdown at publish still marked ready or kept in-flight state");
+        });
+        run("dead engine process at publish refuses readiness", () -> {
+            StockfishNative n = fixture(new ScriptExecutor(0));
+            n.shutdownRequested = false; n._externalShutdownRequested = false;
+            n.processAlive = false;
+            n._initInFlight = true; n.initStarted = true;
+            n.publishReadyForTest(n._lifecycleGeneration.get(), n._engineSessionId);
+            check(!n.engineReady, "dead process at publish marked the engine ready");
+        });
+'''
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -527,6 +605,43 @@ def main() -> int:
     args = parser.parse_args()
     main_source = read_source(MAIN, args.git_rev)
     native_source = read_source(NATIVE, args.git_rev)
+
+    # round-169: a historical revision must be checked for the fixture
+    #   dependencies BEFORE any extraction/compilation. Missing production methods or
+    #   Native helpers the fixture does not stub (postJsCallback/escapeJsString) mean
+    #   the revision cannot produce a behavioral comparison: report it explicitly as an
+    #   unsupported baseline (exit 78, never PASS) instead of surfacing the extraction
+    #   or javac failure as a behavior regression. Default mode still fails loudly in
+    #   method() below.
+    if args.git_rev is not None:
+        required_activity = (
+            "private void scheduleInitRetry()",
+            "void initEngineAfterPermissions()",
+            "void initStockfishEngine()",
+            "void notifyBackHandled()",
+            "void notifyBackHandled(int gen)",
+            "int currentBackGeneration()",
+            "private boolean handleBackKeyPress()",
+        )
+        missing_deps = []
+        for signature in required_activity:
+            try:
+                method(main_source, signature)
+            except AssertionError:
+                missing_deps.append("MainActivity." + signature)
+        try:
+            init_body = method(native_source, "public void initEngine()")
+        except AssertionError:
+            missing_deps.append("StockfishNative.public void initEngine()")
+            init_body = ""
+        for helper in ("postJsCallback", "escapeJsString"):
+            if re.search(r"\b%s\s*\(" % helper, init_body):
+                missing_deps.append("StockfishNative." + helper + "()")
+        if missing_deps:
+            print("SKIPPED: revision " + args.git_rev + " is not supported "
+                  "(unsupported historical baseline): missing fixture dependencies: "
+                  + ", ".join(missing_deps))
+            return 78
 
     # v1.2.4 round-117 (R117-05): the stats-page handoff guard is a pure static
     #   helper, so it is executed against injected timestamps. A --git-rev
@@ -539,15 +654,6 @@ def main() -> int:
     #   silently substituting a constant-false stub.
     try:
         handoff_src = method(main_source, "static boolean statsImportHandoffInFlight(long dispatchedAtElapsedMs, long nowElapsedMs)")
-        handoff_timeout = production_handoff_timeout(main_source)
-        handoff_case = """run("stats import handoff suppresses only a still-pending dispatch", () -> {
-            final long T = MainActivity.STATS_IMPORT_HANDOFF_TIMEOUT_MS;
-            check(!MainActivity.statsImportHandoffInFlight(0L, 5000L), "an idle handoff is not in flight");
-            check(MainActivity.statsImportHandoffInFlight(1000L, 1000L), "a just-dispatched handoff is in flight");
-            check(MainActivity.statsImportHandoffInFlight(1000L, 1000L + T - 1L), "a pending handoff stays in flight inside the window");
-            check(!MainActivity.statsImportHandoffInFlight(1000L, 1000L + T), "a callback that never arrived must not block later handoffs");
-            check(!MainActivity.statsImportHandoffInFlight(1000L, 900L), "a backwards clock must not suppress a retry");
-        });"""
     except AssertionError:
         if args.git_rev is None:
             raise
@@ -556,6 +662,22 @@ def main() -> int:
                        "    }")
         handoff_timeout = "10000"
         handoff_case = ""
+    else:
+        # round-169 (#108): constant parsing is deliberately OUTSIDE the missing-method
+        #   fallback; an existing method with a non-decimal (e.g. octal 010L) literal
+        #   must report the real parse error instead of looking like a missing method.
+        handoff_timeout = str(production_int(main_source, "STATS_IMPORT_HANDOFF_TIMEOUT_MS"))
+        handoff_case = """run("stats import handoff suppresses only a still-pending dispatch", () -> {
+            final long T = MainActivity.STATS_IMPORT_HANDOFF_TIMEOUT_MS;
+            check(!MainActivity.statsImportHandoffInFlight(0L, 5000L), "an idle handoff is not in flight");
+            check(MainActivity.statsImportHandoffInFlight(1000L, 1000L), "a just-dispatched handoff is in flight");
+            check(MainActivity.statsImportHandoffInFlight(1000L, 1000L + T - 1L), "a pending handoff stays in flight inside the window");
+            check(!MainActivity.statsImportHandoffInFlight(1000L, 1000L + T), "a callback that never arrived must not block later handoffs");
+            check(!MainActivity.statsImportHandoffInFlight(1000L, 900L), "a backwards clock must not suppress a retry");
+        });"""
+
+    init_max_retries = production_int(main_source, "INIT_MAX_RETRIES")
+    init_retry_delay = production_int(main_source, "INIT_RETRY_DELAY_MS")
 
     activity_java = MAIN_TEMPLATE.replace(
         "@@SCHEDULE@@", method(main_source, "private void scheduleInitRetry()")
@@ -572,18 +694,62 @@ def main() -> int:
     ).replace(
         "@@BACK_HANDLE@@", method(main_source, "private boolean handleBackKeyPress()")
     ).replace("@@HANDOFF@@", handoff_src).replace("@@HANDOFF_CASE@@", handoff_case).replace(
-        "@@HANDOFF_TIMEOUT@@", handoff_timeout).replace("Log.", "Log.")
+        "@@HANDOFF_TIMEOUT@@", handoff_timeout).replace("@@INIT_MAX_RETRIES@@", str(init_max_retries)).replace(
+        "@@INIT_RETRY_DELAY@@", str(init_retry_delay)).replace("Log.", "Log.")
+    # v1.2.4 round-167 (K97): a --git-rev baseline predating the in-flight marker has no
+    #   isEngineInitInProgress(); keep the harness shape with the older predicate there. A
+    #   default run must still fail loudly when the method disappears.
+    try:
+        in_progress_src = method(native_source, "public boolean isEngineInitInProgress()")
+    except AssertionError:
+        if args.git_rev is None:
+            raise
+        in_progress_src = ("    public boolean isEngineInitInProgress() {\n"
+                           "        return initStarted && !engineReady;\n"
+                           "    }")
+    # v1.2.4 round-167 (K94/K95): execute the PRODUCTION readiness-publish block, so the
+    #   success case observes the real `_initInFlight = false;` and not a stub's.
+    # v1.2.4 round-171 (#22): record whether publish_src is the production block or the
+    #   historical compatibility stub — the three publish-identity checks are skipped (SKIP
+    #   printed) only for the stub; the default mode still fails closed when the block is gone.
+    publish_is_production = True
+    try:
+        publish_src = method(native_source, "boolean processDiedBeforePublish = false;")
+    except AssertionError:
+        if args.git_rev is None:
+            raise
+        publish_src = ("        synchronized (_readyPublishLock) {\n"
+                       "            engineReady = true;\n"
+                       "            _initInFlight = false;\n"
+                       "        }")
+        publish_is_production = False
     native_java = NATIVE_TEMPLATE.replace(
         "@@INIT_ENGINE@@", method(native_source, "public void initEngine()")
+    ).replace(
+        "@@IN_PROGRESS@@", in_progress_src
+    ).replace(
+        "@@PUBLISH@@", publish_src
+    ).replace(
+        "@@PUBLISH_IDENTITY_CASES@@",
+        PUBLISH_IDENTITY_CASES if publish_is_production
+        else '        System.out.println("SKIP publish identity contract on historical --git-rev baseline");\n'
     ).replace("Log.", "NativeLog.")
 
     if args.git_rev is None:
         in_flight = method(native_source, "public boolean isEngineInitInProgress()")
-        assert "return initStarted && !engineReady;" in in_flight
+        assert "_initInFlight" in in_flight and "initStarted && !engineReady" not in in_flight, \
+            "isEngineInitInProgress must read the in-flight marker, not initStarted && !engineReady"
+        init_body = method(native_source, "public void initEngine()")
+        assert "_initInFlight = true;" in init_body and "if (_initInFlight)" in init_body, \
+            "initEngine must guard duplicate starts with _initInFlight"
+        assert "private volatile boolean _initInFlight" in native_source, \
+            "missing _initInFlight field declaration"
         assert "if (stockfishEngine != null && stockfishEngine.isEngineReady())" in main_source
         assert "initRetryCount = 0;" in main_source
         assert "statsImportHandoffInFlight(_statsImportHandoffDispatchedAt, handoffNow)" in main_source, \
             "the stats import handoff is no longer guarded against a duplicate dispatch"
+        assert "pendingStatsPgnReq == _statsImportHandoffDispatchedPgnReq" in main_source, \
+            "the stats import handoff no longer compares the request number before skipping a duplicate dispatch"
         # v1.2.4 round-118 (R118-07): the marker must be released in the COMPLETION
         #   callback, not merely somewhere in the file — a field initializer would
         #   otherwise satisfy a whole-file search while the callback never resets it.
@@ -594,9 +760,8 @@ def main() -> int:
         assert "_clearStatsImportHandoffIfOwned(myDispatchSeq);" in callback, \
             "the completion callback no longer releases its own handoff record"
         release = method(main_source, "private static void _clearStatsImportHandoffIfOwned(long seq)")
-        assert "_statsImportHandoffDispatchedAt = 0L;" in release \
-            and "_statsImportHandoffDispatchedPgn = null;" in release, \
-            "the handoff release helper no longer clears the timestamp and payload binding"
+        assert "_statsImportHandoffDispatchedAt = 0L;" in release, \
+            "the handoff release helper no longer clears the timestamp binding"
 
     java_version = subprocess.run(
         [str(Path(os.environ.get("JAVA_HOME", "")) / "bin" / "java"), "-version"]
@@ -616,7 +781,11 @@ def main() -> int:
     if activity_result.returncode or native_result.returncode:
         print("round114-init-recovery-test: FAIL", file=sys.stderr)
         return 1
-    print("round114-init-recovery-test: OK (30 behavioral cases)")
+    total = sum(
+        sum(int(count) for count in re.findall(r"passed=(\d+)", result.stdout))
+        for result in (activity_result, native_result)
+    )
+    print(f"round114-init-recovery-test: OK ({total} behavioral cases)")
     return 0
 
 

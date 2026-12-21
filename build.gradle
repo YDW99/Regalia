@@ -62,15 +62,13 @@ apply plugin: 'com.android.application'
 // ============================================================
 // 版本号动态配置（从 version.properties 读取）
 // ============================================================
-// v1.2.3 round-56: version.properties is COMMITTED at the project root (it
-//   carries only version components — no secrets), so a clean checkout always
-//   has the real version. Read order: project-local first, then the legacy
-//   parent-dir location for older checkout layouts. Release builds now fail
-//   fast when neither exists (see the taskGraph guard below).
+// v1.2.4 round-113 (P1-CI-2): version.properties is COMMITTED at the project
+//   root (it carries only version components — no secrets), so a clean checkout
+//   always has the real version. The legacy parent-directory fallback is
+//   deliberately removed: an unrelated ../version.properties must never mask a
+//   missing or incomplete committed file. Release builds fail fast on fallback
+//   versions (see the taskGraph guard below).
 def versionPropsFile = file("version.properties")
-if (!versionPropsFile.exists()) {
-    versionPropsFile = file("../version.properties")
-}
 def versionProps = new Properties()
 if (versionPropsFile.exists()) {
     // v1.2.1 round-9: Use withInputStream to ensure the FileInputStream is
@@ -100,6 +98,20 @@ def requiredVersionKeys = ['VERSION_MAJOR', 'VERSION_MINOR', 'VERSION_PATCH', 'V
 if (!usingFallbackVersion) {
     usingFallbackVersion = requiredVersionKeys.any { key -> !versionProps.getProperty(key)?.trim() }
 }
+// v1.2.4 round-112 (O-06): a PRESENT but NON-INTEGER version component used
+//   to die inside Groovy's .toInteger() with a bare NumberFormatException
+//   ("For input string: 2.x"), which names neither the offending KEY nor the
+//   file to fix -- and it fired BEFORE the SEC-1 warning block below could
+//   name the key, so the build died with no actionable output at all. The
+//   check below runs FIRST and fails with a message that names the key, the
+//   raw value and the file to fix.
+//   The legal path is untouched: an ABSENT key still falls back (the SEC-1
+//   warning block names it), an EMPTY value still falls back (the Groovy `?:`
+//   treats "" as absent) and a present INTEGER key keeps its exact value.
+def nonIntegerVersionKeys = requiredVersionKeys.findAll { key -> def raw = versionProps.getProperty(key); raw != null && raw != "" && !(raw.trim() ==~ /\d+/) }
+if (nonIntegerVersionKeys) {
+    throw new GradleException("version.properties: " + nonIntegerVersionKeys.collect { key -> key + "='" + versionProps.getProperty(key) + "'" }.join(", ") + " -- each of " + requiredVersionKeys.join(", ") + " must be a non-negative decimal integer in " + versionPropsFile)
+}
 def versionMajor = (versionProps['VERSION_MAJOR'] ?: "1").toInteger()
 def versionMinor = (versionProps['VERSION_MINOR'] ?: "2").toInteger()
 def versionPatch = (versionProps['VERSION_PATCH'] ?: "4").toInteger()
@@ -115,9 +127,27 @@ def computedVersionCode = Math.max(versionBuild, versionMajor * 10000 + versionM
 
 // v1.2.3 round-48 (SEC-1): never let a fallback version slip through silently.
 if (usingFallbackVersion) {
+    // v1.2.4 round-87 (T-38); round-96 (RED-01) removed the duplicated
+    //   first paragraph of this explanation. The warning names the version
+    //   ACTUALLY carries (computedVersionName — the hard-coded "1.2.4" would
+    //   lie as soon as the version moves) and it distinguishes the two
+    //   fallback causes: the file is missing entirely, or the file is present
+    //   but incomplete — in which case the missing keys are NAMED, so the
+    //   warning is actionable instead of a guess. The release guard below is
+    //   unchanged: a release build with a fallback version still fails.
+    //   Everything here is DIAGNOSTIC OUTPUT: it only prints to the console
+    //   and cannot change what the build produces, which is why the v11
+    //   source gate normalizes this block out of its build-configuration
+    //   comparison (see effective_gradle_script there).
+    def missingKeys = !versionPropsFile.exists()
+        ? []
+        : requiredVersionKeys.findAll { key -> !versionProps.getProperty(key)?.trim() }
+    def fallbackReason = !versionPropsFile.exists()
+        ? "version.properties NOT FOUND at ${versionPropsFile}"
+        : "version.properties is INCOMPLETE — missing or blank: ${missingKeys.join(', ')}"
     println "=========================================================="
-    println "  WARNING: USING FALLBACK VERSION 1.2.4 (versionCode ${computedVersionCode})"
-    println "  ../version.properties NOT FOUND — this build does NOT carry"
+    println "  WARNING: USING FALLBACK VERSION ${computedVersionName} (versionCode ${computedVersionCode})"
+    println "  ${fallbackReason} — this build does NOT carry"
     println "  the real version. Do not ship it; restore version.properties."
     println "=========================================================="
 }
@@ -188,13 +218,10 @@ android {
     }
 
     signingConfigs {
-        debug {
-            storeFile file('../debug.keystore')
-            storePassword 'android'
-            keyAlias 'androiddebugkey'
-            keyPassword 'android'
-        }
-
+        // round-113 (B-03): no custom debug signingConfig. AGP uses its standard
+        //   ~/.android/debug.keystore and creates it on a clean development or CI
+        //   host, so assembleDebug no longer depends on repository-external key
+        //   material. Release signing remains externally injected below.
         release {
             // 安全签名配置：使用外部注入的签名信息
             // 本地开发：创建 keystore.properties 文件（已加入 .gitignore）
@@ -242,7 +269,6 @@ android {
             debuggable true
             jniDebuggable true
             renderscriptDebuggable true
-            signingConfig signingConfigs.debug
             // v1.2.3 round-42 (42-11, #48-P3-7): distinct applicationId/version
             //   suffix so debug and release builds can coexist on one device
             //   (previously the identical applicationId forced uninstall-first).
@@ -314,7 +340,11 @@ android {
     lint {
         baseline = file("lint-baseline.xml")
         lintConfig = file("lint.xml")
-        abortOnError false
+        // round-113 (B-02): error-severity findings are release/engineering
+        //   gates, not advisory noise. NewApi is explicit because minSdk 23
+        //   compatibility must not depend on a lint.xml default severity.
+        abortOnError true
+        error 'NewApi'
         checkReleaseBuilds true
         xmlReport true
         htmlReport true
@@ -363,7 +393,7 @@ task printBuildInfo {
         println "  Version Name : ${android.defaultConfig.versionName}"
         println "  Version Code : ${android.defaultConfig.versionCode}"
         if (usingFallbackVersion) {
-            println "  !!! USING FALLBACK VERSION — ../version.properties not found !!!"
+            println "  !!! USING FALLBACK VERSION — project-root version.properties missing or incomplete !!!"
         }
         println "  Compile SDK  : ${android.compileSdk}"
         println "  Min SDK      : ${android.defaultConfig.minSdk}"
@@ -387,10 +417,13 @@ gradle.taskGraph.whenReady { graph ->
                 t.name.contains('Release') && !t.name.contains('Debug')
     }
     if (buildsRelease && !releaseSigningConfigured) {
-        throw new GradleException(
-                'Release keystore not configured. Set RELEASE_KEYSTORE_PATH / ' +
-                'RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD ' +
-                'environment variables or create keystore.properties. See BUILDING.md.')
+        def keystorePath = providers.environmentVariable('RELEASE_KEYSTORE_PATH').orElse('').get()
+        def hasPath = !keystorePath.isEmpty()
+        def pathExists = hasPath && file(keystorePath).exists()
+        def msg = hasPath && !pathExists
+                ? 'Release keystore file does not exist at the configured RELEASE_KEYSTORE_PATH. Create or place the keystore at that path, or correct RELEASE_KEYSTORE_PATH. Also set RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.'
+                : 'Release keystore not configured. Set RELEASE_KEYSTORE_PATH / RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.'
+        throw new GradleException(msg)
     }
     // v1.2.3 round-56: a release build must never carry the silent fallback
     //   version. version.properties is committed at the project root, so this

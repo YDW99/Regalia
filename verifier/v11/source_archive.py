@@ -216,7 +216,121 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 #   items) rebuilt chess.html.
 #   Current SHA-256 a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8 / 1788780 B / 29264 LF.
 #   Previous round-122 pin b3b8a3d114bdc913ed57fe090a67fd7139c6fe0403ca95e148088f934a2f1f8b / 1776277 B / 29074 LF retained above as history.
-BUNDLE_SHA256 = "a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8"
+# v1.2.4 round-124: T06 (legacy mate-delivered sentinel migration) + USR-01 (About page:
+#   Stockfish provenance + FIDE Laws of Chess link) rebuilt chess.html.
+#   Current SHA-256 567eed4b4954b2c07a3b36963d259fc156502629c1f5c241ad062c5177e7ab2c / 1790444 B / 29279 LF.
+#   Previous round-123 pin a6385ce5ee0e7f5dcaa1a61eced0df9172e3154a946cd924a8ef2adb4085a5f8 / 1788780 B / 29264 LF retained above as history.
+# v1.2.4 round-124 (B7/N03): canonical FIDE position key for repetition counting +
+#   replay-rebuilt recovery counts rebuilt chess.html.
+#   Current SHA-256 5da7405f1aa6a3d10c90b1ebc2edf7fc9eda82d3eb9f05edc3d0c13845bb7eff / 1797082 B / 29389 LF.
+#   Previous round-124 A-batch pin 567eed4b4954b2c07a3b36963d259fc156502629c1f5c241ad062c5177e7ab2c / 1790444 B / 29279 LF retained above as history.
+# v1.2.4 round-124 (N02): Chess960 castling — the engine entry is executed verbatim and an
+#   ambiguous target square asks instead of picking silently. Rebuilt chess.html.
+#   Current SHA-256 ef016ca34905778f472734c110f1f6ef0d715e9c2ff9ceb63051e700cf778d43 / 1800219 B / 29437 LF.
+#   Previous round-124 (B7) pin 5da7405f1aa6a3d10c90b1ebc2edf7fc9eda82d3eb9f05edc3d0c13845bb7eff / 1797082 B / 29389 LF retained above as history.
+# v1.2.4 round-124 (P14): a setup commit fixes the position only — the game starts
+#   after an explicit time-control choice (untimed by default, no inheritance).
+#   Previous round-124 (N02) pin ef016ca34905778f472734c110f1f6ef0d715e9c2ff9ceb63051e700cf778d43 / 1800219 B / 29437 LF retained above as history.
+# v1.2.4 round-124 (batches 8/9/10): the recovery replay never starts from the synthetic
+#   base, skipped tokens stay unverifiable, the PGN request slot keeps an older read
+#   alive and the setup-start controls got accessible names. Rebuilt chess.html.
+#   Previous round-124 (batches 8/9/10, first build) pin 35e1fa0510ec5a2d4f1b4a31cd703deb5fba37b1282e20d9dae1ff509099dcb3 / 1824525 B / 29791 LF retained above as history.
+# v1.2.4 round-124 (engine + analysis packages): per-instance readyok session/request
+#   identity, the single-writer go/stop boundary, the go start receipt after a
+#   successful write, dispatched-vs-confirmed engine options and the single-record
+#   eval persistence. Rebuilt chess.html.
+#   Previous round-124 (engine + analysis, first build) pin 81031feb0575876fdea4a9b4c7237706091f6cb3fede8ccac4ccae9a0e796db2 / 1828774 B / 29851 LF retained above as history.
+# v1.2.4 round-124 (CI fix): the PGN worker's source list now carries the splitter's
+#   tag helpers — without them every worker parse failed with "is not defined"
+#   (caught by o04 in CI). Rebuilt chess.html.
+#   Previous round-124 (worker-source CI fix) pin 852a2d5b8cd24f9aa74d7b922039e6d7ac7c37ffc0523d5491739dcd334e6bae / 1829103 B / 29856 LF retained above as history.
+# v1.2.4 round-124 (exit save): the game snapshot is written at the exit confirm and at
+#   every lifecycle flush, so the exit dialog's promise is true. Rebuilt chess.html.
+#   Previous round-124 (exit save) pin 910ca19fe1c047bd6d4354f8e773de6b026d967e117217d31a1032fd621078ee / 1830859 B / 29880 LF retained above as history.
+# v1.2.4 round-125: CodeRabbit batches 11 + 12 — the first-game split carries brace
+#   comments across lines, the exit save outlives the crash-snapshot expiry, and the go
+#   start receipt now precedes the bestmove of the same search. Rebuilt chess.html.
+#   Previous round-125 pin 429254b81ca391322bbcefbbd74020d078f7309639520cebf7c920b1c2f788af / 1840390 B / 30020 LF retained above as history.
+# v1.2.4 round-126: CodeRabbit batches 13-15 — the round-125 self-corrections (go-write
+#   budget per turn, per-dialog export dismissal, comment-only lines never separate
+#   games, pre-check parity with the parser) plus the remaining batch-13/14/15 items.
+#   Rebuilt chess.html.
+#   Previous round-126 pin 08fb1fb6fe50508bf07b07cdfdb7b5e320ed5f5ee664adf2ba844e6156a0a379 / 1843148 B / 30061 LF retained above as history.
+# v1.2.4 round-127: a manually set Elo is no longer overwritten by the next dispatch —
+#   the page dispatches the EFFECTIVE level (8 for a manual profile) and Java re-asserts
+#   the stored limitStrength/Elo pair for it. Rebuilt chess.html.
+#   Previous round-127 pin 3ee6ca7facd70fbf5a06b9cbc4e632828d08f603c9149b19c16299e14cd0470f / 1843637 B / 30066 LF retained above as history.
+# v1.2.4 round-128: the Elo target is a real number field clamped to Stockfish's declared
+#   UCI_Elo range (1320-3190), with the range stated in the panel. Rebuilt chess.html.
+#   Previous round-128 pin fa8d9d71911c45edfd7aec8899a511f76f8a1df97ffe5db1c6b383a8184b5e88 / 1845171 B / 30083 LF retained above as history.
+# v1.2.4 round-129: AI levels 1-6 now span Stockfish's declared UCI_Elo range evenly
+#   (1320/1694/2068/2442/2816/3190); manuals and docs updated. Rebuilt chess.html.
+#   Previous round-130 pin 4ccc14d4ddf32a6f8bbf495dcfa8c6cd75e9ca609c3bb0e8299789075254c92e / 1845351 B / 30085 LF retained above as history.
+# v1.2.4 round-131: CodeRabbit batches 16-18 — go-write toast timing, flip-side request
+#   invalidation, Elo valueAsNumber, MultiPV receipt trimming, PGN scanner/pre-check,
+#   recovery snapshot source, stats move-number/nested-RAV handling and the Java option
+#   bookkeeping. Rebuilt chess.html.
+#   Previous round-131 pin bd89607a4392524c89b3d14eb3f9c17db4a32bdd22110099b345ff3149621828 / 1849042 B / 30139 LF retained above as history.
+# v1.2.4 round-132: CodeRabbit batches 19-20 — one shared per-turn retry budget for the
+#   ack watchdog and the go-write failure, explicit-castling validation, hint invalidation
+#   on a side switch, decimal time-control rejection, PASS-line counting by prefix and the
+#   ELO range in the root docs. Rebuilt chess.html.
+#   Previous round-132 pin fca07df247a5637c1000c4462b631916b0788ebb593f9bf385db7cc65484b323 / 1850184 B / 30156 LF retained above as history.
+# v1.2.4 round-133: CodeRabbit batch 21 — the ack-timeout re-dispatch no longer resets the
+#   shared retry budget, clearLastApplied() takes the option-send lock, the SAF failure toast
+#   respects the import generation, the PGN stash is decided per request id, the setup clock
+#   config is built from the validated fields and the docs were corrected. Rebuilt chess.html.
+#   Historical round-133 SHA-256 015b16cb334622c511c91fbfd8b261c35a6bf309a34012a7da843d5fdef0222b / 1853600 B / 30194 LF.
+# v1.2.4 round-152: rebuilt after the review-fix batch; the round-151 pin
+#   ce418a794b4c2fd85b5eefbe40715251bd91503eed606870da510145a4a5fe24 is retained in PATCH-NOTES.md.
+# v1.2.4 round-153: rebuilt after the CodeRabbit PR #68 batch of 2026-12-14; the round-152 pin
+#   301cc65615799b2457c7d0648c642380be221f6d945dbfd878e802a302a6a48e / 1886381 B / 30623 LF is retained here as history.
+# v1.2.4 round-154: rebuilt after the round-154 review-fix batch; the round-153 pin
+#   be6b9344f7fd87f16d35dc7a8ec252b1e0e4b9fe2d360722dce5448bd8aec414 / 1893511 B / 30730 LF is retained here as history.
+# v1.2.4 round-155: rebuilt after the round-155 review-fix batch; the round-154 pin
+#   951944f2cd74e4ffca6480489c1e96b9e325cec14b51ec4439e93423abf4b909 / 1912821 B / 31013 LF is retained here as history.
+# v1.2.4 round-156: rebuilt after the round-156 review-fix batch; the round-155 pin
+#   9a9e4b0cede369a77b5341fb5911915fb62eb0043bc7f6680c8b87d0295a8bf1 / 1921046 B / 31158 LF is retained here as history.
+# v1.2.4 round-158: rebuilt after the round-158 review-fix batch; the round-157 pin
+#   140c47a559858c51430b42528f65caeed7c2f949de1640ff81747ed6be8ba1b1 / 1928257 B / 31273 LF is retained here as history.
+# v1.2.4 round-159: rebuilt after the round-159 review-fix batch; the round-158 pin
+#   719439b5bc4cbf8f17676fd49daa8d9bbfa0ba517e84015489ae8cd31163ce8c / 1938323 B / 31437 LF is retained here as history.
+# v1.2.4 round-160: rebuilt after the round-160 review-fix batch; the round-159 pin
+#   9e54c65a4adda8b1563569d6baae296e8b6a7fc44934a792f69325745fe31fd0 / 1943825 B / 31504 LF is retained here as history.
+# v1.2.4 round-161: rebuilt after the round-161 batch; the round-160 pin
+#   9e54c65a4adda8b1563569d6baae296e8b6a7fc44934a792f69325745fe31fd0 / 1943825 B / 31504 LF is retained here as history.
+# v1.2.4 round-162: rebuilt after the round-162 batch; the round-161 pin
+#   1b2bfda7af60e425a862e7eec164bb4759c63de5d7c15e30c279a30530825e5a / 1966048 B / 31834 LF is retained here as history.
+# v1.2.4 round-163: rebuilt after the round-163 review-fix batch; the round-162 pin
+#   ea2e35d7e788e5ee396dc56bacc526b290cbe7ce2f30e22aa9c74785dc41a215 / 1988840 B / 32164 LF is retained here as history.
+# v1.2.4 round-167: rebuilt after the round-167 review-fix batch; the round-166 pin
+#   96ee9c11347495759859f6166ba897ef1cc14b17e66dc985e20a98c8b5ad5057 / 2020632 B / 32741 LF is retained here as history.
+# v1.2.4 round-168: rebuilt after the round-168 batch; the round-167 pin
+#   dee8990e3ec716d3e54b49816481f9a909646dd159c2d66f14a986bb2d1f972a / 2031710 B / 32926 LF is retained here as history.
+# v1.2.4 round-168 (2nd rebuild): A00 pre-fix linearisation of _pgmStripTrailingComments
+#   and the S2871 sort comparator; the first round-168 pin
+#   0408f70276a1a6b56d9c7f3ed80b40ebd2f1b41e1682f123df96bdcf1556084d / 2032793 B / 32938 LF is retained here as history.
+# v1.2.4 round-169: code review batch (round-167/168 rounds) fixes; bundle rebuilt from
+#   chess.src. Historical pins stay in the ledger headers and wiki; this is the live pin.
+#   previous pin: 08076f31462862e2df12def2d4564a9b300a8107fca849ba45094db4a4f2ad12 / 2033626 B / 32951 LF (round-168).
+# v1.2.4 round-171: rebuilt after the round-171 batch (31 Quick win + 4 Heavy); the round-170 pin
+#   was cca161d913d6548aa1ae4c5eb0e4a74c75d2bef9e536695be81079c905c44fec / 2046666 B / 33156 LF.
+# v1.2.4 round-181: rebuilt after the round-181 quality batch; the round-180 pin
+#   ae674abfcf8258e26b132f02d0a70872dcaa628a83366fb260784f639e13cdf3 / 2089660 B / 33846 LF is retained here as history.
+# v1.2.4 round-182: rebuilt after the F3 visible high-contrast switch; the round-181 pin
+#   b76c4912078515f6de989aaefc36dd61812c03d0027acc4ab2080f1ead108331 / 2099554 B / 34150 LF is retained here as history.
+# v1.2.4 round-186: BUNDLE_SHA256 followed the round-186 rebuilt chess.html
+#   (UI-1 contrast button / UI-2 setup tips / M-1 PGN linear scan).
+# v1.2.4 round-187: BUNDLE_SHA256 follows the adapted round-187 rebuild on
+#   baseline f128785 (X-FEN outermost-rook fix, round-186/186b retained);
+#   history: round-186 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7 / 2106596 B / 34286 LF.
+# v1.2.4 round-189: BUNDLE_SHA256 follows the post-submission audit rebuild
+#   (designated-rook X-FEN detection, stats castling rights/header scan);
+#   history: round-188 d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597 / 2112746 B / 34481 LF.
+# v1.2.4 round-192: BUNDLE_SHA256 follows the V-01 bounded RAV-expansion rebuild
+#   (iterative flatten, depth/copy/char budgets, omitted-variations Toast);
+#   history: round-189 be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d / 2113606 B / 34491 LF.
+BUNDLE_SHA256 = "f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
@@ -304,6 +418,10 @@ def payload_files(root: Path, output: Path | None = None) -> list[Path]:
             kept.append(dirname)
         dirnames[:] = kept
         for filename in sorted(filenames):
+            # v1.2.4 round-163 (C4-1): a linked worktree root has a regular-file .git
+            #   pointer; never include it in the payload (nor fail on a .git symlink).
+            if filename == ".git":
+                continue
             path = current / filename
             rel = path.relative_to(root)
             if path.is_symlink() or not path.is_file():
@@ -412,6 +530,7 @@ def _required_entries() -> set[str]:
         "verifier/README.md", "verifier/runs/recovery-round71.md", "verifier/runs/recovery-round72.md",
         "verifier/runs/round71-audit.md", "verifier/runs/round72-audit.md",
         "verifier/v11/round72-acceptance.md", "verifier/v11/source_archive.py",
+        "verifier/v11/source-gate.py", "verifier/v11/_gate_common.py",
         "verifier/v11/secret_scan.py", "verifier/v11/archive_scan.py",
         "verifier/v11/negative-tests.py", "verifier/v11/integration-tests.py",
         "verifier/v11/browser-download.py", "verifier/v11/run-and-log.sh",

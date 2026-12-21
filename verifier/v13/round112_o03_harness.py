@@ -213,10 +213,10 @@ public class Context {
 
 SYSTEMCLOCK_STUB = '''package android.os;
 /**
- * The clock advances by one second per reading. The production readyok wait
- * polls SystemClock.elapsedRealtime() against a 3s deadline, so a fake engine
- * that never answers is exercised in milliseconds instead of 3 real seconds
- * per option (the baseline needs nine of those).
+ * The clock advances by one second per reading. This is the baseline/historical
+ *口径; HEAD uses latch.await(timeoutMs, TimeUnit.MILLISECONDS) instead of
+ * SystemClock polling. The fake engine that never answers is exercised in
+ * milliseconds instead of 3 real seconds per option (the baseline needs nine of those).
  */
 public final class SystemClock {
   private static long now = 0L;
@@ -274,10 +274,17 @@ import java.util.regex.Pattern;
  */
 final class EngineTransport {
     static final String TAG = "StockfishNative";
+    // v1.2.4 round-168 (B07d): the production methods now share these constants.
+    static final String UCI_ISREADY = "isready";
+    static final String JS_CB_MULTIPV_PREFIX = "onMultiPVResult(";
 
 __NEWLINE_PATTERN__
 
     // ---- observable state ------------------------------------------------
+    // v1.2.4 round-166 (C01): fault-injection hook for the setoption -> isready
+    //   session-switch window. Set by the scenario; consumed once.
+    boolean invalidateBeforeIsready = false;
+    boolean sessionSwitchFired = false;
     final List<String> commands = new ArrayList<String>();
     boolean engineAnswersReadyOk = true;
     /** Index of the setoption command whose write fails (-1 = never). */
@@ -307,6 +314,14 @@ __BATCH_FIELDS__
 
     boolean isProcessAlive() { return engineAlive; }
 
+    // v1.2.4 round-134: the extracted onEngineReadyOk() refreshes the config panel for a batch
+    //   that turned confirmed.
+    // v1.2.4 round-135: that refresh must be BUILT off the main thread and off the reader, so
+    //   the extracted body only hands it to the dedicated thread. The stub records the request
+    //   synchronously (no real thread) to keep the scenarios deterministic.
+    int engineInfoRefreshRequests = 0;
+    void postEngineInfoSnapshotAsync() { engineInfoRefreshRequests++; }
+
     /**
      * Mirror of the production sendUciCommand write path: it records the
      * command, fails where the fixture says so, and simulates the engine's
@@ -314,6 +329,7 @@ __BATCH_FIELDS__
      * blocking holder first and then resolves the batch confirmation.
      */
     synchronized boolean sendUciCommand(String command) {
+__SESSION_SWITCH_HOOK__
         commands.add(command);
         if (Thread.holdsLock(_readyOkLock)
                 && (sendLock == null || !Thread.holdsLock(sendLock))) {
@@ -376,11 +392,30 @@ import java.util.List;
 public final class O03Harness implements EngineConfigHelper.Callbacks {
     static final EngineTransport transport = new EngineTransport();
 __BATCH_RESULT_FIELD__
+    // v1.2.4 round-166 (C01): observe where persistence and option sends happen.
+    static boolean persistedUnderSendLock = false;
+    static boolean batchCalledUnderSendLock = false;
+    // v1.2.4 round-167 (K83): a setter that never persists at all also leaves
+    //   persistedUnderSendLock=false, so record the call itself.
+    static int moveOverheadPersists = 0;
+    static int moveOverheadValue = -1;
+    static boolean moveOverheadPersistUnderSendLock = false;
+    private static boolean recordPersist() {
+        if (EngineTransport.sendLock != null && Thread.holdsLock(EngineTransport.sendLock)) {
+            persistedUnderSendLock = true;
+        }
+        return true;
+    }
     private static EngineConfigHelper helper;
     private static Context context = new Context();
 
     // ---- fake engine configuration ---------------------------------------
-    private static final boolean AUTO_CONFIG = false;
+    // v1.2.4 round-173: mutable so the dispatch-record scenarios can exercise AUTO too.
+    private static boolean autoConfigEnabled = false;
+    // v1.2.4 round-184 (A): refusal injection + JS callback capture for setAutoConfig().
+    private static boolean autoConfigPersistFail = false;
+    private static int autoConfigPersistCalls = 0;
+    private static final java.util.List<String> jsCallbacks = new java.util.ArrayList<String>();
     private static final int THREADS = 4;
     private static final int HASH = 64;
     private static final int MOVE_OVERHEAD = 100;
@@ -416,7 +451,7 @@ __BATCH_RESULT_FIELD__
         }
         return transport.engineReady || transport.initConfigInProgress;
     }
-    @Override public boolean isAutoConfigEnabled() { return AUTO_CONFIG; }
+    @Override public boolean isAutoConfigEnabled() { return autoConfigEnabled; }
     @Override public int getEngineThreads() { return THREADS; }
     @Override public int getEngineHash() { return HASH; }
     @Override public int getEngineMoveOverhead() { return MOVE_OVERHEAD; }
@@ -426,25 +461,38 @@ __BATCH_RESULT_FIELD__
     @Override public int getEngineSkillLevel() { return SKILL_LEVEL; }
     @Override public boolean getEngineLimitElo() { return LIMIT_ELO; }
     @Override public int getEngineElo() { return ELO; }
-    @Override public boolean setThreadsField(int v) { return true; }
-    @Override public boolean setHashField(int v) { return true; }
-    @Override public boolean setMoveOverheadField(int v) { return true; }
-    @Override public boolean setMultiPVField(int v) { return true; }
-    @Override public boolean setPonderField(boolean v) { return true; }
-    @Override public boolean setShowWDLField(boolean v) { return true; }
-    @Override public boolean setSkillLevelField(int v) { return true; }
-    @Override public boolean setLimitEloField(boolean v) { return true; }
-    @Override public boolean setEloField(int v) { return true; }
-    @Override public boolean setAutoConfigField(boolean v) { return true; }
-    @Override public boolean engineSupportsOption(String name) { return true; }
-    @Override public void sendSetOptionAndWait(String name, String value) {
-        transport.callSendSetOptionAndWait(name, value);
+    @Override public boolean setThreadsField(int v) { return recordPersist(); }
+    @Override public boolean setHashField(int v) { return recordPersist(); }
+    @Override public boolean setMoveOverheadField(int v) {
+        moveOverheadPersists++;
+        moveOverheadValue = v;
+        moveOverheadPersistUnderSendLock = EngineTransport.sendLock != null
+                && Thread.holdsLock(EngineTransport.sendLock);
+        return recordPersist();
     }
+    @Override public boolean setMultiPVField(int v) { return recordPersist(); }
+    @Override public boolean setPonderField(boolean v) { return recordPersist(); }
+    @Override public boolean setShowWDLField(boolean v) { return recordPersist(); }
+    @Override public boolean setSkillLevelField(int v) { return recordPersist(); }
+    @Override public boolean setLimitEloField(boolean v) { return recordPersist(); }
+    @Override public boolean setEloField(int v) { return recordPersist(); }
+    @Override public boolean setAutoConfigField(boolean v) {
+        autoConfigPersistCalls++;
+        if (autoConfigPersistFail) return false;
+        autoConfigEnabled = v;
+        return recordPersist();
+    }
+    @Override public boolean engineSupportsOption(String name) { return true; }
+__SEND_SET_OPTION_AND_WAIT__
 __BATCH_CALLBACK__
     @Override public void sendUciCommand(String command) { transport.sendUciCommand(command); }
     @Override public void notifyEngineInfo() {}
-    @Override public void postJsCallback(String jsExpression) {}
-    @Override public void postJsCallback(String eventName, Object... args) {}
+    @Override public void postJsCallback(String jsExpression) { jsCallbacks.add(jsExpression); }
+    @Override public void postJsCallback(String eventName, Object... args) {
+        StringBuilder sb = new StringBuilder(String.valueOf(eventName));
+        for (Object a : args) sb.append(':').append(a);
+        jsCallbacks.add(sb.toString());
+    }
 
     // ---- scenarios --------------------------------------------------------
     private static void reset(int failAt, boolean answersReadyOk) {
@@ -455,6 +503,10 @@ __BATCH_CALLBACK__
         transport.engineDead = false;
         transport.engineAlive = true;
         transport.engineReady = true;
+        autoConfigEnabled = false;
+        autoConfigPersistFail = false;
+        autoConfigPersistCalls = 0;
+        jsCallbacks.clear();
         transport.engineWriter = new java.io.OutputStreamWriter(
                 new java.io.ByteArrayOutputStream(), java.nio.charset.StandardCharsets.UTF_8);
         transport.initConfigInProgress = false;
@@ -512,6 +564,16 @@ __EXTRA_HELPERS__
         for (String m : Log.MESSAGES) {
             System.out.println("WATCHDOG_LOG " + m);
         }
+
+        // v1.2.4 round-184 (A): a refused autoConfig switch persist must keep the
+        // in-memory switch unchanged, post only the save-failed toast, and send no UCI.
+        reset(-1, true);
+        autoConfigPersistFail = true;
+        helper.setAutoConfig(true);
+        boolean toastOnly = jsCallbacks.size() == 1 && jsCallbacks.get(0).contains("engine_config_save_failed");
+        System.out.println("AUTOCONFIG_REFUSED switch=" + autoConfigEnabled
+                + " calls=" + autoConfigPersistCalls + " toastOnly=" + toastOnly
+                + " js=" + jsCallbacks.size() + " cmds=" + transport.commands.size());
 __EXTRA_SCENARIOS__
         System.out.println("DONE");
     }
@@ -543,23 +605,67 @@ def build_transport(stockfish_src, has_batch):
     extra_helpers = ''
     extra_scenarios = ''
     if has_batch:
+        # round-169 (#90): keep the production dequeue verbatim under a renamed
+        #   method and expose the original name as a host wrapper so a fault can
+        #   be injected between dequeue and confirmation while onEngineReadyOk()
+        #   remains the production entry point under test.
+        dequeue_src = extract_method(code, 'private ReadyOkRequest dequeueReadyOkRequest()')
+        dequeue_prod = dequeue_src.replace(
+            'private ReadyOkRequest dequeueReadyOkRequest(',
+            'private ReadyOkRequest productionDequeueReadyOkRequest(', 1)
+        dequeue_wrapper = '''    boolean invalidateAfterDequeue = false;
+    private ReadyOkRequest dequeueReadyOkRequest() {
+        ReadyOkRequest request = productionDequeueReadyOkRequest();
+        if (invalidateAfterDequeue) {
+            invalidateAfterDequeue = false;
+            if (request != null) invalidateEngineSession();
+        }
+        return request;
+    }'''
         batch = '\n'.join([
             extract_method(code, 'private static final class ReadyOkRequest'),
             extract_method(code, 'private boolean awaitReadyOkRequest('),
             extract_method(code, 'private void failPendingReadyOkRequests()'),
             extract_method(code, 'private EngineConfigHelper.OptionBatchResult sendSetOptionBatch('),
             extract_method(code, 'private void onEngineReadyOk()'),
+            dequeue_prod,
+            dequeue_wrapper,
+            extract_method(code, 'private boolean confirmReadyOkRequest('),
+            extract_method(code, 'private void invalidateEngineSession()'),
             extract_method(code, 'private void scheduleOptionBatchWatchdog('),
             extract_method(code, 'private void awaitReadyAfterNewGame(String callerTag)'),
         ])
-        resolve = '            onEngineReadyOk();'
+        resolve = ('            _readyOkOwnerReader = Thread.currentThread();\n'
+                   '            onEngineReadyOk();')
         batch_fields = ('    final java.util.ArrayDeque<ReadyOkRequest> _pendingReadyOkRequests =\n'
-                       '            new java.util.ArrayDeque<ReadyOkRequest>();')
+                       '            new java.util.ArrayDeque<ReadyOkRequest>();\n'
+                       '    // v1.2.4 round-124 (B22): the session / request identity the extracted\n'
+                       '    //   production methods rely on (no cross-instance static owner any more).\n'
+                       '    final java.util.concurrent.atomic.AtomicLong _engineSessionSeq =\n'
+                       '            new java.util.concurrent.atomic.AtomicLong(0);\n'
+                       '    volatile long _engineSessionId = 0;\n'
+                       '    final java.util.concurrent.atomic.AtomicLong _readyOkRequestSeq =\n'
+                       '            new java.util.concurrent.atomic.AtomicLong(0);\n'
+                       '    volatile Thread _readyOkOwnerReader = null;\n'
+                       '    final Object _readyPublishLock = new Object();\n'
+                       '    private ReadyOkRequest newReadyOkRequest(CountDownLatch latch,\n'
+                       '                                             EngineConfigHelper.OptionBatchResult batch) {\n'
+                       '        return new ReadyOkRequest(latch, batch, _engineSessionId,\n'
+                       '                _readyOkRequestSeq.incrementAndGet());\n'
+                       '    }')
         batch_wrapper = '''    EngineConfigHelper.OptionBatchResult callSendSetOptionBatch(
             java.util.List<EngineConfigHelper.OptionRequest> options) {
         return sendSetOptionBatch(options);
     }
-    void respondReadyOk() { onEngineReadyOk(); }
+    void respondReadyOk() { _readyOkOwnerReader = Thread.currentThread(); onEngineReadyOk(); }
+    void respondReadyOkFromRetiredReader() { onEngineReadyOk(); }
+    /** round-169 (#90): enter through production onEngineReadyOk(); the dequeue
+     *  wrapper injects the session invalidation between dequeue and confirmation. */
+    void respondReadyOkAfterDequeueInvalidated() {
+        _readyOkOwnerReader = Thread.currentThread();
+        invalidateAfterDequeue = true;
+        onEngineReadyOk();
+    }
     int pendingReadyCount() {
         synchronized (_readyOkLock) { return _pendingReadyOkRequests.size(); }
     }
@@ -567,6 +673,9 @@ def build_transport(stockfish_src, has_batch):
     void callNewGame() { awaitReadyAfterNewGame("host-new-game"); }'''
         callback = ('    @Override public EngineConfigHelper.OptionBatchResult sendSetOptionBatch('
                     'java.util.List<EngineConfigHelper.OptionRequest> options) {\n'
+                    '        if (EngineTransport.sendLock != null && Thread.holdsLock(EngineTransport.sendLock)) {\n'
+                    '            batchCalledUnderSendLock = true;\n'
+                    '        }\n'
                     '        lastResult = transport.callSendSetOptionBatch(options);\n'
                     '        return lastResult;\n'
                     '    }')
@@ -596,13 +705,15 @@ def build_transport(stockfish_src, has_batch):
         waitForQueue(2);
         transport.respondReadyOk();
         System.out.println("FIFO_BATCH_TO_BLOCKING_FIRST batchConfirmed=" + lastResult.isConfirmed()
-                + " pending=" + transport.pendingReadyCount() + " waiterAlive=" + batchFirstWaiter.isAlive());
+                + " pending=" + transport.pendingReadyCount() + " waiterAlive=" + batchFirstWaiter.isAlive()
+                + " refresh=" + transport.engineInfoRefreshRequests);
         transport.respondReadyOk();
         batchFirstWaiter.join(1000L);
         System.out.println("FIFO_BATCH_TO_BLOCKING_SECOND result=" + batchFirstResult[0]
                 + " pending=" + transport.pendingReadyCount() + " waiterAlive=" + batchFirstWaiter.isAlive());
         transport.respondReadyOk(); // duplicate with no owner: must be harmless
-        System.out.println("FIFO_DUPLICATE_IDLE pending=" + transport.pendingReadyCount());
+        System.out.println("FIFO_DUPLICATE_IDLE pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
 
         // R-02 B: blocking -> batch. The first response releases ONLY the waiter.
         reset(-1, false);
@@ -614,10 +725,12 @@ def build_transport(stockfish_src, has_batch):
         transport.respondReadyOk();
         blockingFirstWaiter.join(1000L);
         System.out.println("FIFO_BLOCKING_TO_BATCH_FIRST result=" + blockingFirstResult[0]
-                + " batchConfirmed=" + lastResult.isConfirmed() + " pending=" + transport.pendingReadyCount());
+                + " batchConfirmed=" + lastResult.isConfirmed() + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
         transport.respondReadyOk();
         System.out.println("FIFO_BLOCKING_TO_BATCH_SECOND batchConfirmed=" + lastResult.isConfirmed()
-                + " pending=" + transport.pendingReadyCount());
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
 
         // R-02 C: timeout leaves a tombstone; its late response cannot confirm B.
         reset(-1, false);
@@ -643,17 +756,80 @@ def build_transport(stockfish_src, has_batch):
         helper.applySettings();
         android.os.Handler.runDelayed();
         System.out.println("FIFO_WATCHDOG batchConfirmed=" + lastResult.isConfirmed()
-                + " pending=" + transport.pendingReadyCount());
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
         boolean[] afterWatchdogResult = new boolean[]{false};
         Thread afterWatchdogWaiter = startBlockingWaiter(afterWatchdogResult);
         waitForQueue(2);
         transport.respondReadyOk();
-        System.out.println("FIFO_AFTER_WATCHDOG_FIRST pending=" + transport.pendingReadyCount()
-                + " waiterAlive=" + afterWatchdogWaiter.isAlive());
+        System.out.println("FIFO_AFTER_WATCHDOG_FIRST batchConfirmed=" + lastResult.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
+                + " waiterAlive=" + afterWatchdogWaiter.isAlive()
+                + " refresh=" + transport.engineInfoRefreshRequests);
         transport.respondReadyOk();
         afterWatchdogWaiter.join(1000L);
         System.out.println("FIFO_AFTER_WATCHDOG_SECOND result=" + afterWatchdogResult[0]
                 + " pending=" + transport.pendingReadyCount());
+
+        // round-153: the same guard for a batch replaced BEFORE its watchdog fired. The
+        //   scenario below only reaches confirm() through the abandoned branch; here the
+        //   replacement batch's own readyok must never confirm the batch it displaced.
+        reset(-1, false);
+        helper.applySettings();
+        EngineConfigHelper.OptionBatchResult liveReplacedBatch = lastResult;
+        helper.applySettings();
+        EngineConfigHelper.OptionBatchResult liveReplacementBatch = lastResult;
+        transport.respondReadyOk();
+        System.out.println("FIFO_REPLACED_LIVE aConfirmed=" + liveReplacedBatch.isConfirmed()
+                + " bConfirmed=" + liveReplacementBatch.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
+        transport.respondReadyOk();
+        System.out.println("FIFO_REPLACED_LIVE_B bConfirmed=" + liveReplacementBatch.isConfirmed()
+                + " aConfirmed=" + liveReplacedBatch.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
+
+        // v1.2.4 round-139b: a batch that has been REPLACED must not be confirmed by its late
+        //   readyok, and must not refresh the panel (the round-138b !isReplaced() guard).
+        reset(-1, false);
+        helper.applySettings();
+        android.os.Handler.runDelayed();
+        EngineConfigHelper.OptionBatchResult replacedBatch = lastResult;
+        helper.applySettings();
+        EngineConfigHelper.OptionBatchResult currentBatch = lastResult;
+        transport.respondReadyOk();
+        System.out.println("FIFO_REPLACED_LATE aConfirmed=" + replacedBatch.isConfirmed()
+                + " bConfirmed=" + currentBatch.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
+        // v1.2.4 round-139j: B's OWN confirmation path must still work after A's late readyok —
+        //   the scenario above stops before it, so an implementation that keeps B but never
+        //   confirms it (or confirms it on the wrong response) would pass.
+        transport.respondReadyOk();
+        System.out.println("FIFO_REPLACED_LATE_B bConfirmed=" + currentBatch.isConfirmed()
+                + " aConfirmed=" + replacedBatch.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
+
+        // round-164: invalidation after dequeue but before confirmation must release a
+        // blocking waiter as cancelled and must not confirm the batch or refresh the panel.
+        reset(-1, false);
+        boolean[] invalidatedBlockingResult = new boolean[]{true};
+        Thread invalidatedBlockingWaiter = startBlockingWaiter(invalidatedBlockingResult);
+        waitForQueue(1);
+        transport.respondReadyOkAfterDequeueInvalidated();
+        invalidatedBlockingWaiter.join(1000L);
+        System.out.println("FIFO_INVALIDATED_BLOCKING result=" + invalidatedBlockingResult[0]
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
+
+        reset(-1, false);
+        helper.applySettings();
+        transport.respondReadyOkAfterDequeueInvalidated();
+        System.out.println("FIFO_INVALIDATED_BATCH batchConfirmed=" + lastResult.isConfirmed()
+                + " pending=" + transport.pendingReadyCount()
+                + " refresh=" + transport.engineInfoRefreshRequests);
 
         // R-02 E: teardown releases waiters as cancelled, never as confirmed.
         reset(-1, false);
@@ -685,11 +861,62 @@ def build_transport(stockfish_src, has_batch):
                 + " batchConfirmed=" + lastResult.isConfirmed() + " pending=" + transport.pendingReadyCount());
         transport.respondReadyOk();
         System.out.println("FIFO_NEW_GAME_SECOND batchConfirmed=" + lastResult.isConfirmed()
-                + " pending=" + transport.pendingReadyCount());'''
+                + " pending=" + transport.pendingReadyCount());
+
+        // v1.2.4 round-166 (C01 b): session switch injected between setoption and isready.
+        //   Both commands are still written (the pair is NOT atomic), but the request is
+        //   stamped with the old session and is cancelled instead of confirmed.
+        reset(-1, true);
+        transport.invalidateBeforeIsready = true;
+        boolean sessionSwitchResult = transport.callSendSetOptionAndWait("Hash", "32");
+        System.out.println("C01_SESSION_SWITCH result=" + sessionSwitchResult
+                + " fired=" + transport.sessionSwitchFired
+                + " pending=" + transport.pendingReadyCount()
+                + " commands=" + transport.commands);
+
+        // v1.2.4 round-166 (C01 b): persistence boundary vs option-send lock.
+        //   setEngineMoveOverhead persists OUTSIDE _engineOptionSendLock and sends the
+        //   single-option batch INSIDE it.
+        reset(-1, true);
+        helper.setEngineMoveOverhead(77);
+        System.out.println("C01_PERSIST_BOUNDARY persistedUnderSendLock=" + persistedUnderSendLock
+                + " batchUnderSendLock=" + batchCalledUnderSendLock
+                + " moveOverheadPersists=" + moveOverheadPersists
+                + " moveOverheadValue=" + moveOverheadValue
+                + " moveOverheadPersistUnderSendLock=" + moveOverheadPersistUnderSendLock
+                + " commands=" + transport.commands);
+
+        // v1.2.4 round-173: the round-169 dispatch record must match what THIS call really sent.
+        reset(-1, true);
+        transport.engineReady = false;
+        helper.applySettings();
+        report("dispatch-none", 0L);
+
+        reset(1, true); // Threads written, Hash write fails
+        helper.applySettings();
+        report("dispatch-manual-partial", 0L);
+
+        reset(-1, true);
+        autoConfigEnabled = true;
+        helper.applySettings();
+        report("dispatch-auto", 0L);
+
+        reset(1, true); // detection writes Threads, Hash write fails
+        autoConfigEnabled = true;
+        helper.applySettings();
+        report("dispatch-auto-partial", 0L);'''
     else:
         legacy_release = '''            CountDownLatch latch = readyOkLatchHolder;
             if (latch != null) latch.countDown();'''
     out = TRANSPORT_TEMPLATE
+    session_hook = ''
+    if has_batch:
+        session_hook = ('        if ("isready".equals(command) && invalidateBeforeIsready) {\n'
+                        '            invalidateBeforeIsready = false;\n'
+                        '            sessionSwitchFired = true;\n'
+                        '            invalidateEngineSession();\n'
+                        '        }')
+    out = out.replace('__SESSION_SWITCH_HOOK__', session_hook)
     out = out.replace('__NEWLINE_PATTERN__', newline.group(0))
     out = out.replace('__STRIP_METHOD__', strip)
     out = out.replace('__WAIT_METHOD__', wait)
@@ -706,6 +933,17 @@ def build_transport(stockfish_src, has_batch):
                                  '    static EngineConfigHelper.OptionBatchResult lastResult = null;')
         harness = harness.replace('__BATCH_RESET__',
                                  '        transport._pendingReadyOkRequests.clear();\n'
+                                 '        transport._engineSessionId = 1;\n'
+                                 '        transport._readyOkOwnerReader = null;\n'
+                                 '        transport.engineInfoRefreshRequests = 0;\n'
+                                 '        transport.invalidateBeforeIsready = false;\n'
+                                 '        transport.invalidateAfterDequeue = false;\n'
+                                 '        transport.sessionSwitchFired = false;\n'
+                                 '        persistedUnderSendLock = false;\n'
+                                 '        batchCalledUnderSendLock = false;\n'
+                                 '        moveOverheadPersists = 0;\n'
+                                 '        moveOverheadValue = -1;\n'
+                                 '        moveOverheadPersistUnderSendLock = false;\n'
                                  '        lastResult = null;')
         harness = harness.replace('__BATCH_RESULT_PRINT__',
                                  '        if (lastResult == null) {\n'
@@ -718,7 +956,13 @@ def build_transport(stockfish_src, has_batch):
                                  '                    + " count=" + lastResult.count\n'
                                  '                    + " confirmed=" + lastResult.isConfirmed()\n'
                                  '                    + " pending=" + transport.pendingReadyCount());\n'
-                                 '        }')
+                                 '        }\n'
+                                 '        EngineConfigHelper.ApplyDispatch d = helper.getLastApplyDispatch();\n'
+                                 '        System.out.println("DISPATCH mode=" + d.mode + " dispatched=" + d.dispatched\n'
+                                 '                + " threads=" + d.threadsDispatched + " hash=" + d.hashDispatched\n'
+                                 '                + " autoThreads=" + d.autoConfigOwnedThreads\n'
+                                 '                + " autoHash=" + d.autoConfigOwnedHash\n'
+                                 '                + " autoCount=" + d.autoDispatchedCount());')
     else:
         harness = harness.replace('__BATCH_RESULT_FIELD__', '')
         harness = harness.replace('__BATCH_RESET__', '')
@@ -727,12 +971,29 @@ def build_transport(stockfish_src, has_batch):
     return out, harness
 
 
+def fill_callbacks_signature(harness_src, config_helper_src):
+    """v1.2.4 round-124 (B4): the Callbacks override must match the interface of the
+    variant under test — the fixed pre-round-112 baseline still declares
+    sendSetOptionAndWait as void, the production helper returns boolean. The A/B
+    diff test compiles this SAME template against both."""
+    if re.search(r'boolean\s+sendSetOptionAndWait\s*\(', config_helper_src):
+        impl = ('    @Override public boolean sendSetOptionAndWait(String name, String value) {\n'
+                '        return transport.callSendSetOptionAndWait(name, value);\n'
+                '    }')
+    else:
+        impl = ('    @Override public void sendSetOptionAndWait(String name, String value) {\n'
+                '        transport.callSendSetOptionAndWait(name, value);\n'
+                '    }')
+    return harness_src.replace('__SEND_SET_OPTION_AND_WAIT__', impl)
+
+
 def run_variant(config_helper_src, stockfish_src, has_batch, label):
     """Compile one variant (production or baseline) and run the scenarios.
 
     Returns the parsed report: {scenario: {...}}.
     """
     transport_src, harness_src = build_transport(stockfish_src, has_batch)
+    harness_src = fill_callbacks_signature(harness_src, config_helper_src)
     with tempfile.TemporaryDirectory(prefix='regalia-r112-o03-') as tmp:
         base = Path(tmp)
         src = base / 'src'
@@ -796,6 +1057,9 @@ def parse_report(text):
         elif line.startswith('ENGINE_READY_UNDER_SEND_LOCK '):
             report['scenarios'][scenario]['ready_under_send_lock'] = (
                 line[len('ENGINE_READY_UNDER_SEND_LOCK '):].strip() == 'true')
+        elif line.startswith('DISPATCH '):
+            fields = dict(part.split('=', 1) for part in line[len('DISPATCH '):].split())
+            report['scenarios'][scenario]['dispatch'] = fields
     return report
 
 

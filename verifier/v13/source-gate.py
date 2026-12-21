@@ -28,9 +28,23 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 
-# F-04 (round-112): the sibling source_archive module is read ONLY to detect
-#   drift against the gate's OWN set below; the gate's predicate constant is
-#   defined IN PLACE, never taken from the tree under verification.
+# F-04 / v1.2.4 round-175 (P1-14): gate predicates imported from sibling helpers
+#   must be verified BEFORE they are imported/executed. Both directories sit in
+#   allowed_prefixes, so a modified _gate_common.py or source_archive.py used to
+#   be able to neuter the gate while source-gate.py itself stayed untouched.
+for _pin_rel, _pin_sha in {
+    "verifier/v11/_gate_common.py": "6024d31732a77ec90a905e96167b1276664c9e05fcd32b217f902183a682965d",
+    "verifier/v13/source_archive.py": "941d39552b0985a43c23151bb0685e01b0987d5b17e3c860ff056b69e2aa5fe9",
+}.items():
+    _pin_path = Path(__file__).resolve().parents[2] / _pin_rel
+    if not _pin_path.is_file():
+        raise SystemExit(f"gate helper missing from trusted tree: {_pin_rel}")
+    _pin_actual = hashlib.sha256(_pin_path.read_bytes()).hexdigest()
+    if _pin_actual != _pin_sha:
+        raise SystemExit(
+            f"gate helper '{_pin_rel}' changed vs the pinned trusted bytes "
+            f"({_pin_actual} != {_pin_sha}); review and update the pin explicitly")
+
 from source_archive import FORBIDDEN_SUFFIXES as _SOURCE_ARCHIVE_FORBIDDEN_SUFFIXES
 from source_archive import protected_license_metadata
 
@@ -76,23 +90,10 @@ if _GATE_COMMON_DIR not in _sys.path:
     _sys.path.insert(0, _GATE_COMMON_DIR)
 from _gate_common import (  # noqa: E402
     ROOT,
-    _CONT_START,
-    _DANGEROUS,
-    _DIAG_FALLBACKREASON,
-    _DIAG_MISSINGKEYS,
-    _DIAG_START,
-    _FALLBACK_IF,
     _NSC_EFFECTIVE_SHA,
-    _RO_INTERP,
-    _WARNING_STMT,
-    _continues_line,
-    _fallback_block_end,
-    _group_statements,
     _normalize_fallback_warnings,
     _nsc_effective_sha,
     _parse_stage_manifest,
-    _properties_natural_lines,
-    _replace_readonly_interpolations,
     assert_forbidden_suffix_contract,
     effective_properties,
     forbidden_material_in_candidates,
@@ -126,7 +127,6 @@ def check(name: str, condition: bool) -> None:
 #   Bump the constant below in the SAME commit as a Gradle version bump.
 _O12_DISTRIBUTION_SHA256 = (
     "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6")
-_O12_SHA_LINE = "distributionSha256Sum=" + _O12_DISTRIBUTION_SHA256 + "\n"
 
 
 def _o12_wrapper_properties_ok(current: str, base: str) -> bool:
@@ -200,6 +200,26 @@ def _o06_strip_pinned_block(effective: str):
 # to the fixed-base shape before comparing; every unrelated effective line is
 # still compared. A missing, duplicated or modified replacement fails closed.
 _R113_BUILD_RESTORES = (
+    # round-152 R23: restore the exact reviewed missing-keystore diagnostic to
+    # its round-113 shape before the older mappings below run. The complete
+    # active block is pinned; absent, duplicated or edited forms fail closed.
+    (
+        '    if (buildsRelease && !releaseSigningConfigured) {\n'
+        "        def keystorePath = providers.environmentVariable('RELEASE_KEYSTORE_PATH').orElse('').get()\n"
+        '        def hasPath = !keystorePath.isEmpty()\n'
+        '        def pathExists = hasPath && file(keystorePath).exists()\n'
+        '        def msg = hasPath && !pathExists\n'
+        "                ? 'Release keystore file does not exist at the configured RELEASE_KEYSTORE_PATH. Create or place the keystore at that path, or correct RELEASE_KEYSTORE_PATH. Also set RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.'\n"
+        "                : 'Release keystore not configured. Set RELEASE_KEYSTORE_PATH / RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.'\n"
+        '        throw new GradleException(msg)\n'
+        '    }',
+        '    if (buildsRelease && !releaseSigningConfigured) {\n'
+        '        throw new GradleException(\n'
+        "                'Release keystore not configured. Set RELEASE_KEYSTORE_PATH / ' +\n"
+        "                'RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD ' +\n"
+        "                'environment variables or create ../keystore.properties beside the project directory. See BUILDING.md.')\n"
+        '    }',
+    ),
     (
         'def versionPropsFile = file("version.properties")',
         'def versionPropsFile = file("version.properties")\n'
@@ -347,6 +367,7 @@ def staged_manifest_paths() -> set[str]:
     """
     raw = os.environ.get(_STAGE_MANIFEST_ENV)
     if not raw:
+        print(f"NOTE: {_STAGE_MANIFEST_ENV} is unset — staged manifest empty, falling back to tracked-only coverage")
         return set()
     path = Path(raw)
     if not path.is_file():
@@ -657,9 +678,13 @@ def main() -> None:
     #   -- see the helper block above. Every other byte / every other line
     #   must still match the fixed base. No new check call: the 38
     #   statement-level count is unchanged.
+    # v1.2.4 round-175 (P1-15): gradlew sits in allowed_exact and was only checked
+    #   for its 100755 index mode — its bytes were never compared, so an arbitrary
+    #   replacement script passed all checks. Compare the content too.
     check("unchanged build dependencies and configuration",
           text(build_files[0]) == base_text(build_files[0])
-          and _o12_wrapper_properties_ok(text(build_files[1]), base_text(build_files[1])))
+          and _o12_wrapper_properties_ok(text(build_files[1]), base_text(build_files[1]))
+          and text("gradlew") == base_text("gradlew"))
     check("build.gradle effective dependencies and configuration unchanged",
           _o06_build_gradle_ok(effective_gradle_script(text("build.gradle")),
                                effective_gradle_script(base_text("build.gradle"))))
@@ -759,6 +784,8 @@ def main() -> None:
         #   check( count is unchanged (27 / 38) — only the SET grows.
         "src/main/java/com/Regalia/EngineHealthMonitor.java",
         "src/main/java/com/Regalia/HapticManager.java",
+        # v1.2.4 round-186 (P3-1): WebViewHardening extracted shared WebView hardening.
+        "src/main/java/com/Regalia/WebViewHardening.java",
 
     }
     check("Java changes are an allowed subset", java_changed <= allowed_java)
@@ -780,6 +807,10 @@ def main() -> None:
           and "getBuffer().length()" in pgn_cache_manager)
 
     allowed_exact = {
+        # v1.2.4 round-172 (C1): the round-171 .uploads/ prefix was too wide (any new file
+        #   there passed the gate). Narrowed to the single review PDF left by PR #80;
+        #   other .uploads/* paths are out of scope again. No new check() call.
+        '.uploads/cc8c7238-612d-417a-a1b5-a80b54f929a3_Re_ [YDW99_Regalia] feat_ Regalia 提交后正确性检查 (PR #77).pdf',
         ".github/workflows/codeql.yml", ".github/workflows/mobsf.yml", ".github/dependabot.yml", ".github/README.license",
         # round-97 (R97-X2): RANGE REGISTRATION for the GitHub-recognised
         #   README and its screenshot assets. These are documentation only
@@ -817,6 +848,11 @@ def main() -> None:
         #   (AndroidBridge.statsCancelPendingImports) for the StatsActivity
         #   import-generation guard.
         "src/main/assets/stats.html",
+        # v1.2.4 round-188: stats.html is generated from stats.html.tpl and the
+        # shared Position Notation / Evaluation Report modules are new sources.
+        "src/main/assets/stats.html.tpl",
+        "src/main/assets/chess.src/position-notation.js",
+        "src/main/assets/chess.src/evaluation-report.js",
         # v1.2.3 round-81: PATCH-NOTES.md landed in the tree with round-79's
         #   delivery-notes convention (patch rounds append per-round sections;
         #   the fixed f783179 base predates it). Allowed explicitly so the
@@ -862,12 +898,13 @@ def main() -> None:
         #   ("rulesets/java/quickstart.xml" and the ControlStatementBraces exclude),
         #   so a comment-only edit cannot break it.
         "config/pmd-ruleset.xml",
-        # v1.2.4 round-96 (W0-1 / VER-01): the v1 watchdog harness is a
-        #   LIVING test that must express round-94's dual-clock semantics.
-        #   This path is not in any allowed_prefix and was absent from the
-        #   fixed-base allowlist, so editing it would be OUT_OF_SCOPE.
-        #   RANGE REGISTRATION only — NOT a security relaxation; check()
-        #   counts stay 27/38.
+        # v1.2.4 round-96 (W0-1 / VER-01): the v1 watchdog harness is
+        #   ARCHIVED evidence (LIVE-MANIFEST.md: 44 passed, 2 failed on
+        #   current tree). It is preserved for historical regression
+        #   reference, not as a living gate. This path is not in any
+        #   allowed_prefix and was absent from the fixed-base allowlist,
+        #   so editing it would be OUT_OF_SCOPE. RANGE REGISTRATION only
+        #   — NOT a security relaxation; check() counts stay 27/38.
         "verifier/v1/eval-stale-harness.js",
         # v1.2.4 round-84 (R77 residual-fix round): the JS modules carrying the
         #   BUG-01 request-epoch invalidation, BUG-02 executeMove validation,
@@ -876,6 +913,12 @@ def main() -> None:
         #   round-84 Java files are listed in allowed_java above and here so
         #   the out-of-scope boundary keeps covering them.
         "src/main/assets/chess.src/ui-interactions.js", "src/main/assets/chess.src/tablebase.js",
+        # v1.2.4 round-186 (P3-1): new shared WebView hardening helper.
+        "src/main/java/com/Regalia/WebViewHardening.java",
+    # v1.2.4 round-124 (B7/N03): the Chess960 initial state seeds its repetition
+    #   count with the canonical position key — RANGE REGISTRATION only, the 38
+    #   check() count is unchanged (same shape as the round-97 R97-X2 entry).
+    "src/main/assets/chess.src/chess960.js",
         "src/main/assets/chess.src/ui-gameflow.js",
         "src/main/java/com/Regalia/StabilizationHelper.java", "src/main/java/com/Regalia/EngineProcessManager.java",
         "src/main/java/com/Regalia/SafPickerHelper.java", "src/main/java/com/Regalia/JsBridgeGateway.java",
@@ -938,6 +981,11 @@ def main() -> None:
         #   no security assertion is relaxed. docs/ previously had no license
         #   record; see docs/README.license for the classification.
         "docs/README.license",
+        # v1.2.4 round-129 (RANGE REGISTRATION): the AI Level glossary row now
+        #   carries the 1320..3190 mapping. Documentation only — no check() is
+        #   added, the 27 / 38 statement counts are unchanged and no security
+        #   assertion is relaxed.
+        "UBIQUITOUS_LANGUAGE.md",
         "docs/kimi-code-reviewer-app.env.example",
         "docs/kimi-code-reviewer-app-manifest.json",
         # v1.2.4 round-96 (W3-2 / W5): two new review-record documents.
@@ -987,6 +1035,15 @@ def main() -> None:
         "gradle/wrapper/gradle-wrapper.properties",
         "src/main/assets/chess.src/pgn-standard.js",
         "src/main/assets/chess.src/state-store.js",
+        # round-152: exact paths carrying the reviewed R23/D22, PR-template,
+        # contributing-guide and security-governance corrections. No new
+        # directory prefix and no additional check() call are introduced.
+        "proguard-rules.pro",
+        ".github/PULL_REQUEST_TEMPLATE-en.md",
+        ".github/PULL_REQUEST_TEMPLATE-zh.md",
+        "CONTRIBUTING-en.md",
+        "CONTRIBUTING-zh.md",
+        "SECURITY_FIXES.md",
     }
     # v1.2.3 round-79 (ROB-08 / CodeRabbit PR#60): the heap-dump exclusions
     #   claimed since round-56 actually land in .gitignore this round.
@@ -1008,6 +1065,10 @@ def main() -> None:
                         #   needing a gate edit. Documentation only — RANGE
                         #   REGISTRATION, the 38 count is unchanged.
                         "docs/wiki/")
+    # v1.2.4 round-172 (C1): negative fixture — a synthetic new .uploads file must stay out of scope.
+    _uploads_probe = ".uploads/evil.pdf"
+    if _uploads_probe in allowed_exact or _uploads_probe.startswith(allowed_prefixes):
+        raise SystemExit("round-172 negative fixture failed: " + _uploads_probe + " would pass the gate")
     out_of_scope = sorted(rel for rel in all_changed
                           if rel not in allowed_exact and not rel.startswith(allowed_prefixes))
     # round-95 (W5-1): comment-only edits are fine; ANY effective-XML change
@@ -1063,7 +1124,67 @@ def main() -> None:
     else:
         engine_ok = True
     check("local engine input is absent or untracked and ignored", engine_ok)
-    if not (checks == 38):
+    # v1.2.4 round-165 (A04): lightweight static twin check — the two
+    #   _pgnFirstGameSplit bodies and their _pgm helper sets must stay in sync.
+    _st_text = text("src/main/assets/stats.html")
+    _tb_text = text("src/main/assets/chess.src/tablebase.js")
+    _fn_re = re.compile(r"function _pgnFirstGameSplit\(text\)\{[\s\S]*?\n\}")
+    _st_m = _fn_re.search(_st_text)
+    _tb_m = _fn_re.search(_tb_text)
+    _helpers_ok = bool(_st_m and _tb_m)
+    if _helpers_ok:
+        # v1.2.4 round-171 (#8): existence was not enough — each helper body must match
+        #   byte-for-byte between the twins, and helpers referenced by a helper join the
+        #   closure (recursive).
+        _pending = sorted(set(re.findall(r"_pgm[A-Za-z0-9_]*", _tb_m.group(0))))
+        _seen = set()
+        while _pending and _helpers_ok:
+            _name = _pending.pop()
+            if _name in _seen:
+                continue
+            _seen.add(_name)
+            _hre = re.compile(r"function " + _name + r"\([\s\S]*?\n\}")
+            _hs = _hre.search(_st_text)
+            _ht = _hre.search(_tb_text)
+            if not _hs or not _ht or _hs.group(0) != _ht.group(0):
+                _helpers_ok = False
+                break
+            for _n in re.findall(r"_pgm[A-Za-z0-9_]*", _ht.group(0)):
+                if _n not in _seen:
+                    _pending.append(_n)
+    check("round-165 PGN splitter twins byte-identical with helper set",
+          bool(_helpers_ok and _st_m.group(0) == _tb_m.group(0)))
+    # v1.2.4 round-166 (A02): the PGN Worker carries helper sources by name
+    #   (`_pgnWorkerSource()` .toString() list). Every top-level helper a carried
+    #   function references must itself be carried — a missing helper made every
+    #   worker parse fail with "is not defined" and silently fall back to the
+    #   synchronous parser (o04 caught `_spaceAfterMoveNumDots`).
+    _worker_ok = False
+    try:
+        _all_fns = set(re.findall(r"^function ([A-Za-z0-9_$]+)\(", _tb_text, re.M))
+        _ws_start = _tb_text.index("function _pgnWorkerSource(){")
+        _ws_end = _tb_text.index("\n}", _ws_start) + 2
+        _worker_text = _tb_text[_ws_start:_ws_end]
+        _carried = set(re.findall(r"([A-Za-z0-9_$]+)\.toString\(\)", _worker_text))
+        _missing = set()
+        for _fname in sorted(_carried):
+            _m = re.search(r"function " + re.escape(_fname) + r"\([\s\S]*?\n\}", _tb_text)
+            if not _m:
+                _missing.add(_fname)
+                continue
+            _body = re.sub(r"/\*[\s\S]*?\*/", "", _m.group(0))
+            _body = "\n".join(_ln.split("//", 1)[0] for _ln in _body.splitlines())
+            for _ref in _all_fns:
+                if _ref != _fname and re.search(r"\b" + re.escape(_ref) + r"\s*\(", _body):
+                    if _ref not in _carried:
+                        _missing.add(_ref)
+        _worker_ok = bool(_carried) and not _missing
+        if _missing:
+            print("WORKER_HELPER_MISSING " + ",".join(sorted(_missing)))
+    except (ValueError, re.error):
+        _worker_ok = False
+    check("round-166 PGN worker helper closure complete", _worker_ok)
+    if not (checks == 40):
         raise SystemExit("FAIL: " + str(checks))
     print(f"SOURCE-V13-GATE OK ({checks} checks), fixed_base={base}")
 

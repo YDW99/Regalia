@@ -111,7 +111,7 @@
 # chess.html, stats.html, and asset files are loaded by name from the WebView.
 # These are not subject to ProGuard (assets are not bytecode), but we document
 # here that no resource shrinking should remove the assets/ folder contents.
-# AGP's shrinkResources handles this via the keep.xml in res/raw/.
+# shrinkResources only processes res/ files; assets/ are never shrunk.
 # (No rule needed — documentation only.)
 
 # ----------------------------------------------------------------------------

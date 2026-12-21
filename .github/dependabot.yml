@@ -13,6 +13,8 @@ updates:
     groups:
       gradle-dependencies:
         patterns: ["*"]
+        exclude-patterns:
+          - "gradle-wrapper*"
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

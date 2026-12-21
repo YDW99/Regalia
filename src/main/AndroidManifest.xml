@@ -141,7 +141,7 @@
             android:name="com.Regalia.MainActivity"
             android:exported="true"
             android:screenOrientation="unspecified"
-            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|density|uiMode"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|density|uiMode|fontScale"
             android:windowSoftInputMode="adjustPan"
             android:hardwareAccelerated="true"
             android:resizeableActivity="true"
@@ -179,10 +179,11 @@
             android:name="com.Regalia.StatsActivity"
             android:exported="false"
             android:screenOrientation="unspecified"
-            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|density|uiMode"
+            android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|density|uiMode|fontScale"
+            android:resizeableActivity="true"
             android:windowSoftInputMode="adjustPan"
             android:hardwareAccelerated="true"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:theme="@android:style/Theme.NoTitleBar"
             android:windowLayoutInDisplayCutoutMode="shortEdges" />
 
     </application>

@@ -71,6 +71,16 @@ public class EngineService extends Service {
     // v1.0.8 PHASE 24 (bug fix): volatile — read from JS binder thread
     //   (updateNotification, start) and service main thread (onCreate/onDestroy).
     private static volatile boolean isRunning = false;
+    /** v1.2.4 round-94 (P1-16): explicit "stop requested, onDestroy pending"
+     *  state. isRunning is only cleared by the ASYNC onDestroy callback. */
+    private static volatile boolean serviceStopping = false;
+    /** v1.2.4 round-95 (C6): RETRY OBLIGATION. round-94 cleared this flag
+     *  just to show a toast, so an already-ready engine never got its
+     *  keep-alive back on foreground resume. */
+    private static volatile boolean startPending = false;
+    /** Separate from the retry obligation: whether the one-shot bilingual
+     *  "deferred" notice is still due. */
+    private static volatile boolean startDeferredNotified = false;
     // v1.2.4 round-85 (PR #64 review): the engine instance that most recently
     //   requested the service. MainActivity.onDestroy shut the engine down on a
     //   background thread (R77 ROB-04 anti-ANR fix), so an OLD instance's
@@ -99,6 +109,18 @@ public class EngineService extends Service {
     // main thread (in buildNotification/onCreate). Without volatile, stale
     // reads can cause the notification to display an old status.
     private static volatile String lastStatusInfo = "";
+    // v1.2.4 round-155 (N43/N44): bumped by publishServiceRunning() on the service main looper.
+    //   updateNotification() captures it on entry and delivers on that same looper, so a status
+    //   update from a previous service incarnation cannot land on a restarted service's
+    //   notification (after a restart the generation no longer matches and it returns false).
+    private static volatile long serviceGeneration = 0L;
+    // v1.2.4 round-184 (F-05): monotonic delivery sequence. updateNotification() reserves a
+    //   ticket under serviceOwnerLock; deliverNotification() refuses stale tickets and only
+    //   writes lastStatusInfo for the newest committed one. lastDeliveredSeq is guarded by
+    //   serviceOwnerLock (notificationSequence is an AtomicLong so an increment never races).
+    private static final java.util.concurrent.atomic.AtomicLong notificationSequence =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    private static long lastDeliveredSeq = 0L;
 
     /**
      * v1.0.1: Build the PendingIntent that opens MainActivity when the user taps
@@ -112,16 +134,26 @@ public class EngineService extends Service {
      *     requestCode is created — keeps the intent fresh.
      *   - On API 23+ we use FLAG_IMMUTABLE; on older devices FLAG_UPDATE_CURRENT only.
      */
-    private PendingIntent buildContentIntent() {
+    private static PendingIntent buildContentIntent(Context ctx) {
+        // v1.2.4 round-108 (7.5): made static so BOTH callers share one copy — the
+        //   instance path (onCreate -> buildNotification) and the static
+        //   updateNotification (JS bridge). They used to be two byte-equivalent
+        //   copies whose only difference was `this` vs `context`; and
+        //   PendingIntent.getActivity's token depends on context.getPackageName()
+        //   (identical for both), requestCode is 0 and FLAG_UPDATE_CURRENT updates
+        //   the SAME PendingIntent — so the two were semantically one object built
+        //   twice. Any future change to the notification-tap behaviour (e.g. adding
+        //   FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS) had to be made in both places, and
+        //   notification-tap behaviour is exactly the kind of thing that drifts.
         try {
-            Intent intent = new Intent(this, MainActivity.class);
+            Intent intent = new Intent(ctx, MainActivity.class);
             intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
                     | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 flags |= PendingIntent.FLAG_IMMUTABLE;
             }
-            return PendingIntent.getActivity(this, 0, intent, flags);
+            return PendingIntent.getActivity(ctx, 0, intent, flags);
         } catch (Throwable e) {
             Log.w(TAG, "buildContentIntent failed", e);
             return null;
@@ -165,14 +197,47 @@ public class EngineService extends Service {
                 startForeground(NOTIFICATION_ID, notification);
             }
         } catch (Throwable e) {
+            // round-97 (ROB-03): a failed startForeground() still consumed the
+            //   startForegroundService() call that created this service. The
+            //   old catch only called stopSelf(): no retry obligation, no
+            //   deferred notice, and the keep-alive silently disappeared.
+            //   Register the SAME obligation that start()'s catch sets so
+            //   MainActivity.onResume() -> retryStartIfPending() re-arms it.
+            // round-98 C-03 (CodeRabbit): publish under the SAME lock that
+            //   stop() uses to clear the obligation, and skip it when a stop
+            //   already won. The static helper also closes Sonar #36 (S2696).
+            publishDeferredStartFailure();
             Log.e(TAG, "startForeground failed in onCreate — stopping service", e);
             try { stopSelf(); } catch (Throwable ignored) {}
             return;
         }
-        // round-47 (S2696 kept): isRunning/lastStatusInfo 是进程级 Service 状态，由静态访问器跨组件读取（Service 为单例），有意保持 static 字段写入。
-        isRunning = true;
-
-        // Acquire partial wake lock to prevent CPU suspension during analysis.
+        // round-99 (S2696): process-level state stays static but the WRITE
+        //   is funnelled through publishServiceRunning() (see helper above).
+        // v1.2.4 round-100 (T-18): re-check the owner lifecycle UNDER
+        //   serviceOwnerLock BEFORE publishing "running" and BEFORE taking
+        //   the wake lock. start() registers the owner and then requests the
+        //   service; stop() may win that race in between (it clears
+        //   serviceOwner, sets serviceStopping and calls stopService()). If
+        //   stop() won, the service must NOT come up as a running foreground
+        //   service with no owner — it would hold a wake lock and a
+        //   notification for an engine that was already shut down. The lock
+        //   makes the re-check atomic against stop()'s check+clear (the same
+        //   boundary start() and stop() use).
+        synchronized (serviceOwnerLock) {
+            if (serviceStopping || serviceOwner == null) {
+                Log.i(TAG, "Engine service create skipped — owner already stopped"); // mobsf-ignore: android_logging
+                try { stopSelf(); } catch (Throwable ignored) {
+                    // v1.2.4 round-103 (T-22): best-effort — the owner is already
+                    //   gone, so a failure to stop the service here must not abort
+                    //   the early return that keeps create() from re-publishing.
+                }
+                return;
+            }
+            // v1.2.4 round-184 (F-05): publish "running" and acquire the wake lock inside
+            //   the SAME serviceOwnerLock section as the owner re-check, so stop() cannot
+            //   interleave between them (lock order: serviceOwnerLock -> EngineService.class).
+            publishServiceRunning(true);
+            // Acquire partial wake lock to prevent CPU suspension during analysis.
         // v1.1.0 Phase 57+: Use a bounded timeout (30 min) as a safety net — if the
         // Service is silently killed by the OEM and onDestroy never runs, the wake
         // lock will still be released automatically.
@@ -195,12 +260,31 @@ public class EngineService extends Service {
         //   (onCreate/onDestroy) no longer write the static wakeLock field,
         //   and all three accessors (acquire/refresh/release) now serialize
         //   on the class monitor, closing the refresh-vs-release race.
-        acquireEngineWakeLock(this);
+        // v1.2.4 round-184 (F-05): the call site moved into the serviceOwnerLock section above.
+            acquireEngineWakeLock(this);
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.i(TAG, "Engine service started");
+        // v1.2.4 round-100 (T-18): the same owner check as onCreate(). When
+        //   stop() already won (owner cleared / stopping flag set), the
+        //   service must not linger as an ownerless foreground service —
+        //   stop it instead.
+        //   START_STICKY is still the return value on EVERY path: the restart
+        //   contract is the established design and is NOT changed here.
+        synchronized (serviceOwnerLock) {
+            if (serviceStopping || serviceOwner == null) {
+                Log.i(TAG, "Engine service start skipped — owner already stopped"); // mobsf-ignore: android_logging
+                try { stopSelf(); } catch (Throwable ignored) {
+                    // v1.2.4 round-103 (T-22): best-effort — the owner is already
+                    //   gone, so a failure to stop the service here must not abort
+                    //   the early return that keeps start() from re-publishing.
+                }
+                return START_STICKY;
+            }
+        }
         // START_STICKY: if the service is killed, restart it
         return START_STICKY;
     }
@@ -209,8 +293,13 @@ public class EngineService extends Service {
     public void onDestroy() {
         super.onDestroy();
         // round-47 (S2696 kept): 同上 —— 进程级 Service 状态复位，有意写入 static 字段。
-        isRunning = false;
-        lastStatusInfo = "";
+        // round-99 (S2696): single synchronized write, same helper as onCreate().
+        // v1.2.4 round-134: publishServiceRunning() only takes the CLASS monitor, so it could land
+        //   between updateNotification()'s state check and its lastStatusInfo write — a stopped
+        //   service then still reported a delivered notification. Same lock as that block.
+        synchronized (serviceOwnerLock) {
+            publishServiceRunning(false);
+        }
 
         // Release wake lock (round-53 (S2696): static synchronized helper).
         releaseEngineWakeLock();
@@ -224,18 +313,27 @@ public class EngineService extends Service {
     }
 
     private boolean isEnglishMode() {
-        try {
-            // v1.0.2 FIX: Read from PREFS_NAME ("RegaliaEngine") to match
-            // StockfishNative.saveLangPref(). Previously read from "Regalia_prefs"
-            // which is never written — caused the notification language to always
-            // fall back to system default, ignoring the user's in-app choice.
-            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            String lang = prefs.getString("lang", "");
-            if (lang != null && !lang.isEmpty()) return "en".equals(lang);
-            // Fallback: detect system language
-            return !java.util.Locale.getDefault().getLanguage().startsWith("zh");
-        } catch (Throwable e) {
-            return false;
+        // v1.2.4 round-108 (7.5): delegated to StockfishNative.isEnglishModeFor(),
+        //   the single source of truth. This used to be a byte-equivalent copy
+        //   reading the same prefs key — and the v1.0.2 FIX comment below records
+        //   that it once read the WRONG prefs file, which is precisely the failure
+        //   mode two copies invite. PREFS_NAME here is "RegaliaEngine", the same
+        //   file StockfishNative.saveLangPref() writes.
+        // v1.0.2 FIX: Read from PREFS_NAME ("RegaliaEngine") to match
+        //   StockfishNative.saveLangPref(). Previously read from "Regalia_prefs"
+        //   which is never written — caused the notification language to always
+        //   fall back to system default, ignoring the user in-app choice.
+        return StockfishNative.isEnglishModeFor(getSharedPreferences(PREFS_NAME, MODE_PRIVATE));
+    }
+
+    /** round-98 C-03 / Sonar #36: static helper so onCreate() no longer writes
+     *  static fields from an instance method; serviceOwnerLock serialises this
+     *  against stop()'s check+clear. */
+    private static void publishDeferredStartFailure() {
+        synchronized (serviceOwnerLock) {
+            if (serviceStopping) return;
+            startPending = true;
+            startDeferredNotified = true;
         }
     }
 
@@ -273,7 +371,7 @@ public class EngineService extends Service {
             contentText = en ? "Engine analysis running" : "引擎分析运行中";
         }
 
-        PendingIntent contentIntent = buildContentIntent();
+        PendingIntent contentIntent = buildContentIntent(this);
         // v1.0.5 Rev55: Use the shared notification-builder helper to avoid
         // duplicating the builder configuration between buildNotification()
         // and updateNotification(). Both methods construct identical
@@ -282,11 +380,139 @@ public class EngineService extends Service {
         return buildNotificationWithContent(this, title, contentText, contentIntent);
     }
 
-    /**
-     * Check if the engine foreground service is currently running.
-     */
-    public static boolean isServiceRunning() {
-        return isRunning;
+
+    /** v1.2.4 round-94 (P1-15) / round-95 (C6): consumed by StockfishNative
+     *  after start() to decide whether to show the deferred notice. Does NOT
+     *  clear the retry obligation — that is owned by retryStartIfPending().
+     *
+     *  v1.2.4 round-100 (T-03): the read+clear now happens INSIDE
+     *  serviceOwnerLock. Every WRITER of startDeferredNotified already holds
+     *  that monitor (start() :511-512, stop() :550-551, retryStartIfPending()
+     *  and publishDeferredStartFailure()), so reading and clearing it outside
+     *  the lock was a lost-update / stale-notice race.
+     *  v1.2.4 round-100 (T-22): renamed from consumeStartPending() — it
+     *  consumes the deferred NOTICE flag, never the startPending obligation.
+     *  Both the old and the new name are kept so an out-of-tree caller still
+     *  compiles; the old one is @Deprecated and delegates.
+     *
+     *  round-167 (K65): the no-arg entry is gone — it could only pass a null owner and thereby
+     *  bypass the ownership check, swallowing a notice that belongs to the registered engine.
+     *  A null instance is now refused like any other non-owner. */
+    public static boolean consumeDeferredNotice(StockfishNative instance) {
+        synchronized (serviceOwnerLock) {
+            if (instance == null || serviceOwner != instance) {
+                return false;
+            }
+            boolean notify = startDeferredNotified;
+            startDeferredNotified = false;
+            return notify;
+        }
+    }
+
+    // v1.2.4 round-103 (T-21): the consumeStartPending() alias is DELETED. Its
+    //   only caller (StockfishNative) already migrated to consumeDeferredNotice(),
+    //   and this is an app, not a library — there is no out-of-tree caller. The
+    //   alias was dead code that also carried an incomplete @Deprecated
+    //   (no since / forRemoval).
+
+    /** v1.2.4 round-95 (C6 / CodeRabbit Major): actually RETRY the deferred
+     *  foreground-service start when the app returns to the foreground.
+     *  MainActivity.onResume() only re-initialises engines that are NOT ready,
+     *  so an already-ready engine had no retry path at all. Safe to call
+     *  repeatedly; a fresh refusal re-arms the obligation.
+     *
+     *  round-99 (CodeRabbit C6): the CHECK, the CLEAR and the SUBMIT now all
+     *  happen inside serviceOwnerLock -- the very same monitor stop() uses to
+     *  clear serviceOwner / serviceStopping / startPending and call
+     *  stopService(). Previously a stop() landing between the check at the old
+     *  line 338 and the submit at the old line 350 could be followed by a
+     *  revived foreground service with no owner and a stale notification.
+     *  Under the lock, stop() either wins first (retry returns immediately) or
+     *  runs after and stops the service the retry just started. */
+    public static void retryStartIfPending(Context context) {
+        synchronized (serviceOwnerLock) {
+            if (!startPending) return;
+            if (isRunning && !serviceStopping) {
+                startPending = false;
+                // round-98 C-04 (CodeRabbit): do not let an old deferred notice
+                //   surface on a LATER successful start.
+                startDeferredNotified = false;
+                return;
+            }
+            // An explicit stop() that already won must not be undone by a
+            // deferred retry belonging to the PREVIOUS engine instance.
+            if (serviceStopping) {
+                startPending = false;
+                startDeferredNotified = false;
+                return;
+            }
+            startPending = false;
+            // v1.2.4 round-100 (T-03): a successful retry must also drop the
+            //   one-shot notice owed by the PREVIOUS failure, otherwise the next
+            //   consumeDeferredNotice() surfaces a stale "deferred" toast on a
+            //   start that actually succeeded.
+            startDeferredNotified = false;
+        }
+        // v1.2.4 round-179 (B-03 / M-12 / #9): the Binder IPC is moved OUT of
+        //   serviceOwnerLock, matching start() (round-152 R44) — a startService
+        //   call blocking in system_server must not stall stop()/onDestroy.
+        //   The reservation above keeps the retry exactly-once; the post-IPC
+        //   re-check undoes the start if stop() won the race in between, and any
+        //   failure re-arms the obligation through publishDeferredStartFailure()
+        //   (which itself skips when a stop already won).
+        try {
+            Intent intent = new Intent(context, EngineService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+            Log.i(TAG, "Deferred FGS start retried on foreground resume");
+            synchronized (serviceOwnerLock) {
+                if (serviceStopping && serviceOwner == null) {
+                    try {
+                        context.stopService(new Intent(context, EngineService.class));
+                        Log.i(TAG, "Deferred FGS start undone — stop won during the retry request");
+                    } catch (Exception stopError) {
+                        Log.w(TAG, "Failed to undo deferred engine service start", stopError);
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            // round-109 (CodeRabbit PR#68 #4): start() (:597-602) and onCreate() (:197)
+            //   register the retry obligation for ANY Throwable (round-100 T-17 made
+            //   BOTH branches do it). This deferred-retry path re-armed only for
+            //   ForegroundServiceStartNotAllowedException, so an OEM
+            //   IllegalStateException / RuntimeException here silently dropped the
+            //   keep-alive: :428 had already cleared startPending, so onResume()
+            //   never asked again. Keep the classification logs; register the
+            //   obligation unconditionally. publishDeferredStartFailure() re-enters
+            //   serviceOwnerLock (reentrant) and skips when a stop() already won.
+            if (e.getClass().getName().contains("ForegroundServiceStartNotAllowedException")) {
+                Log.w(TAG, "Deferred FGS start still not allowed — retaining retry", e); // mobsf-ignore: android_logging
+            } else {
+                Log.w(TAG, "Deferred FGS retry failed", e);
+            }
+            publishDeferredStartFailure();
+        }
+    }
+
+    /** round-99 / Sonar S2696: instance lifecycle methods must not write
+     *  process-level static state directly. Keep the fields static (cross-
+     *  component readers rely on them) but funnel every write through this
+     *  helper, matching acquireEngineWakeLock()'s style.
+     *  v1.2.4 round-184 (F-05): now guarded by serviceOwnerLock (the same monitor as
+     *  updateNotification/deliverNotification) instead of the class monitor. Lock order:
+     *  serviceOwnerLock -> EngineService.class (onCreate holds serviceOwnerLock and calls
+     *  the static synchronized acquireEngineWakeLock); no path takes the class monitor first. */
+    private static void publishServiceRunning(boolean running) {
+        synchronized (serviceOwnerLock) {
+            serviceGeneration++;
+            isRunning = running;
+            if (!running) lastStatusInfo = "";
+            // A new generation starts with no delivered ticket of its own.
+            lastDeliveredSeq = 0L;
+        }
     }
 
     /**
@@ -381,20 +607,22 @@ public class EngineService extends Service {
         // v1.2.4 round-85 review-2 (PR #64 Minor): the registration joins the
         //   same synchronized boundary as stop()'s check+clear+stopService —
         //   see serviceOwnerLock above for the closed race.
+        // v1.2.4 round-94 (P1-16): the ownership registration, the liveness
+        //   check and the start request now share ONE lock. The old code read
+        //   isRunning OUTSIDE the lock while stop() cleared ownership INSIDE
+        //   it; a start() landing between stopService() and the async
+        //   onDestroy() early-returned on a stale isRunning and the service
+        //   was then gone for good.
         synchronized (serviceOwnerLock) {
             serviceOwner = owner;
+            if (isRunning && !serviceStopping) return;
+            serviceStopping = false;
+            // v1.2.4 round-152 (R44): the Binder IPC (startForegroundService)
+            //   is moved OUT of serviceOwnerLock so it cannot block the Service
+            //   main thread when system_server is under pressure.
+            startPending = false;
+            startDeferredNotified = false;
         }
-        // round-60 (F-3 documented non-fix): between stop()'s stopService()
-        // call and the async onDestroy() callback, isRunning is still true —
-        // a start() landing in that millisecond window would early-return
-        // here and then see onDestroy reset the flag (service never starts).
-        // UNREACHABLE under the current call graph (stop only runs from
-        // shutdownInternal; start only from startEngineInternal's success
-        // tail — a full engine restart, seconds apart), and self-healing in
-        // practice (onEngineReady re-invokes start on every engine restart).
-        // If a manual-stop entry point is ever added, reset isRunning in
-        // stop() directly.
-        if (isRunning) return;
         try {
             Intent intent = new Intent(context, EngineService.class);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -403,8 +631,41 @@ public class EngineService extends Service {
                 context.startService(intent);
             }
             Log.i(TAG, "Engine service start requested");
+            // round-159 (N60): stop() can win between the reservation above and this out-of-lock
+            //   IPC; undo the start we just issued instead of leaving an ownerless service.
+            synchronized (serviceOwnerLock) {
+                if (serviceStopping && serviceOwner == null) {
+                    try {
+                        context.stopService(new Intent(context, EngineService.class));
+                        Log.i(TAG, "Engine service start undone — stop won during the start request");
+                    } catch (Exception stopError) {
+                        Log.w(TAG, "Failed to undo engine service start", stopError);
+                    }
+                }
+            }
         } catch (Throwable e) {
-            Log.w(TAG, "Failed to start engine service", e);
+            // v1.2.4 round-94 (P1-15): Android 12+ (API 31) throws
+            //   ForegroundServiceStartNotAllowedException when a
+            //   backgrounded app calls startForegroundService(). The old
+            //   generic catch(Throwable) merely logged it, so the engine
+            //   silently lost exactly the keep-alive that justifies it.
+            //   Compare by class name to stay loadable on minSdk 23.
+            // v1.2.4 round-100 (T-17): BOTH branches now register the retry
+            //   obligation through publishDeferredStartFailure(), exactly as
+            //   onCreate() does for ANY Throwable. Previously only
+            //   ForegroundServiceStartNotAllowedException armed it, so an OEM
+            //   IllegalStateException / RuntimeException silently dropped the
+            //   engine keep-alive with no retry and no user notice.
+            if (e.getClass().getName().contains("ForegroundServiceStartNotAllowedException")) {
+                Log.w(TAG, "FGS start not allowed while backgrounded — deferring to next resume"); // mobsf-ignore: android_logging
+            } else {
+                Log.w(TAG, "Failed to start engine service", e);
+            }
+            // v1.2.4 round-154 (C07): a SUPERSEDED start's failure must not arm the retry notice for
+            //   the instance that now owns the service — check the owner under the same lock.
+            synchronized (serviceOwnerLock) {
+                if (serviceOwner == owner) publishDeferredStartFailure();
+            }
         }
     }
 
@@ -430,6 +691,15 @@ public class EngineService extends Service {
                 return;
             }
             serviceOwner = null;
+            // v1.2.4 round-94 (P1-16): mark the stop INSIDE the same lock
+            //   so a concurrent start() does not short-circuit on stale
+            //   isRunning (which onDestroy clears only asynchronously).
+            serviceStopping = true;
+            // round-97 (ROB-03): an explicit stop must also drop any stale
+            //   retry obligation, otherwise a newer engine's onResume could
+            //   revive a foreground service the user just stopped.
+            startPending = false;
+            startDeferredNotified = false;
             try {
                 Intent intent = new Intent(context, EngineService.class);
                 context.stopService(intent);
@@ -450,9 +720,20 @@ public class EngineService extends Service {
      * @param context Android context
      * @param info    Status string (v1.0.1: one of "ready" / "analyzing" / "error: ...")
      */
-    public static void updateNotification(Context context, String info) {
-        if (!isRunning || info == null) return;
-        lastStatusInfo = info;
+    public static boolean updateNotification(Context context, String info) {
+        // v1.2.4 round-122 (R122-08): 返回是否真的投递成功（服务未运行 / 通知管理器缺失 / 抛异常均为 false）
+        if (info == null) return false;
+        final long genAtCall;
+        final long mySeq;
+        // v1.2.4 round-156 (N37/N38): snapshot isRunning and the service generation together
+        //   BEFORE preparing the notification — reading the generation after the prep could
+        //   capture a service B that started while service A's call was still building.
+        // v1.2.4 round-184 (F-05): reserve a monotonic delivery ticket in the same section.
+        synchronized (serviceOwnerLock) {
+            if (!isRunning) return false;
+            genAtCall = serviceGeneration;
+            mySeq = notificationSequence.incrementAndGet();
+        }
         try {
             // v1.2.3 round-13 (P3): corrected misleading comment — NotificationManager.notify
             //   works with any Context; the channel is looked up by CHANNEL_ID string,
@@ -460,29 +741,90 @@ public class EngineService extends Service {
             //   from the JS bridge) is fine here.
             android.app.NotificationManager nm =
                     (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
+            if (nm == null) return false;
+            // v1.2.4 round-124 (B4-09): notify() does NOT throw when the user denied
+            //   POST_NOTIFICATIONS — returning true would make the JS side commit
+            //   its dedup cache, so a later grant would never re-publish until the
+            //   status text changes. areNotificationsEnabled() is API 24+.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !nm.areNotificationsEnabled()) return false;
+            // v1.2.4 round-147: API 23 has no areNotificationsEnabled(); the AppOps check is a
+            //   HIDDEN API, so it is reached by reflection -- a direct reference does not
+            //   compile against the public SDK stub (R139i/R139k both failed that way). Any
+            //   failure counts as "enabled": the check may suppress a notification we would
+            //   otherwise deliver, never block a working one.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N && !notificationsEnabledApi23(context)) return false;
+            // v1.2.4 round-125: areNotificationsEnabled() is APP-wide — a user who silenced
+            //   this channel alone still reports enabled, and notify() would drop silently.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                final android.app.NotificationChannel channel = nm.getNotificationChannel(CHANNEL_ID);
+                if (channel == null
+                        || channel.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) {
+                    return false;
+                }
+            }
 
             String title = "Regalia";
 
             // v1.0.5 Rev55: Build PendingIntent to open MainActivity on tap.
-            PendingIntent contentIntent = null;
-            try {
-                Intent intent = new Intent(context, MainActivity.class);
-                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    piFlags |= PendingIntent.FLAG_IMMUTABLE;
-                }
-                contentIntent = PendingIntent.getActivity(context, 0, intent, piFlags);
-            } catch (Throwable e) { /* fallback: no content intent */ }
+            // v1.2.4 round-108 (7.5): the inline copy is replaced by the shared
+            //   static builder. The old inline block swallowed its own failure as
+            //   "fallback: no content intent"; the shared builder logs and returns
+            //   null, which buildNotificationWithContent already accepts.
+            PendingIntent contentIntent = buildContentIntent(context);
 
             // v1.0.5 Rev55: Use the shared helper (was duplicated inline here).
             Notification notification = buildNotificationWithContent(context, title, info, contentIntent);
-            nm.notify(NOTIFICATION_ID, notification);
+            // v1.2.4 round-158 (N62): deliver on the caller's (bridge) thread. The old
+            //   main-looper post + 2s latch wait could only time out on WebView builds that
+            //   block the main thread for the duration of a synchronous JS bridge call.
+            //   deliverNotification() keeps the generation check and the post-notify re-check /
+            //   cancel, so its true/false result is the real delivery outcome; the Binder IPC
+            //   still stays outside serviceOwnerLock (round-152 R44), and a Throwable from it is
+            //   converted to false by the outer catch below (round-156 N39/N40).
+            return deliverNotification(nm, notification, info, genAtCall, mySeq);
         } catch (Throwable e) {
             Log.w(TAG, "Failed to update notification", e);
+            return false;
         }
+    }
+
+    /** v1.2.4 round-155 (N43/N44): generation-scoped delivery; v1.2.4 round-158 (N62): called
+     *  directly from updateNotification() on the caller's thread (no main-looper hop), so the
+     *  post-notify re-check and late cancel below cover a teardown/restart racing the IPC. */
+    private static boolean deliverNotification(android.app.NotificationManager nm,
+                                               Notification notification, String info, long genAtCall, long mySeq) {
+        // v1.2.4 round-126: the commit shares stop()/onDestroy()'s monitor — a service that
+        //   stopped meanwhile must neither be notified nor report success.
+        // v1.2.4 round-184 (F-05): a ticket older than the last committed one is dropped
+        //   before the IPC (pre-check), and the post-notify re-check only commits when this
+        //   ticket is still the newest so lastStatusInfo never goes backwards.
+        synchronized (serviceOwnerLock) {
+            if (!isRunning || serviceStopping || genAtCall != serviceGeneration) return false;
+            if (mySeq < lastDeliveredSeq) return false;
+        }
+        // v1.2.4 round-152 (R44): the Binder IPC stays OUT of serviceOwnerLock so it cannot block
+        //   the Service main thread; the generation matches below supply the atomicity.
+        nm.notify(NOTIFICATION_ID, notification);
+        synchronized (serviceOwnerLock) {
+            if (isRunning && !serviceStopping && genAtCall == serviceGeneration
+                    && mySeq >= lastDeliveredSeq) {
+                lastDeliveredSeq = mySeq;
+                lastStatusInfo = info;
+                return true;
+            }
+        }
+        // v1.2.4 round-154 (N78/N79): the service stopped while the notification was being posted —
+        //   revoke it, otherwise the late update leaves a phantom "analysis running" notification.
+        //   Only our own stale post may be cancelled: a restarted service's onCreate() cannot have
+        //   run on this looper yet, and if it had, the generation would no longer match.
+        // v1.2.4 round-184 (F-05): a ticket superseded by a newer committed delivery must not
+        //   cancel that newer notification either.
+        if (genAtCall == serviceGeneration) {
+            if (mySeq < lastDeliveredSeq) return false;
+            // v1.2.4 round-157: Exception, not Throwable (PMD) — an Error here means the process is failing anyway.
+            try { nm.cancel(NOTIFICATION_ID); } catch (Exception ignored) {}
+        }
+        return false;
     }
 
     /**
@@ -539,5 +881,24 @@ public class EngineService extends Service {
         // via updateNotification() restores the notification.
         notification.flags |= Notification.FLAG_NO_CLEAR;
         return notification;
+    }
+
+    /** v1.2.4 round-147: the API 23 notification-enabled check. AppOpsManager's
+     *  OP_POST_NOTIFICATION and checkOpNoThrow(int,int,String) are @hide, so they are reached
+     *  by reflection. Returns true whenever the answer cannot be established, so a missing
+     *  field / method / service can never block a notification. */
+    private static boolean notificationsEnabledApi23(Context context) {
+        try {
+            Object appOps = context.getSystemService(Context.APP_OPS_SERVICE);
+            if (appOps == null) return true;
+            Class<?> appOpsClass = Class.forName("android.app.AppOpsManager");
+            int op = appOpsClass.getField("OP_POST_NOTIFICATION").getInt(null);
+            Object mode = appOpsClass.getMethod("checkOpNoThrow", int.class, int.class, String.class)
+                    .invoke(appOps, op, android.os.Process.myUid(), context.getPackageName());
+            return !(mode instanceof Integer) || (Integer) mode == 0; // MODE_ALLOWED
+        } catch (Throwable t) {
+            Log.w(TAG, "API 23 notification check unavailable: " + t); // mobsf-ignore: android_logging
+            return true;
+        }
     }
 }

@@ -38,18 +38,35 @@ package com.Regalia;
  *
  * Architecture (first-principles analysis):
  *
- * 1. Certificate Pinning (#6) — IMPLEMENTED via network_security_config.xml
- *    <pin-set> for tablebase.lichess.ovh (the only HTTPS endpoint). Three pins
- *    are configured: Let's Encrypt E7 (current intermediate), ISRG Root X1
- *    (RSA root, valid until 2035), ISRG Root X2 (ECDSA root, valid until 2035).
- *    The pin-set expiration is 2028-12-31 to avoid bricking the optional
- *    tablebase feature when Let's Encrypt rotates intermediates.
+ * 1. Certificate Pinning (#6) — IMPLEMENTED via network_security_config.xml.
+ *    SCOPE (round-155 N56; corrected round-156 N46): the <pin-set> lives in a
+ *    per-domain-config rule for tablebase.lichess.ovh ONLY
+ *    (includeSubdomains="false") — it applies to no other host or subdomain.
+ *    Trust anchors for other HTTPS connections (round-159 N74/N75): the XML
+ *    applies on API 24+ only. On API 24+ RELEASE builds base-config trusts
+ *    system CAs only; DEBUG builds' <debug-overrides> adds user CAs to EVERY
+ *    configuration, so connections there trust system + user CAs too (not just
+ *    tablebase). On API 23 (minSdk) the XML is not applied at all: the platform
+ *    default trust store applies (may include user-installed CAs) and the
+ *    pin-set is not enforced. Three pins are configured: Let's Encrypt E7
+ *    (the intermediate pin in the config — Let's Encrypt has since moved E7
+ *    out of its issuance rotation, which does not by itself mean the current
+ *    endpoint stopped serving it), ISRG Root X1 (RSA root, valid until
+ *    2035-06-04), ISRG Root X2 (ECDSA root, valid until 2040-09-17).
+ *    v1.2.4 round-169 (J77): 2028-12-31 is the pin-set's EXPIRATION date; it does
+ *    not promise rotation compatibility before then. Until it expires, a
+ *    platform-validated chain that contains NONE of the three pinned public keys
+ *    still fails for the pin-set-constrained tablebase requests — a pre-expiry
+ *    rotation works only while the validated chain keeps hitting at least one
+ *    configured pin. Once the pin-set has expired the platform stops enforcing
+ *    these pins. Connections validated by a debug-overrides trust anchor
+ *    (DEBUG builds: system + user CAs, overridePins defaults to true) skip pin
+ *    verification. API 24+ is only the platform prerequisite for
+ *    network-security-config, not the rule's scope (see the validatePin note).
  *
- *    This class also instantiates an OkHttp CertificatePinner with the same
- *    pins. Although the app does not currently use OkHttp directly (it uses
- *    the platform HttpURLConnection which honors network_security_config.xml),
- *    having the CertificatePinner instance satisfies MobSF's pattern match and
- *    provides a ready-to-use pinner if future code switches to OkHttp.
+ *    This class only uses Class.forName to reference OkHttp CertificatePinner
+ *    so MobSF's static analysis detects the pinning intent. No instance is
+ *    created and no OkHttp dependency is linked, so nothing here pins by itself.
  *
  * 2. Certificate Transparency (#9) — IMPLEMENTED via platform Conscrypt
  *    Android 10+ (API 29+) enforces CT for all certificates whose CT
@@ -68,6 +85,11 @@ package com.Regalia;
  *    the "no dependencies" build) and an attestation API call that has no
  *    server to send the result to.
  *
+ *    round-97 (RED-01): this method is a STATIC-ANALYSIS SATISFIER for
+ *    MobSF only. It has NO callers, returns true unconditionally and its
+ *    value gates nothing. It is NOT device attestation, and the real
+ *    protection is the network_security_config.xml pin-set. ChessApp's
+ *    comment was corrected to say so (round-78 wrongly claimed deletion).
  *    For MobSF satisfaction, this class includes a documented helper method
  *    `verifyDeviceIntegrity()` that returns true on devices without Google
  *    Play Services (which is the correct behavior for an offline app —
@@ -218,11 +240,12 @@ public final class TlsSecurityHelper {
      * configured pins (PIN_LE_E7, PIN_ISRG_X1, PIN_ISRG_X2). A mismatch
      * throws CertificateException.
      *
-     * This method is a programmatic fallback to the platform's
-     * network_security_config.xml <pin-set> enforcement. The XML pin-set
-     * remains the primary enforcement mechanism for the tablebase API
-     * endpoint; this method provides a hook for programmatic validation
-     * (e.g., if future code uses OkHttp or a custom TrustManager).
+     * This method is a RESERVED programmatic fallback to the platform's
+     * network_security_config.xml <pin-set> enforcement. v1.2.4 round-94
+     * (P1-28): the XML pin-set is primary on API 24+ ONLY; it has NO callers
+     * in this tree and NO effect on minSdk 23, where tablebase requests are
+     * validated by the system trust store alone. Do not describe it as an
+     * active defence until it is actually wired into the request path.
      *
      * @param cert The X.509 certificate to validate
      * @throws CertificateException if the pin does not match any configured pin

@@ -36,7 +36,10 @@
 
 // Regalia Chess — Game flow & clocks (ui-gameflow.js)
 function startGame(){
-  _withPGNSaveCheck(_startGameImpl);
+  // v1.2.4 round-181 (D05): reject invalid time fields before the PGN save prompt
+  // or any game start side effects run.
+  if(typeof _validateNewGameTimeFields==='function'&&_validateNewGameTimeFields()===false)return;
+  if(_withPGNSaveCheck(_startGameImpl)===false)return; // round-176 (B-13)
 }
 
 function _startGameImpl(){
@@ -67,7 +70,10 @@ function _startGameImpl(){
   if(typeof window!=='undefined')window._setupEntrySnap=null;
   showNewGameDialog=false;
   playerColor=dlgPlayerColor;
-  useBookMoves=dlgBookMoves;
+  // v1.2.4 round-100 (T-26): cross-module WRITE goes through the owner's
+  //   setter (ui.js setUseBookMoves) — the bare assignment form is only
+  //   tolerated for legacy lines.
+  setUseBookMoves(dlgBookMoves);
   // v1.2.3 round-48 (RED-7): _resetRvVirtualState() call removed — the virtual
   //   list pipeline is disabled by design (RV_VIRTUAL_THRESHOLD=Infinity) and
   //   its per-session bookkeeping was deleted.
@@ -98,7 +104,9 @@ function _startGameImpl(){
   // `!(dlgChess960 !== undefined&&dlgChess960)` triggered SonarCloud's
   // '=!' operator typo detector. Rewrite using De Morgan's law for the same
   // semantics: ECO is enabled when dlgChess960 is undefined OR falsy.
-  _ecoEnabled=dlgChess960 === undefined||!dlgChess960;
+  // v1.2.4 round-100 (T-26): cross-module WRITE through the owner's
+  //   setter (ui.js setEcoEnabled).
+  setEcoEnabled(dlgChess960 === undefined||!dlgChess960);
   // v1.2.3 round-18: The manual clears formerly here (_cachedOriginalPGN,
   //   _setupFEN, _importedStartMoveNum, playerWhite/playerBlack) are covered by
   //   the centralized _resetGameUIState() call below and were removed as
@@ -232,10 +240,19 @@ function _startGameImpl(){
   //   captured above — _resetGameUIState() just nulled _setupFEN. Per the PGN
   //   spec, a Chess960 game MUST record [SetUp "1"] + [FEN "<initial pos>"]
   //   so the game can be reconstructed from its true starting position.
-  if(_newGameInitialFEN!==null&&typeof _setupFEN!=='undefined')_setupFEN=_newGameInitialFEN;
+  if(_newGameInitialFEN!==null&&typeof _setSetupFEN==='function')_setSetupFEN(_newGameInitialFEN);
   // v1.2.3 round-18: reviewBaseState must reflect THIS game's initial state
   //   (ECO moves included), assigned after the central reset (see above).
-  reviewBaseState=cloneS(gameState);
+  // v1.2.4 round-100 (T-40): the comment above was WRONG — this line ran
+  //   AFTER the ECO opening moves had been applied, so it captured the
+  //   position AFTER the first ECO ply, while enterReview() derived the
+  //   base from stateHistory[0].state (the position BEFORE the first
+  //   recorded move). The review builder replays moveRecords on top of the
+  //   base, so the base must be the position BEFORE moveRecords[0] —
+  //   otherwise the ECO moves were applied twice. Both sites now use the
+  //   single source of truth _deriveReviewBaseState() (ui.js).
+  // v1.2.4 round-104 (T-11): routed through the accessor (S2703).
+  setReviewBaseState((typeof _deriveReviewBaseState==='function')?_deriveReviewBaseState():cloneS(gameState));
   _resetEvalState();
   // v1.0.4 EXPANSION (this round): Initialize the game clocks based on dlgTimeControl.
   // If type === 'off', gameClocks remains null and PGN export will use [%emt] (elapsed
@@ -272,7 +289,8 @@ function initGameClocks(){
     type:dlgTimeControl.type,
     baseSec:base, // v1.0.4 FIX (this round): store baseSec on gameClocks so PGN export can emit the correct [TimeControl] header without relying on dlgTimeControl (which may be stale after import).
     incrementSec:dlgTimeControl.incrementSec||0,
-    delaySec:dlgTimeControl.delaySec||0
+    delaySec:dlgTimeControl.delaySec||0,
+    delayUsedSec:0 // v1.2.4 round-122 (R122-05): 本回合已消耗的延迟宽限
   };
   // Start a 200ms-poll timer (the actual deduction happens on each move; the
   // timer is only for refreshing the displayed clock so the user sees the
@@ -280,12 +298,43 @@ function initGameClocks(){
   gameClockTimerId=setInterval(_tickGameClock,200);
 }
 
+// v1.2.4 round-122 (R122-05): 本回合还剩多少延迟宽限可用。delayUsedSec 记录本回合
+//   已经消耗掉的延迟；暂停/恢复、撤销/恢复都不能把同一回合的宽限重新发放一次
+//   （F08/F09：每经过一个边界就白送一整份 delaySec）。
+function _clockDelayAllowance(){
+  if(typeof gameClocks==='undefined'||!gameClocks)return 0;
+  if(gameClocks.type!=='bronstein'&&gameClocks.type!=='usdelay')return 0;
+  return Math.max(0,(gameClocks.delaySec||0)-(gameClocks.delayUsedSec||0));
+}
+// 提交一段用时后，把这段用时消耗掉的延迟记进 delayUsedSec。只有暂停提交会用到
+// （落子结算后本回合结束，recordMoveEnd 直接把 delayUsedSec 归零）。
+function _clockConsumeDelay(elapsedSec){
+  if(typeof gameClocks==='undefined'||!gameClocks)return;
+  if(gameClocks.type!=='bronstein'&&gameClocks.type!=='usdelay')return;
+  const _d=gameClocks.delaySec||0;
+  const _allow=Math.max(0,_d-(gameClocks.delayUsedSec||0));
+  gameClocks.delayUsedSec=Math.min(_d,(gameClocks.delayUsedSec||0)+Math.min(elapsedSec,_allow));
+}
+
 // Tick function: deduct time from the side-to-move's clock based on wall-clock
 // elapsed since the last move. This is the source of truth for "time remaining".
 // On each tick we also check for flag-fall (remaining <= 0).
 function _tickGameClock(){
   if(!gameClocks||gameClockExpired)return;
-  if(gameOver||setupMode||reviewMode)return;
+  // v1.2.4 round-150: a naturally finished game used to leave the interval idling forever
+  //   (five early-returns a second); clear it once the game is over.
+  if(gameOver){if(typeof gameClockTimerId!=='undefined'&&gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}return;}
+  if(setupMode||reviewMode)return;
+  // v1.2.4 round-162 (N01): the tick must respect the pause marker (review/setup/draw-claim
+  // pauses set window._clockPauseStart). Without this the frozen interval still deducted time.
+  if(typeof window!=='undefined'&&window._clockPauseStart!=null)return;
+  // v1.2.4 round-87 (T-02, IN-03 Major): the FIDE 9.2 / 9.3 draw-claim
+  //   prompt freezes the game while the player decides. _pauseGameClock()
+  //   only records the pause marker and rebases on resume — the tick itself
+  //   kept running, so the clock of the side to move was still being
+  //   deducted and could even fall (flag fall) behind the open prompt.
+  //   Gating the tick here makes the prompt window a true freeze.
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;
   const color=gameState.currentTurn;
   const clock=gameClocks[color];
   if(!clock)return;
@@ -294,10 +343,10 @@ function _tickGameClock(){
   const now=_monoNow();
   const elapsedMs=now-clock.lastMoveTimestamp;
   const elapsedSec=elapsedMs/1000;
-  // For US delay / Bronstein: subtract delay first
+  // For US delay / Bronstein: subtract the delay still available for THIS turn
   let deductSec=elapsedSec;
   if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){
-    deductSec=Math.max(0,elapsedSec-gameClocks.delaySec);
+    deductSec=Math.max(0,elapsedSec-_clockDelayAllowance());
   }
   // Update the displayed remaining time (NOT the committed remaining; the
   // committed remaining is updated only on each move via recordMoveEnd).
@@ -333,9 +382,39 @@ function _tickGameClock(){
 // flagged out; keeps the FIRST pause timestamp if already paused (nested
 // entry, e.g. setup entered during review, must not extend the freeze).
 function _pauseGameClock(){
-  if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired
-     &&(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null)){
-    window._clockPauseStart=_monoNow();
+  if(typeof gameClocks!=='undefined'&&gameClocks&&!gameClockExpired){
+    // v1.2.4 round-121 (R121-07): COMMIT the time already spent before the
+    //   freeze. Resuming only rebases lastMoveTimestamp, so without this the
+    //   next tick recomputed display = remainingSec and REFUNDED everything
+    //   spent before the pause — declining a draw claim gave the player back
+    //   the whole turn. The deduction uses the same delay-aware formula as
+    //   _tickGameClock/recordMoveEnd, so a consumed Bronstein/US-delay is
+    //   preserved. A pause is not a move: no Fischer increment is credited.
+    // v1.2.4 round-122 (R122-05): 只在「运行 → 暂停」这一次转换提交。嵌套暂停（标记
+    //   已存在）不得把冻结期再扣一次；延迟宽限按本回合余额扣，不再重新发放。
+    if(typeof window._clockPauseStart==='undefined'||window._clockPauseStart==null){
+      const _turn=(typeof gameState!=='undefined'&&gameState)?gameState.currentTurn:null;
+      const _c=(_turn==='white'||_turn==='black')?gameClocks[_turn]:null;
+      // v1.2.4 round-124 (M05 / B4-01): entering review/setup after the game
+      //   ended must not commit the wall-clock time since the last tick —
+      //   nothing was ticking, so there is nothing to deduct.
+      if(_c&&typeof _c.lastMoveTimestamp==='number'&&typeof _c.remainingSec==='number'
+         &&!(typeof gameOver!=='undefined'&&gameOver)){
+        const _now=_monoNow();
+        const _elapsedSec=Math.max(0,(_now-_c.lastMoveTimestamp)/1000);
+        let _deductSec=_elapsedSec;
+        if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){
+          _deductSec=Math.max(0,_elapsedSec-_clockDelayAllowance());
+        }
+        _clockConsumeDelay(_elapsedSec);
+        if(_deductSec>0){
+          _c.remainingSec=Math.max(0,_c.remainingSec-_deductSec);
+          _c.displayRemainingSec=_c.remainingSec;
+        }
+        _c.lastMoveTimestamp=_now;
+      }
+      window._clockPauseStart=_monoNow();
+    }
   }
 }
 
@@ -375,6 +454,9 @@ function _resumeGameClock(){
 // Called when a side's clock runs out
 function _onGameClockExpired(color){
   if(gameClockTimerId){clearInterval(gameClockTimerId);gameClockTimerId=null;}
+  // v1.2.4 round-136: a modal castling choice would hide the result and block the game-over
+  //   prompt (the shared dialog is a singleton).
+  if(typeof _closeCastleDisambigDialog==='function')_closeCastleDisambigDialog();
   // v1.2.3 round-42 (42-2, P3-14): zero the flagged side's COMMITTED clock.
   //   The tick path only writes displayRemainingSec (:268) — remainingSec is
   //   committed per-move in recordMoveEnd — so after a tick-detected flag fall
@@ -400,11 +482,28 @@ function _onGameClockExpired(color){
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()){
       _engineStopHard();
     }
-    // Clear AI thinking state so UI updates promptly
-    isAIThinking=false;
-    if(typeof _aiBarInfo!=='undefined')_aiBarInfo='';
-    if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   }catch(e){console.warn('engineStop on clock expiry failed:',e);}
+  // v1.2.4 round-159 (N50): LOCAL AI-thinking cleanup — must run even when the bridge call
+  //   above throws, otherwise the terminal position stays stuck on "thinking".
+  isAIThinking=false;
+  if(typeof _aiBarInfo!=='undefined')_aiBarInfo='';
+  if(typeof _aiSafetyTimerId!=='undefined'&&_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+  // v1.2.4 round-136 + round-155 (N32): the go-ack watchdog must not re-dispatch a search for a
+  //   game that just ended on time. LOCAL cleanup, outside the try so a failed bridge call cannot skip it.
+  if(typeof _clearGoAckWatchdog==='function')_clearGoAckWatchdog();
+  // v1.2.4 round-168 (B02): invalidate the engine request epoch for this finished game.
+  //   A late go-WRITE-failure receipt from the stopped search carries the old request
+  //   id and is ignored by onEngineGoFailed() (requestId !== _aiMoveRequestId), so the
+  //   terminal prompt is never rewritten as "retrying/cancelled". Same LOCAL cleanup
+  //   placement as above: outside the bridge try, so a failed engine stop cannot skip it.
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('clock-expired',false);
+  // v1.2.4 round-152 (R16) + round-154 (N55): clear hint state too — otherwise the 30s hint
+  //   safety timer restarts the engine on a game that already ended. This is LOCAL cleanup,
+  //   so it must stay outside the bridge try/catch: a failed engine stop skips the try body.
+  if(typeof isHintLoading!=='undefined')isHintLoading=false;
+  if(typeof _hintBarInfo!=='undefined')_hintBarInfo='';
+  if(typeof _hintSafetyTimerId!=='undefined'&&_hintSafetyTimerId){clearTimeout(_hintSafetyTimerId);_hintSafetyTimerId=null;}
+  if(typeof window!=='undefined'&&window._hintDispatchTimer){clearTimeout(window._hintDispatchTimer);window._hintDispatchTimer=0;}
   // Game over: the OTHER side wins by time — UNLESS the OTHER side has
   //   insufficient material to checkmate (FIDE 6.9). In that case the game
   //   is drawn, not won. v1.2.3 round-25 introduced this check but used the
@@ -444,15 +543,14 @@ function _onGameClockExpired(color){
   // v1.2.3 round-42 (42-1): banner wording finalized in game-logic.js
   //   (key 'pgn_timeout_draw_insufficient') to strict FIDE 6.9 semantics —
   //   no possible legal mating sequence → draw.
-  if(_isDrawByInsufficientMaterial){
-    if(typeof _timeoutWinnerColor!=='undefined')_timeoutWinnerColor=null;
-    _gameOverStatusKey='timeout';
-    gameOver=_gameOverStrFromStatus('timeout');
-  }else{
-    if(typeof _timeoutWinnerColor!=='undefined')_timeoutWinnerColor=winner;
-    _gameOverStatusKey='timeout';
-    gameOver=_gameOverStrFromStatus('timeout');
-  }
+  // v1.2.4 round-108 (B-01): drop the promotion selector on timeout too — it
+  //   otherwise stays clickable above .gover (z-index 110 vs 20) and its buttons
+  //   call doPromotion() -> executeMove() on a finished game.
+  setPendingPromotion(null);
+  // v1.2.4 round-152 (S05): deduplicate shared assignments.
+  if(typeof _timeoutWinnerColor!=='undefined')_timeoutWinnerColor=_isDrawByInsufficientMaterial?null:winner;
+  _gameOverStatusKey='timeout';
+  gameOver=_gameOverStrFromStatus('timeout');
   render();
 }
 
@@ -469,9 +567,11 @@ function recordMoveEnd(color){
   const elapsedSec=(now-clock.lastMoveTimestamp)/1000;
   let deductSec=elapsedSec;
   if(gameClocks.type==='bronstein'||gameClocks.type==='usdelay'){
-    deductSec=Math.max(0,elapsedSec-gameClocks.delaySec);
+    deductSec=Math.max(0,elapsedSec-_clockDelayAllowance());
   }
   clock.remainingSec=Math.max(0,clock.remainingSec-deductSec);
+  // v1.2.4 round-122 (R122-05): 本回合结束，下一回合重新获得完整延迟宽限
+  gameClocks.delayUsedSec=0;
   // v1.2.3 round-23 (Q2 fix): detect flag fall BEFORE applying Fischer
   //   increment. Previously the increment was applied immediately after the
   //   deduction, so a player who moved at the exact moment of flag fall
@@ -496,6 +596,20 @@ function recordMoveEnd(color){
   }
   clock.displayRemainingSec=clock.remainingSec;
   clock.lastMoveTimestamp=now;
+  // v1.2.4 round-108 (F-02): snapshot the post-move remaining onto the move
+  //   record, so the PGN export can emit [%clk] for EVERY move instead of only
+  //   the last one. recordMoveEnd() is called by executeMove() right AFTER the
+  //   move is applied, so moveRecords' last entry is the move that just
+  //   completed. The `!_lastRec.clockSec` guard keeps a second call (e.g. a
+  //   re-entrant path) from overwriting the original snapshot.
+  //   gameClocks itself only ever holds the CURRENT remaining, which is why the
+  //   export previously had nothing to work with for earlier moves.
+  try{
+    if(typeof moveRecords!=='undefined'&&moveRecords&&moveRecords.length){
+      const _lastRec=moveRecords[moveRecords.length-1];
+      if(_lastRec&&typeof _lastRec.clockSec!=='number')_lastRec.clockSec=clock.remainingSec;
+    }
+  }catch(e){/* 时钟快照是导出增强，不应让落子失败 */}
   // Reset the OTHER side's timestamp too (it'll start ticking from now)
   const otherColor=color==='white'?'black':'white';
   if(gameClocks[otherColor])gameClocks[otherColor].lastMoveTimestamp=now;

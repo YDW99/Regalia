@@ -30,7 +30,7 @@ const root=path.resolve(__dirname,'../..');
 const SRC=path.join(root,'src/main/assets/chess.src');
 // fenToState lives in tablebase.js; the modules before it provide the
 // board primitives it builds on.
-const MODULES=['game-logic.js','chess960.js','pgn-standard.js','state-store.js','tablebase.js'];
+const MODULES=['position-notation.js','evaluation-report.js','game-logic.js','chess960.js','pgn-standard.js','state-store.js','tablebase.js'];
 
 let passed=0,total=0;
 function check(ok,label){total++;if(!ok){console.log('FAIL '+label);process.exitCode=1;}else{passed++;console.log('PASS '+label);}}
@@ -91,9 +91,6 @@ const CHESS960='bqnb1rkr/pp3ppp/3ppn2/2p5/5P2/P2P4/NPP1P1PP/BQ1BNRKR w HFhf - 2 
   check(!!st,'the Chess960 starting position parses');
   if(st){
     const d1=perft(st,1),d2=perft(st,2),d3=perft(st,3);
-    // The counts are computed from the SAME generator, so they only pin the
-    // ordering: a generator that ignored the Chess960 castling rules would
-    // produce a different (smaller) tree.
     // round-89 (CodeRabbit 03:30, Minor): the old checks were `d2===d2`
     //   (always true) and `d3>d2` (accepts any wrong count). The three values
     //   below were INDEPENDENTLY verified with python-chess 1.11.2 using

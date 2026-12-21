@@ -32,7 +32,6 @@ package com.Regalia;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
@@ -49,8 +48,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
 import java.io.OutputStreamWriter;
 import java.lang.ref.WeakReference;
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -69,23 +70,34 @@ import java.util.TreeMap;
  *
  * 安全设计:
  *   - 写入操作有三重后备：主路径 → 应用私有目录 → 剪贴板
- *   - 读取操作检查 READ_EXTERNAL_STORAGE 权限（Android 6-9）
- *   - listFiles 在 Android 11+ 使用 MediaStore 补充查询被 scoped storage 隐藏的文件
+ *   - 读取操作不再申请任何存储运行时权限（round-87 T-29）：SAF 选择器是
+ *     受支持的文件入口，读不动的路径由 JS 回退到 SAF
+ *   - API 30+ 会尝试 MediaStore 补充查询；按设计不持有 READ_EXTERNAL_STORAGE
+ *     (round-87 T-29)，查询结果受所有权与平台过滤限制，缺权限不等于整条查询被拒
+ *     （见 addMediaStoreResults）；其它应用的文件仍只能经 SAF 访问
  *   - Asset 读取验证路径不含 ".." 防止目录穿越
  */
 public class FileIoHelper {
     private static final String TAG = "FileIoHelper";
 
-    // v1.2.1 round-10 (review-E P2): named request code for READ_EXTERNAL_STORAGE.
-    //   Was a hardcoded `1002` literal. Note: this code is in the 1000-range used
-    //   by SafPickerHelper (1001-1004) and PermissionHelper (1001/1003). The codes
-    //   do NOT functionally collide because (a) MainActivity has no
-    //   onRequestPermissionsResult handler — the permission dialog result is
-    //   silently dropped (the read simply fails and returns null if the user
-    //   denied), and (b) onActivityResult only fires for startActivityForResult
-    //   calls, not requestPermissions. The naming is for readability only.
-    //   PermissionHelper now uses a disjoint 3000-range (see its constants).
-    private static final int REQUEST_CODE_READ_EXTERNAL_STORAGE = 1002;
+    // v1.2.4 round-87 (T-29): the named request code for the legacy storage
+    //   runtime permission is GONE together with the permission request
+    //   itself. It was a hardcoded `1002` literal whose only consumer asked
+    //   for a permission the app does not need: the supported file entry is
+    //   the SAF picker, which grants access to the picked document without
+    //   any runtime permission, and the permission dialog was ASYNC with no
+    //   onRequestPermissionsResult handler — the result was silently dropped,
+    //   so the user was stuck in a "grant and retry" loop that could never
+    //   complete. A path that cannot be read now simply returns null, and
+    //   the JS side falls back to the SAF picker.
+    // v1.2.4 round-87 (T-10): the PGN import caps live HERE, in the helper
+    //   that actually performs the bounded read, so that every importer uses
+    //   the SAME numbers. Before this round SafPickerHelper used 200,000
+    //   lines while StatsActivity still used 5,000 -- the statistics page
+    //   silently truncated an ordinary PGN collection at 1/40th of the limit
+    //   the main app tolerated.
+    public static final int PGN_MAX_LINES = 200_000;
+    public static final int PGN_MAX_CHARS = 10_000_000;
 
     // v1.2.3 round-56: readTextFile 上限 1 MiB —— 唯一消费者是设置导入
     //   （KB 级），上限仅防御桥接口被指向超大文件导致的 OOM。见 readTextFile
@@ -107,15 +119,103 @@ public class FileIoHelper {
         this.activityRef = activityRef;
     }
 
+    /**
+     * v1.2.4 round-185 (CodeQL js/path-injection): single canonical entry point for
+     * user-supplied absolute paths. Relative/empty paths are refused; canonicalization
+     * resolves `.`/`..` and symlinks before callers perform any file operation.
+     */
+    private static File canonicalTarget(String path) throws IOException {
+        if (path == null || path.trim().isEmpty()) {
+            throw new IOException("Empty file path");
+        }
+        File candidate = new File(path);
+        if (!candidate.isAbsolute()) {
+            throw new IOException("Relative file path refused");
+        }
+        return candidate.getCanonicalFile();
+    }
+
     /** 获取应用私有导出目录路径（确保目录存在） */
     public String getExportPath() {
-        File dir = new File(context.getFilesDir(), "export");
-        if (!dir.exists()) {
-            if (!dir.mkdirs()) {
-                Log.w(TAG, "getExportPath: mkdirs failed for " + dir.getAbsolutePath()); // mobsf-ignore: android_logging
-            }
-        } // mobsf-ignore: android_logging
+        // v1.2.4 round-184 (F-12): getFilesDir() is documented as nullable. Returning an
+        //   empty path lets the JS caller take its existing falsy fallback instead of an
+        //   NPE escaping into the bridge thread. The normal path is unchanged.
+        File filesDir = context.getFilesDir();
+        if (filesDir == null) {
+            Log.w(TAG, "getExportPath: getFilesDir() returned null"); // mobsf-ignore: android_logging
+            return "";
+        }
+        File dir = new File(filesDir, "export");
+        // round-159 (N65/N66): same monitor as writeToFileInternal — a writer that sees the
+        //   directory already present must not return before its parent entry is fsynced.
+        synchronized (context) {
+            if (!dir.exists()) {
+                if (!dir.mkdirs()) {
+                    Log.w(TAG, "getExportPath: mkdirs failed for " + redactPathForLog(dir.getAbsolutePath())); // mobsf-ignore: android_logging
+                } else {
+                    // v1.2.4 round-139i: same parent-entry fsync as writeToFileInternal — this is
+                    //   the directory the exported settings file lands in.
+                    final File parent = dir.getParentFile();
+                    if (parent != null) AtomicFileStore.fsyncDirectoryBestEffort(parent);
+                }
+            } // mobsf-ignore: android_logging
+        }
         return dir.getAbsolutePath();
+    }
+
+    /**
+     * v1.2.4 round-184 (F-10): privacy-preserving log label for a URL/URI.
+     * Returns "scheme://host" for a well-formed hierarchical URL (path, query,
+     * credentials and fragment are dropped; content:// URIs yield
+     * "content://<authority>"), "scheme://(redacted;len=N)" when only a scheme
+     * is parseable, and "(redacted;len=N)" otherwise. Never throws.
+     */
+    public static String redactUrlForLog(String raw) {
+        if (raw == null) return "null";
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return "(empty)";
+        try {
+            java.net.URI uri = new java.net.URI(trimmed);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme != null && host != null && !host.isEmpty()) {
+                return scheme + "://" + host;
+            }
+            if (scheme != null && !scheme.isEmpty()) {
+                return scheme + "://(redacted;len=" + trimmed.length() + ")";
+            }
+        } catch (Throwable ignored) {
+            // malformed URL — fall through to the length-only label
+        }
+        return "(redacted;len=" + trimmed.length() + ")";
+    }
+
+    /**
+     * v1.2.4 round-186 (P3-2): privacy-preserving log label for a filesystem path.
+     * Returns only the last path segment plus "(len=N)" for the raw length; CR/LF
+     * and other control characters in the basename are replaced with '_' to block
+     * log injection. null -> "null"; empty/blank -> "(empty)"; never throws.
+     */
+    public static String redactPathForLog(String raw) {
+        if (raw == null) return "null";
+        final int len = raw.length();
+        if (raw.trim().isEmpty()) return "(empty)";
+        try {
+            int end = raw.length();
+            while (end > 0 && (raw.charAt(end - 1) == '/' || raw.charAt(end - 1) == '\\')) end--;
+            int start = end;
+            while (start > 0 && raw.charAt(start - 1) != '/' && raw.charAt(start - 1) != '\\') start--;
+            if (end <= start) return "(redacted;len=" + len + ")";
+            StringBuilder base = new StringBuilder(end - start);
+            for (int i = start; i < end; i++) {
+                char c = raw.charAt(i);
+                if (c <= 0x1F || c == 0x7F || c == '\u2028' || c == '\u2029') base.append('_');
+                else base.append(c);
+            }
+            return base + "(len=" + len + ")";
+        } catch (Throwable ignored) {
+            return "(redacted;len=" + len + ")";
+        }
     }
 
     /**
@@ -124,9 +224,24 @@ public class FileIoHelper {
      *
      * @param path 目标文件路径
      * @param content 文本内容
-     * @return true 表示写入成功（主路径或后备路径）
+     * @return true 表示内容已写入 **path 本身**；false 表示没有（内容可能已落到
+     *         应用私有目录或剪贴板，但不在 path 上）。
+     *         v1.2.4 round-108 (R-14): 后备路径成功不再返回 true —— 见下方说明。
      */
     public boolean writeTextFile(String path, String content) {
+        // v1.2.4 round-115 (P2-22): a null/blank target path must NOT escape as a
+        //   NullPointerException. The bridge contract is a boolean, and the
+        //   content is still worth keeping, so an unusable path degrades to the
+        //   clipboard last resort and reports false — the same honest answer the
+        //   app-private fallback already gives. Before this guard the NPE came
+        //   from `new File(path)` in the fallback-path computation below, which
+        //   sat OUTSIDE the broad catch, so it propagated into the JS binder
+        //   thread instead of degrading.
+        if (path == null || path.trim().isEmpty()) {
+            Log.w(TAG, "writeTextFile: refusing an empty or null target path"); // mobsf-ignore: android_logging
+            copyToClipboardAsLastResort(content);
+            return false;
+        }
         // 主路径：最多 3 次重试
         // v1.2.3 round-44 (D1): 重试循环区分错误类型。确定性错误
         //   （FileNotFoundException=路径无效 / SecurityException=权限拒绝）
@@ -152,14 +267,91 @@ public class FileIoHelper {
         }
 
         // 后备 1：应用私有导出目录
-        String fallbackPath = new File(context.getFilesDir(), "export")
-                .getAbsolutePath() + "/" + new File(path).getName();
+        //
+        // v1.2.4 round-108 (R-14): a successful fallback now returns FALSE.
+        //   The old code returned true, and the JS caller (ai-bridge.js
+        //   exportEngineSettings) then toasted "settings exported: " + the path
+        //   it had ASKED for — e.g. /storage/emulated/0/Download/
+        //   Regalia_engine_settings.txt — while the bytes were actually in
+        //   /data/data/com.Regalia/files/export/, a directory the user cannot
+        //   browse. The user went to Downloads, found nothing, and had no way to
+        //   reach the real file.
+        //   A boolean cannot express "written somewhere else", so the honest
+        //   answer is false: the caller falls through to its clipboard branch
+        //   (ai-bridge.js:4610-4612) and the user at least gets the content.
+        //   The full fix — returning the actual path — would require changing
+        //   the @JavascriptInterface signature AND the JS contract, which moves
+        //   this item into the chess.src batch; the boolean contract is kept
+        //   here deliberately.
+        //   Note the first JS call passes getExportPath() (the private dir) as
+        //   `path`, so its primary and fallback paths are the SAME and this
+        //   branch is not reached for it. It is the second call, with
+        //   /storage/emulated/0/Download/... as `path`, that used to hit this
+        //   and mis-report.
+        // v1.2.4 round-115 (P2-22): the fallback-path computation used to sit
+        //   OUTSIDE any broad catch. `new File(path)` throws NullPointerException
+        //   for a null path and `context.getFilesDir()` can be null on a
+        //   half-initialised Context; neither is an IOException/SecurityException,
+        //   so the failure escaped writeTextFile() entirely. Compute it defensively
+        //   and fall through to the clipboard last resort when it is unavailable.
+        String fallbackPath = null;
         try {
-            if (writeToFileInternal(fallbackPath, content, "fallback (app-specific)")) {
-                return true;
+            File filesDir = context.getFilesDir();
+            if (filesDir != null) {
+                fallbackPath = new File(filesDir, "export").getAbsolutePath()
+                        + "/" + new File(path).getName();
             }
-        } catch (IOException | SecurityException e) {
-            // 已在 writeToFileInternal 内记录；继续走剪贴板后备
+        } catch (Throwable t) {
+            Log.w(TAG, "writeTextFile: fallback path unavailable", t); // mobsf-ignore: android_logging
+        }
+        if (fallbackPath != null) {
+            try {
+                if (writeToFileInternal(fallbackPath, content, "fallback (app-specific)")) {
+                    // v1.2.4 round-131: success is judged by WHERE the content actually landed —
+                    //   only the requested path counts as delivered; a different location must
+                    //   still report failure so the caller uses its clipboard fallback.
+                    // v1.2.4 round-162 (N16): compare NORMALIZED file locations (canonical when
+                    //   resolvable, otherwise the normalized path) — the raw strings may differ
+                    //   (`//`, `.`, a symlinked /data prefix) while naming the SAME file.
+                    boolean _sameNormalized=false;
+                    try {
+                        _sameNormalized = new java.io.File(fallbackPath).getCanonicalPath()
+                                .equals(new java.io.File(path).getCanonicalPath());
+                    } catch (Throwable _nt) {
+                        // v1.2.4 round-163 (C1-1): java.nio.file.Path#toPath is API 26 on
+                        //   Android (minSdk 23, Lint NewApi). Normalize with java.io.File's
+                        //   URI (API 1): collapse duplicate separators and a trailing slash,
+                        //   keeping the same normalized-location semantics as before.
+                        // Inline (no java.util.function / java.nio.file: both are API 24+/26+
+                        //   on Android; minSdk is 23) so only java.io/URI APIs are used here.
+                        String[] _normPaths = {fallbackPath, path};
+                        for (int _k = 0; _k < _normPaths.length; _k++) {
+                            String n = new java.io.File(_normPaths[_k]).toURI().normalize().getPath();
+                            StringBuilder sb = new StringBuilder(n.length());
+                            char last = 0;
+                            for (int i = 0; i < n.length(); i++) {
+                                char c = n.charAt(i);
+                                if (c == '/' && last == '/') continue;
+                                sb.append(c);
+                                last = c;
+                            }
+                            String out = sb.toString();
+                            while (out.length() > 1 && out.endsWith("/")) {
+                                out = out.substring(0, out.length() - 1);
+                            }
+                            _normPaths[_k] = out;
+                        }
+                        _sameNormalized = _normPaths[0].equals(_normPaths[1]);
+                    }
+                    if (_sameNormalized) return true;
+                    Log.w(TAG, "writeTextFile: primary path failed, content written to app-private "
+                            + "fallback instead — reporting failure so the caller can use its own "
+                            + "clipboard fallback rather than announce the wrong path"); // mobsf-ignore: android_logging
+                    return false;
+                }
+            } catch (IOException | SecurityException e) {
+                // 已在 writeToFileInternal 内记录；继续走剪贴板后备
+            }
         }
 
         // 后备 2：复制到剪贴板作为最后手段
@@ -176,25 +368,50 @@ public class FileIoHelper {
      */
     private boolean writeToFileInternal(String path, String content, String tag) throws IOException {
         try {
-            File file = new File(path);
+            File file = canonicalTarget(path);
             File parentDir = file.getParentFile();
-            if (parentDir != null && !parentDir.exists()) {
-                if (!parentDir.mkdirs()) {
-                    Log.w(TAG, "writeToFileInternal: mkdirs failed for " + parentDir.getAbsolutePath()); // mobsf-ignore: android_logging
-                }
+            if (parentDir != null) {
+                // round-159 (N65/N66): check, create and parent fsync share getExportPath's lock,
+                //   so no writer can skip the parent entry sync while another is creating it.
+                synchronized (context) {
+                    if (!parentDir.exists()) {
+                        // v1.2.4 round-139i + round-154 (C09) + round-155 (N47/N48): EVERY new level's entry
+                        //   lives in its own parent and writeUtf8 only fsyncs the file's own parent. mkdirs()
+                        //   returning false can still have created some levels (and a retry skips this block
+                        //   once parentDir exists), so create the missing levels one by one and fsync each
+                        //   level's parent as soon as that level exists — whatever mkdirs() reports.
+                        java.util.List<File> missing = new java.util.ArrayList<>();
+                        for (File d = parentDir; d != null && !d.exists(); d = d.getParentFile()) {
+                            missing.add(d);
+                        }
+                        for (int i = missing.size() - 1; i >= 0; i--) {
+                            File level = missing.get(i);
+                            if (level.mkdir() || level.isDirectory()) {
+                                AtomicFileStore.fsyncDirectoryBestEffort(level.getParentFile());
+                            }
+                        }
+                        if (!parentDir.exists()) {
+                            Log.w(TAG, "writeToFileInternal: mkdirs failed for " + redactPathForLog(parentDir.getAbsolutePath())); // mobsf-ignore: android_logging
+                        }
+                    }
+                } // mobsf-ignore: android_logging
             } // mobsf-ignore: android_logging
-            try (FileOutputStream fos = new FileOutputStream(file);
-                 OutputStreamWriter writer = new OutputStreamWriter(fos, "UTF-8")) {
-                writer.write(content);
-                writer.flush();
-            }
-            Log.i(TAG, "File written (" + tag + "): " + path);
+            // v1.2.4 round-94 (P1-24 / I4): writeTextFile() is the fallback
+            //   path for "export engine settings" when SAF is unavailable —
+            //   the ONE user-visible file the user walks away with. The old
+            //   truncating FileOutputStream could leave a half-written file
+            //   (and still report success) if the process was killed mid-write
+            //   (the HyperOS 3 threat model this repo documents repeatedly).
+            //   Use the project's own atomic writer: tmp + fsync data +
+            //   Os.rename + fsync parent dir.
+            AtomicFileStore.writeUtf8(file, content);
+            Log.i(TAG, "File written (" + tag + "): " + new File(path).getName()); // round-176 SEC-004 basename only
             return true;
         } catch (IOException | SecurityException e) {
-            Log.w(TAG, "writeTextFile " + tag + " failed: " + path, e);
+            Log.w(TAG, "writeTextFile " + tag + " failed: " + new File(path).getName(), e);
             throw e;
         } catch (Throwable e) {
-            Log.w(TAG, "writeTextFile " + tag + " failed: " + path, e);
+            Log.w(TAG, "writeTextFile " + tag + " failed: " + new File(path).getName(), e);
             return false;
         }
     }
@@ -216,14 +433,17 @@ public class FileIoHelper {
 
     /**
      * 读取文本文件内容。
-     * v18.6.0: Android 6-9 需要 READ_EXTERNAL_STORAGE 权限。
-     * Android 10+ scoped storage 下应用私有目录无需权限。
+     * v1.2.4 round-87 (T-29): 该方法不再检查也不再申请存储运行时权限。
+     *   Android 10+ scoped storage 下应用私有目录本就不需权限；Android 6-9
+     *   需要的那个权限在 SAF 路径上完全用不到，而申请它的对话框是异步的、
+     *   且应用没有 onRequestPermissionsResult 处理器——结果被静默丢弃，
+     *   用户只能反复重试却永远等不到授权。读不到的路径现在返回 null，
+     *   JS 侧据此回退到 SAF 选择器（无路径限制）。
      *
      * v1.2.3 round-56 (robustness): 返回值契约统一为三种形态 ——
      *   ① 文件内容字符串（成功）；
      *   ② null（文件不存在 / 不可读 / 读取异常）；
-     *   ③ 结构化哨兵 {"error":"..."}（permission_pending / too_large），
-     *      JS 端按子串识别（与既有 permission_pending 哨兵同一风格）。
+     *   ③ 结构化哨兵 {"error":"..."}（too_large），JS 端按子串识别。
      *   新增 1 MiB 上限：本方法的唯一消费者是设置文件导入（KB 级），
      *   但桥接口可被 JS 指向沙箱内任意文件；无上限的 readLine 循环会把
      *   超大文件整个读进堆内存，在低端机上直接 OOM。超限返回哨兵而非
@@ -231,30 +451,14 @@ public class FileIoHelper {
      *   解析错误。
      *
      * @param path 文件路径
-     * @return 文件内容字符串；失败返回 null；待授权/超限返回 {"error":...} 哨兵
+     * @return 文件内容字符串；失败返回 null；超限返回 {"error":...} 哨兵
      */
     public String readTextFile(String path) {
-        // Android 6-9: 检查并请求 READ_EXTERNAL_STORAGE
-        // v1.2.3 round-45 (PR53 R4, java:S1066): collapsed nested if — short-
-        //   circuit && is semantically identical here.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-                && context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-                        != PackageManager.PERMISSION_GRANTED) {
-            requestReadExternalStoragePermission();
-            // v1.2.3 round-44 (D2): 权限对话框是异步的，继续往下读必然
-            //   失败并返回 null（JS 无法区分「文件不存在」与「等待授权」）。
-            //   立即返回结构化错误状态；JS 端应识别 "permission_pending"
-            //   并提示用户授权后重试。不新增 onRequestPermissionsResult
-            //   跨端协议 —— MainActivity 无该 handler（不属本轮修改范围），
-            //   授权结果依赖用户重试时再走已授权路径。
-            return "{\"error\":\"permission_pending\"}";
-        }
-
         try {
-            File file = new File(path);
+            File file = canonicalTarget(path);
             if (!file.exists() || !file.canRead()) return null;
             if (file.length() > MAX_READ_TEXT_BYTES) {
-                Log.w(TAG, "readTextFile: file too large (" + file.length() + " bytes): " + path);
+                Log.w(TAG, "readTextFile: file too large (" + file.length() + " bytes): " + redactPathForLog(path)); // mobsf-ignore: android_logging
                 return "{\"error\":\"too_large\"}";
             } // mobsf-ignore: android_logging
             try (FileInputStream fis = new FileInputStream(file);
@@ -279,7 +483,7 @@ public class FileIoHelper {
                     // 防御性二次上限：length() 可能被竞态改写（读期间文件增长）。
                     // v1.2.3 round-79 (ROB-02): 字符口径常量对比字符计数（口径统一）。
                     if (totalChars > MAX_READ_TEXT_CHARS) {
-                        Log.w(TAG, "readTextFile: content grew past cap while reading: " + path); // mobsf-ignore: android_logging
+                        Log.w(TAG, "readTextFile: content grew past cap while reading: " + redactPathForLog(path)); // mobsf-ignore: android_logging
                         return "{\"error\":\"too_large\"}";
                     }
                     sb.append(buf, 0, n);
@@ -287,38 +491,8 @@ public class FileIoHelper {
                 return sb.toString();
             }
         } catch (Exception e) {
-            Log.e(TAG, "readTextFile failed: " + path, e); // mobsf-ignore: android_logging
+            Log.e(TAG, "readTextFile failed: " + redactPathForLog(path), e); // mobsf-ignore: android_logging
             return null;
-        }
-    }
-
-    /**
-     * 请求 READ_EXTERNAL_STORAGE 权限（Android 6-9）。
-     *
-     * v1.2.1 round-10 (review-E P2): renamed from {@code ensureReadExternalStoragePermission}
-     *   to {@code requestReadExternalStoragePermission}. The previous name "ensure"
-     *   implied a synchronous guarantee, but {@code Activity.requestPermissions} is
-     *   asynchronous — it shows the permission dialog and returns immediately. The
-     *   caller ({@code readTextFile}) does NOT wait for the dialog result; if the
-     *   permission is not yet granted, the read attempt will fail and return null.
-     *   The new name accurately reflects the asynchronous, fire-and-forget behavior.
-     *   Also extracted the hardcoded request code 1002 to the
-     *   {@link #REQUEST_CODE_READ_EXTERNAL_STORAGE} named constant.
-     */
-    private void requestReadExternalStoragePermission() {
-        if (context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-                != PackageManager.PERMISSION_GRANTED) {
-            Activity activity = activityRef.get();
-            if (activity != null) {
-                try {
-                    activity.requestPermissions(
-                        new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE},
-                        REQUEST_CODE_READ_EXTERNAL_STORAGE
-                    );
-                } catch (Throwable e) {
-                    Log.w(TAG, "could not request READ_EXTERNAL_STORAGE", e);
-                }
-            }
         }
     }
 
@@ -340,9 +514,11 @@ public class FileIoHelper {
      *   file picker always uses SAF for actual file I/O, so these defaults
      *   are only starting points for navigation, not strict requirements.
      *
-     *   On API 23-28, the legacy paths still work and the app holds
-     *   READ_EXTERNAL_STORAGE, so we keep returning them for compatibility
-     *   with older devices that don't yet enforce scoped storage.
+     *   On API 23-28, the legacy paths still work for a device that has
+     *   already granted the storage permission, so we keep returning them
+     *   for compatibility with older devices that don't yet enforce scoped
+     *   storage. The app never asks for that permission itself (round-87
+     *   T-29); the SAF picker is the supported way in.
      *
      * @return JSON 对象字符串，失败返回硬编码默认值
      */
@@ -352,13 +528,22 @@ public class FileIoHelper {
             // round-54 (PR56 CR#12): internal files dir — always inside the
             //   strict sandbox (isPathInSandbox), i.e. always listable by the
             //   JS file browser. This is now the browser's start directory.
-            paths.put("filesDir", context.getFilesDir().getAbsolutePath());
+            final File filesDir = context.getFilesDir();
+            if (filesDir == null) {
+                // v1.2.4 round-119 (R119-20): getFilesDir() is documented as
+                //   nullable; the old code dereferenced it here AND again in the
+                //   outer catch fallback (outside the inner try), so a null made
+                //   the exception escape the bridge instead of returning "{}".
+                Log.w(TAG, "getDefaultPaths: getFilesDir() returned null"); // mobsf-ignore: android_logging
+                return "{}";
+            }
+            paths.put("filesDir", filesDir.getAbsolutePath());
             // App-private external storage — always accessible, no permission needed.
             // This is the only path on Android 11+ that the app can reliably write to.
             File extFilesDir = context.getExternalFilesDir(null);
             paths.put("externalStorage", extFilesDir != null
                     ? extFilesDir.getAbsolutePath()
-                    : Environment.getExternalStorageDirectory().getAbsolutePath());
+                    : filesDir.getAbsolutePath());
 
             // Public Downloads/Documents — on API 29+ these may not be directly
             // accessible, but the SAF picker (which is what JS actually uses)
@@ -388,7 +573,33 @@ public class FileIoHelper {
             return paths.toString();
         } catch (Throwable e) {
             Log.e(TAG, "getDefaultPaths failed", e);
-            return "{\"filesDir\":\"" + context.getFilesDir().getAbsolutePath() + "\",\"externalStorage\":\"/sdcard\",\"downloads\":\"/storage/emulated/0/Download\",\"documents\":\"/storage/emulated/0/Documents\"}";
+            // R-22: never fall back to public /sdcard paths. They are outside
+            // the sandbox and are not writable under scoped storage. Keep every
+            // fallback in internal app-private storage, even if external files
+            // storage itself was the operation that failed.
+            // v1.2.4 round-124 (M11 / B5-18): this fallback must not call
+            // getFilesDir() unprotected a second time — a second failure
+            // escaped the bridge instead of returning the agreed JSON.
+            final String privateDir;
+            try {
+                final File fallbackFilesDir = context.getFilesDir();
+                privateDir = (fallbackFilesDir != null) ? fallbackFilesDir.getAbsolutePath() : null;
+            } catch (Throwable dirFailure) {
+                Log.e(TAG, "getDefaultPaths private dir fallback failed", dirFailure);
+                return "{}";
+            }
+            if (privateDir == null) return "{}";
+            try {
+                JSONObject fallback = new JSONObject();
+                fallback.put("filesDir", privateDir);
+                fallback.put("externalStorage", privateDir);
+                fallback.put("downloads", privateDir);
+                fallback.put("documents", privateDir);
+                return fallback.toString();
+            } catch (Throwable jsonFailure) {
+                Log.e(TAG, "getDefaultPaths private fallback failed", jsonFailure);
+                return "{}";
+            }
         }
     }
 
@@ -402,7 +613,7 @@ public class FileIoHelper {
     public String listFiles(String dirPath) {
         try {
             JSONArray result = new JSONArray();
-            File dir = new File(dirPath);
+            File dir = canonicalTarget(dirPath);
             if (!dir.exists() || !dir.isDirectory()) return result.toString();
 
             // TreeMap 按路径去重 File API + MediaStore 结果
@@ -413,13 +624,15 @@ public class FileIoHelper {
 
             // 来源 2: MediaStore 查询 — Android 11+ 发现被隐藏的文件
             if (Build.VERSION.SDK_INT >= 30) {
-                addMediaStoreResults(dirPath, fileMap);
+                // v1.2.4 round-186 (P3-4): dir is already canonicalTarget-verified; use the same
+                //   canonical absolute path as the File API so aliases return the same rows.
+                addMediaStoreResults(dir.getAbsolutePath(), fileMap);
             }
 
             // 转换为排序后的 JSONArray：目录在前，文件在后
             return buildSortedListingResult(fileMap);
         } catch (Throwable e) {
-            Log.e(TAG, "listFiles failed: " + dirPath, e); // mobsf-ignore: android_logging
+            Log.e(TAG, "listFiles failed: " + redactPathForLog(dirPath), e); // mobsf-ignore: android_logging
             return "[]";
         }
     }
@@ -480,8 +693,30 @@ public class FileIoHelper {
             } finally {
                 cursor.close();
             }
+        } catch (SecurityException e) {
+            // v1.2.4 round-108 (F-05) + round-154 (N81/N82): a SecurityException is
+            //   POSSIBLE here, not inevitable. On API 29+ an app may read the MediaStore
+            //   rows it OWNS without any storage permission, and MediaProvider can also
+            //   restrict a query to the caller's own items instead of refusing it — so
+            //   this branch means "this query got no access", not "the supplement never
+            //   sees anything". The supplement was added in round-54 (PR56 CR#12) while a
+            //   legacy runtime-permission request still existed; round-87 (T-29) deleted
+            //   that request path and nothing requests the permission at runtime today
+            //   (AndroidManifest declares it with android:maxSdkVersion="32";
+            //   src/main/assets greps zero hits for requestStoragePermission). What
+            //   listFiles() returns is therefore File API results PLUS whatever rows the
+            //   query is allowed to see; files this app does not own stay reachable only
+            //   through SAF — do not re-introduce a permission request to "fix" that
+            //   (round-87's conclusion).
+            //   Logged at INFO with the reason spelled out so the next reader does
+            //   not mistake it for a transient failure.
+            Log.i(TAG, "MediaStore supplement got no rows for " + redactPathForLog(dirPath)
+                    + " — no READ_EXTERNAL_STORAGE grant by design (manifest maxSdkVersion=32, "
+                    + "runtime request removed in round-87 T-29); app-owned rows and File API "
+                    + "results only, other apps' files are reached through SAF."); // mobsf-ignore: android_logging
         } catch (Throwable e) {
-            Log.w(TAG, "MediaStore query failed for: " + dirPath, e); // mobsf-ignore: android_logging
+            // Anything else is genuinely unexpected — keep the warning + stack.
+            Log.w(TAG, "MediaStore query failed for: " + redactPathForLog(dirPath), e); // mobsf-ignore: android_logging
         }
     }
 
@@ -552,11 +787,11 @@ public class FileIoHelper {
     public String getParentPath(String path) {
         try {
             if (path == null || path.isEmpty()) return "";
-            File dir = new File(path);
+            File dir = canonicalTarget(path);
             File parent = dir.getParentFile();
             return parent != null ? parent.getAbsolutePath() : "";
         } catch (Exception e) {
-            Log.w(TAG, "getParentPath failed: " + path, e); // mobsf-ignore: android_logging
+            Log.w(TAG, "getParentPath failed: " + redactPathForLog(path), e); // mobsf-ignore: android_logging
             return "";
         }
     }
@@ -639,15 +874,85 @@ public class FileIoHelper {
         if (is == null) {
             throw new IOException("openInputStream returned null for " + uri);
         }
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(is, "UTF-8"))) {
+        BufferedReader reader = new BufferedReader(new InputStreamReader(is, "UTF-8"));
+        try {
             StringBuilder sb = new StringBuilder();
             char[] chunk = new char[8192];
             int lineCount = 0;
             boolean prevWasCr = false;
+            // v1.2.4 round-124 (B8-15): the line cap was reached exactly at a CR whose LF
+            //   has not been seen yet (it may be the next chunk's first byte).
+            boolean capReachedAtCr = false;
             boolean truncated = false;
             int n;
-            while ((n = reader.read(chunk, 0, chunk.length)) != -1) {
-                if (maxLines > 0 && lineCount >= maxLines) { truncated = true; break; }
+            while (true) {
+                // round-159 (N67/N68): cancel before pulling the next chunk; a cancel that lands
+                //   during chunk processing must not start another read first.
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IOException("read cancelled");
+                }
+                try {
+                    n = reader.read(chunk, 0, chunk.length);
+                } catch (SocketTimeoutException probeFailure) {
+                    // round-160 (N31): a read timeout is a failed probe, not a cancel — Android
+                    //   derives SocketTimeoutException from InterruptedIOException, so it used to
+                    //   be misread as a cancel and threw away a complete prefix. Only a real cancel
+                    //   (interrupt flag) or a pre-cap timeout still rejects the read.
+                    if (Thread.currentThread().isInterrupted() || maxLines <= 0 || lineCount < maxLines) {
+                        throw probeFailure;
+                    }
+                    truncated = true;
+                    break;
+                } catch (InterruptedIOException probeFailure) {
+                    // v1.2.4 round-158 (N77/N78) + round-160 (S01): a cancelled read is not a probe
+                    //   failure. Caught in its own clause so the caught exception needs no instanceof.
+                    throw probeFailure;
+                } catch (IOException probeFailure) {
+                    // v1.2.4 round-139g: once the line cap is reached the next read only
+                    //   tells EOF from remaining content; a provider that fails HERE must
+                    //   not discard a prefix that is already complete enough to import.
+                    if (Thread.currentThread().isInterrupted()
+                            || maxLines <= 0 || lineCount < maxLines) {
+                        throw probeFailure;
+                    }
+                    truncated = true;
+                    break;
+                }
+                // v1.2.4 round-87 (T-20): a cancelled read stops PROMPTLY.
+                //   The statistics page cancels the previous import's read when
+                //   a new import starts; without this check the superseded
+                //   read kept pulling a 10 MB document through the heap for
+                //   nobody.
+                // v1.2.4 round-158 (N77/N78): checked BEFORE EOF is accepted, so a cancel
+                //   that lands during the final probe is not reported as a clean read.
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IOException("read cancelled");
+                }
+                if (n == -1) break;
+                if (maxLines > 0 && lineCount >= maxLines) {
+                    // v1.2.4 round-124 (B8-15): the cap may have been reached at the CR of a
+                    //   CRLF pair whose LF is the FIRST byte of this chunk. That LF closes the
+                    //   same line — consuming it is not "more content", so only what follows it
+                    //   may set the truncation flag.
+                    if (capReachedAtCr && n > 0 && chunk[0] == '\n') {
+                        if (sb.length() + 1 > maxChars) {
+                            // v1.2.4 round-138: no budget left for the paired LF — keep the prefix
+                            //   up to the CR and report truncation instead of rejecting a file the
+                            //   line cap would have truncated legally.
+                            truncated = true;
+                            break;
+                        }
+                        sb.append(chunk, 0, 1);
+                        capReachedAtCr = false;
+                        // v1.2.4 round-126: an LF ALONE closes the last line — keep reading so
+                        //   the NEXT chunk decides; more content in THIS chunk is already a
+                        //   truncation.
+                        if (n > 1) { truncated = true; break; }
+                        continue;
+                    }
+                    truncated = true;
+                    break;
+                }
                 // v1.2.3 round-66 (F-8): the line-cap truncation point is computed
                 //   FIRST and the char cap now applies to what would ACTUALLY be
                 //   appended (appendLen), not to the raw chunk length. Previously a
@@ -668,7 +973,25 @@ public class FileIoHelper {
                         } else {
                             prevWasCr = false;
                         }
-                        if (lineCount >= maxLines) { appendLen = i + 1; break; }
+                        if (lineCount >= maxLines) {
+                            appendLen = i + 1;
+                            // v1.2.4 round-124 (B8-15): the CR that reached the cap may be half
+                            //   of a CRLF pair — its LF closes the same line and must be consumed
+                            //   before deciding whether anything is left over (a file with exactly
+                            //   maxLines lines ending in CRLF was reported as truncated).
+                            if (chunk[i] == '\r') {
+                                // v1.2.4 round-138: the paired LF is only consumed while it still
+                                //   fits the char cap; otherwise stop at the CR and truncate.
+                                if (appendLen < n && chunk[appendLen] == '\n'
+                                        && sb.length() + appendLen + 1 <= maxChars) {
+                                    appendLen++;
+                                    prevWasCr = false;
+                                } else {
+                                    capReachedAtCr = true;
+                                }
+                            }
+                            break;
+                        }
                     }
                 }
                 if (sb.length() + appendLen > maxChars) {
@@ -679,6 +1002,43 @@ public class FileIoHelper {
             }
             if (truncatedOut != null && truncatedOut.length > 0) truncatedOut[0] = truncated;
             return sb.toString();
+        } finally {
+            // v1.2.4 round-139h/round-156 (N41/N42): close ONCE and log a close failure — the
+            //   result is already decided, and a second close() from try-with-resources would
+            //   throw past the return and discard the prefix.
+            try { reader.close(); } catch (IOException closeFailure) {
+                Log.w(TAG, "readCappedText: close failed after the result was decided", closeFailure);
+            }
         }
+    }
+
+    // v1.2.4 round-108 (P-05): PGN 控制字符净化收口到此处。
+    //   round-62 把三份重复的「分块有界读循环」合并进了 readCappedText，却漏掉了
+    //   紧随其后的净化步骤 —— SafPickerHelper.sanitizePgnContent 与
+    //   StatsActivity 各留了一份逐字相同的 replaceAll。改一处忘另一处会让两条
+    //   导入路径的控制字符策略漂移（同 round-87 T-10 修过的「上限两处不一致」）。
+    //   性能上：String.replaceAll 每次调用都重新编译 Pattern，并为最多 10 MB
+    //   （PGN_MAX_CHARS = 10,000,000）的输入再分配一个 10 MB 字符串；两次替换
+    //   意味着一次导入最多产生 4 份 10 MB 级 String，在 2 GB 内存的低端机上是
+    //   明确的 OOM 风险区。下面改为单遍扫描：无控制字符时直接返回原串（零拷贝）。
+    //   round-117（PR#68 Minor）：`c > 0x0E` 漏掉了 0x0E（SO），与「只保留
+    //   \t / \n / \r」的声明目标不符；现改为 `c >= 0x0E`，丢弃
+    //   0x00-0x08 / 0x0B / 0x0C / 0x0E-0x1F，保留 \t (0x09) / \n (0x0A) / \r (0x0D)。
+    public static String stripPgnControlChars(String content) {
+        if (content == null || content.isEmpty()) return content;
+        StringBuilder out = null;
+        for (int i = 0; i < content.length(); i++) {
+            char c = content.charAt(i);
+            boolean drop = (c < 0x09) || (c == 0x0B) || (c == 0x0C) || (c >= 0x0E && c < 0x20);
+            if (drop) {
+                if (out == null) {
+                    out = new StringBuilder(content.length());
+                    out.append(content, 0, i);
+                }
+            } else if (out != null) {
+                out.append(c);
+            }
+        }
+        return out == null ? content : out.toString();
     }
 }

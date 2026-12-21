@@ -236,5 +236,85 @@ check(tpl.includes('.app-modal>.dlg')&&/\.dov\{[^}]*background:var\(--overlay-bg
   check(zh===zhExpected&&en===enExpected&&zh!==en,'dialog accessible labels use live Chinese and English production i18n');
 }
 
+
+// ------------------------------------------------- round-163 modal / BACK / exit-save
+// C1-2: a second explicit exit inside six seconds still runs its own save and its
+// own failure confirmation; a single dialog settles at most once.
+{
+  const {sandbox:s}=load();
+  const c=installRecoveryClock(s);
+  H.run(s,`
+    globalThis.__exitSaves=0;globalThis.__exitMode='fail';
+    window._saveRecoverySnapshot=function(){__exitSaves++;return {attempted:true,nativeOk:false,localOk:false};};
+    globalThis.__exitCalls=0;AndroidBridge.exitApp=function(){__exitCalls++;};
+  `);
+  H.run(s,'_showExitConfirmDialog();');
+  check(!!s.window._exitConfirmDialogOverlay,'C1-2 first exit confirmation opens');
+  // Double affirmative click in the same dialog runs the save only once.
+  H.run(s,"const _ov=_exitConfirmDialogOverlay;_ov._cb(true);_ov._cb(true);");
+  check(H.run(s,'__exitSaves')===1&&H.run(s,'__exitCalls')===0,'C1-2 one exit dialog settles once and a failed save opens the second confirmation instead of exiting');
+  check(!!s.window._exitSaveFailDialogOverlay,'C1-2 failed save shows the exit-save-failed confirmation');
+  // BACK on the failed confirmation = Cancel (stay in the game), no exit.
+  const failOv=s.window._exitSaveFailDialogOverlay;
+  H.run(s,'handleBackPress()');
+  check(!failOv.isConnected&&s.window._exitSaveFailDialogDismiss===null&&H.run(s,'__exitCalls')===0,'C1-2 BACK on the save-failed confirmation cancels and stays in the game');
+  // Immediately (inside any old 6 s window) a second explicit exit must save + confirm again.
+  H.run(s,'_showExitConfirmDialog();_exitConfirmDialogOverlay._cb(true);');
+  check(H.run(s,'__exitSaves')===2&&!!s.window._exitSaveFailDialogOverlay&&H.run(s,'__exitCalls')===0,'C1-2 a second explicit exit within the old suppression window still saves and confirms again');
+  // Explicit "exit anyway" exits once; calling the same failed dialog twice never double-exits.
+  H.run(s,"const _f=_exitSaveFailDialogOverlay;_f._cb(true);_f._cb(true);");
+  check(H.run(s,'__exitCalls')===1&&s.window._exitSaveFailDialogOverlay===null,'C1-2 exit-anyway exits exactly once and clears its overlay');
+  // Cancel path on the first dialog must not suppress a later exit either.
+  H.run(s,'_showExitConfirmDialog();_exitConfirmDialogOverlay._cb(false);');
+  check(H.run(s,'__exitCalls')===1&&s.window._exitConfirmDialogOverlay===null,'C1-2 cancelling the first exit dialog exits nothing and leaves no stale dialog');
+  H.run(s,'_showExitConfirmDialog();_exitConfirmDialogOverlay._cb(true);');
+  check(H.run(s,'__exitSaves')===3&&!!s.window._exitSaveFailDialogOverlay,'C1-2 after a cancelled exit, the next explicit exit still runs its save and failure confirmation');
+  // v1.2.4 round-166 (CR#03): a THROW while building the snapshot is a save failure too.
+  H.run(s,"_exitSaveFailDialogOverlay._cb(false);");
+  H.run(s,"window._saveRecoverySnapshot=function(){throw new Error('snapshot fixture');};");
+  H.run(s,"_showExitConfirmDialog();_exitConfirmDialogOverlay._cb(true);");
+  check(!!s.window._exitSaveFailDialogOverlay&&H.run(s,'__exitCalls')===1,
+        'CR#03 a snapshot-build throw enters the second exit confirmation instead of exiting silently');
+}
+
+// B4: resetting the game removes a save-failed overlay and clears its BACK hook.
+{
+  const {sandbox:s}=load();
+  H.run(s,`
+    _showExitSaveFailedDialog();
+    globalThis.__b4Overlay=window._exitSaveFailDialogOverlay;
+    window._resetGameUIState();
+    globalThis.__b4After={connected:__b4Overlay&&__b4Overlay.isConnected,dismiss:window._exitSaveFailDialogDismiss,overlay:window._exitSaveFailDialogOverlay};
+  `);
+  check(H.run(s,'__b4After.connected===false&&__b4After.dismiss===null&&__b4After.overlay===null'),'B4 reset removes the save-failed overlay and clears its dismiss/BACK hook',H.run(s,'__b4After'));
+}
+
+// C1-3: Android BACK on the setup-start dialog runs the cancel branch: stays in
+// setup mode, keeps pieces/history/time-control selection, starts no clocks.
+{
+  const {sandbox:s}=load();
+  H.run(s,`
+    dlgPlayerColor='white';dlgChess960=false;dlgChess960SPID=-1;dlgBookMoves=false;dlgOpeningId=null;
+    dlgTimeControl={type:'off',baseSec:300,incrementSec:0,delaySec:0};_startGameImpl();
+    setupMode=true;gameState=initState();setupErrors=[];_setupFEN=generateFEN(gameState);
+    moveRecords=[{notation:'old'}];
+    window._setupStartCfg={type:'fischer',baseSec:600,incrementSec:5,delaySec:0};
+    window._setupStartBaseDraft='10';window._setupStartIncDraft='5';
+    globalThis.__c13Before={mode:setupMode,moves:moveRecords.length,board:JSON.stringify(gameState.board),clocks:gameClocks};
+    _askSetupGameStart();
+    globalThis.__c13Overlay=window._setupStartOverlay;
+  `);
+  const ov=s.window.__c13Overlay;
+  check(!!ov&&ov.isConnected,'C1-3 the setup-start dialog opens as a connected overlay');
+  // round-169 (#111): observe doAIMove and clock-interval registration across BACK.
+  H.run(s,"globalThis.__c13Ai=0;window.__c13ClockIntervals=0;doAIMove=function(){__c13Ai++;};const __c13OrigSI=setInterval;setInterval=function(fn,ms){window.__c13ClockIntervals++;return __c13OrigSI(fn,ms);};");
+  H.run(s,'handleBackPress()');
+  const after=H.run(s,'({mode:setupMode,moves:moveRecords.length,board:JSON.stringify(gameState.board),cfg:JSON.stringify(window._setupStartCfg),base:_setupStartBaseDraft,inc:_setupStartIncDraft,overlay:window._setupStartOverlay,pending:isSetupStartPending(),clocksSame:gameClocks===__c13Before.clocks,connected:__c13Overlay.isConnected,ai:__c13Ai,clockIntervals:__c13ClockIntervals})');
+  check(after.connected===false&&after.overlay===null,'C1-3 BACK closes the setup-start dialog');
+  check(after.mode===true&&after.moves===1&&after.board===H.run(s,'__c13Before.board'),'C1-3 BACK-cancel keeps the setup panel, pieces and history untouched');
+  check(after.pending===false&&after.clocksSame===true&&after.ai===0&&after.clockIntervals===0&&!s.window._setupStartOverlay,'C1-3 BACK-cancel starts no clock or AI and leaves no pending start flag',after);
+  check(after.cfg===JSON.stringify({type:'fischer',baseSec:600,incrementSec:5,delaySec:0})&&after.base==='10'&&after.inc==='5','C1-3 BACK-cancel preserves the time-control selection and drafts');
+}
+
 console.log('round114-modal-contract: passed='+passed+' failed='+failed+(rev?' rev='+rev:''));
 if(failed)process.exitCode=1;

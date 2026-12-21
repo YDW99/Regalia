@@ -58,19 +58,40 @@ function _openEcoDB() {
 }
 
 function _saveEcoToCache(parsedData) {
-  _openEcoDB().then(function(db) {
-    if (!db) return;
-    try {
-      const tx = db.transaction(_ECO_STORE_NAME, 'readwrite');
-      tx.objectStore(_ECO_STORE_NAME).put(parsedData, 'eco_openings');
-    } catch(e) {
-      // v1.2.1 round-9: log instead of silently swallowing — matches the
-      // convention in _openEcoDB (round-58c: comment corrected; the warn
-      // lives in _openEcoDB, not _loadEcoFromCache).
-      if (typeof console !== 'undefined' && console.warn) {
-        console.warn('ECO cache save failed:', e);
+  // round-114 (R-31): put() only queues a request. Resolve true only after
+  // the readwrite transaction commits; quota/disk/abort failures stay
+  // non-fatal (the embedded JSON remains authoritative) but are observable.
+  return _openEcoDB().then(function(db) {
+    if (!db) return false;
+    return new Promise(function(resolve) {
+      let settled = false;
+      function finish(ok, stage, error) {
+        if (settled) return;
+        settled = true;
+        if (!ok && typeof console !== 'undefined' && console.warn) {
+          console.warn('ECO cache save ' + stage + ':', error || 'unknown error');
+        }
+        resolve(ok);
       }
+      try {
+        const tx = db.transaction(_ECO_STORE_NAME, 'readwrite');
+        tx.oncomplete = function() { finish(true); };
+        tx.onerror = function(e) {
+          finish(false, 'transaction failed', e && e.target && e.target.error ? e.target.error : e);
+        };
+        tx.onabort = function(e) {
+          finish(false, 'transaction aborted', e && e.target && e.target.error ? e.target.error : e);
+        };
+        tx.objectStore(_ECO_STORE_NAME).put(parsedData, 'eco_openings');
+      } catch(e) {
+        finish(false, 'setup failed', e);
+      }
+    });
+  }).catch(function(e) {
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn('ECO cache save open failed:', e);
     }
+    return false;
   });
 }
 
@@ -88,13 +109,35 @@ function _loadEcoFromCache() {
   });
 }
 
+// v1.2.4 round-153 (O-ECO): FNV-1a over the embedded dataset. Any content edit —
+//   including one that keeps the byte length identical — changes this value, so the
+//   IndexedDB cache can no longer outlive the data it was built from.
+function _ecoDigest(str){
+  let h=2166136261;
+  for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}
+  return (h>>>0).toString(36);
+}
+
 // Preload ECO data from IndexedDB cache (async, runs on startup)
 let _ecoCachedData = null;
 (function _preloadEcoCache() {
   _loadEcoFromCache().then(function(cached) {
     if (_ecoParsed) return; // BUG-6: parsing already won the race — don't pin ~125KB in _ecoCachedData
-    if (cached && Array.isArray(cached) && cached.length > 0) {
-      _ecoCachedData = cached;
+    // v1.2.4 round-152 (R19): cache format is {data} with a dataset fingerprint.
+    // v1.2.4 round-154 (N19): a pre-round-153 BARE ARRAY carries no fingerprint, so it
+    //   can never be validated against the embedded table — treat it as a miss and let
+    //   the JSON.parse path rebuild (and rewrite) the cache in the fingerprinted format.
+    let _data=null;
+    if (cached && typeof cached === 'object' && Array.isArray(cached.data) && cached.data.length > 0) {
+      // new format — validate the dataset digest (a length match proved nothing: an
+      //   equal-length rename kept a stale table). A pre-round-153 cache has no sig,
+      //   so it is rebuilt from the embedded JSON.
+      if (_ecoRawJson && cached.sig && cached.sig === _ecoDigest(_ecoRawJson)) {
+        _data = cached.data;
+      }
+    }
+    if (_data) {
+      _ecoCachedData = _data;
       // v1.1.2 Phase 70: removed debug console.log (production cleanup)
     }
   }).catch(function() {});
@@ -141,7 +184,9 @@ function _ensureEcoParsed(){
   //   reject it on next start, forcing a re-parse from the (still-corrupted)
   //   source. The app would never recover ECO functionality even after the
   //   source is fixed — the user would have to manually clear app data.
-  if(_ecoData.length>0)_saveEcoToCache(_ecoData);
+  // v1.2.4 round-152 (R19): save with dataset fingerprint so stale caches are
+  //   invalidated when the embedded JSON changes.
+  if(_ecoData.length>0&&_ecoRawJson)_saveEcoToCache({sig:_ecoDigest(_ecoRawJson),data:_ecoData});
   // Free the raw JSON string to save memory (~125KB)
   _ecoRawJson=null;
 }
@@ -157,16 +202,21 @@ const ECO_BY_ID={};const ECO_BY_FAMILY={};
 //   all 564 openings when the query is common (e.g. "king" matches early).
 //   (round-42 42-9: count corrected — was "~3000"; ECO_OPENINGS.length is
 //   564, verified at runtime this round.)
-function searchEco(query){
+// v1.2.4 round-154 (B23): the family filter is applied DURING the scan. Filtering the
+//   capped 20 results afterwards could leave an empty list for a narrow family that does
+//   have matches further down the table.
+function searchEco(query,family){
   _ensureEcoParsed();
   const q=(query||'').trim().toUpperCase();
   if(!q)return[];
+  const fam=family||'';
   const results=[];const seen=new Set();
   // ID-prefix fast path (q.length<=3, e.g. "A04" or "B1")
   if(q.length<=3){
     for(const id in ECO_BY_ID){
       if(id.startsWith(q)){
         for(const o of ECO_BY_ID[id]){
+          if(fam&&o.family!==fam)continue;
           const k=o.id+'|'+o.name;
           if(!seen.has(k)){seen.add(k);results.push(o);if(results.length>=20)return results;}
         }
@@ -175,7 +225,7 @@ function searchEco(query){
   }
   // Substring scan using pre-indexed uppercase fields (no toUpperCase per opening)
   for(const o of _ecoData){
-    if(o._nameU.includes(q)||o._familyU.includes(q)){
+    if((!fam||o.family===fam)&&(o._nameU.includes(q)||o._familyU.includes(q))){
       const k=o.id+'|'+o.name;
       if(!seen.has(k)){seen.add(k);results.push(o);if(results.length>=20)return results;}
     }
@@ -184,6 +234,16 @@ function searchEco(query){
 }
 let _ecoCacheKey='';let _ecoCacheResult=null;
 let ecoHashMap=null,ecoHashMap2=null,ecoHashMap3=null;
+// v1.2.4 round-108 (R-05): cross-module WRITE accessors for the ECO cache/index
+//   names. game-logic.js:3817/3837/3843-3845 wrote all five bare. These names ARE
+//   listed in this module's export list, so the author knew they were
+//   cross-module — but only the source-module export was done, never the
+//   bundle-mode write guard. Same S2703 shape as _tbRetryCount; see
+//   tablebase.js setTbRetryCount for the full rationale.
+//   PLACEMENT: after the declarations above, never between them.
+function setEcoCacheKey(v){_ecoCacheKey=v;}
+function setEcoCacheResult(v){_ecoCacheResult=v;}
+function setEcoHashMaps(a,b,c){ecoHashMap=a;ecoHashMap2=b;ecoHashMap3=c;}
 
 
 // ---- Exports ----

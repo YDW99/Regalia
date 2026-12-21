@@ -25,6 +25,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
 import android.webkit.RenderProcessGoneDetail;
@@ -60,11 +61,33 @@ public class ChessWebViewClient extends WebViewClient {
         this.activityRef = new WeakReference<>(activity);
     }
 
+    /**
+     * v1.2.4 round-179 (B-06 / M-22 / #12): drop any query/fragment before an
+     * asset URL is compared, so "chess.html?..." still matches while a crafted
+     * sibling asset (chart.html) or "../" traversal does not.
+     */
+    private static String stripQueryFragment(String url) {
+        int cut = url.length();
+        int q = url.indexOf('?');
+        if (q >= 0 && q < cut) cut = q;
+        int h = url.indexOf('#');
+        if (h >= 0 && h < cut) cut = h;
+        return url.substring(0, cut);
+    }
+
+    private static boolean isAssetUrl(String url) {
+        if (url == null) return false;
+        // v1.2.4 round-179 (B-06): exact compare — ONLY our own main document
+        // may load in the main WebView. The licence logos are served as data:
+        // URIs through loadAssetAsBase64(), never navigated to as assets.
+        return stripQueryFragment(url).equals("file:///android_asset/chess.html");
+    }
+
     @Override
     public boolean shouldOverrideUrlLoading(WebView view, String url) {
         if (url == null) return true;
-        // Allow local asset files to load normally
-        if (url.startsWith("file:///android_asset/")) {
+        // Allow only our own chess.html document (query/fragment stripped)
+        if (isAssetUrl(url)) {
             return false;
         }
         // v1.0.4 Rev27: For http(s) URLs, open them in the system default browser
@@ -93,7 +116,10 @@ public class ChessWebViewClient extends WebViewClient {
                 //   user feedback. The lifecycle check routes such cases to
                 //   the Application Context fallback path (which works because
                 //   FLAG_ACTIVITY_NEW_TASK was set above).
-                if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
+                // v1.2.4 round-108 (R-13): isActivityDestroyed() instead of the
+                //   framework's isDestroyed() — see MainActivity for why the
+                //   framework method is too permissive during onDestroy().
+                if (activity != null && !activity.isFinishing() && !MainActivity.isActivityDestroyed(activity)) {
                     activity.startActivity(intent);
                 } else {
                     // v1.2.3 round-13 (P2): Activity was destroyed — fall back
@@ -113,17 +139,17 @@ public class ChessWebViewClient extends WebViewClient {
                         appCtx.startActivity(intent);
                     }
                 }
-                Log.i(TAG, "Opened external URL via WebViewClient: " + url); // mobsf-ignore: android_logging
+                Log.i(TAG, "Opened external URL via WebViewClient: " + scheme + "://" + parsed.getHost()); // mobsf-ignore: android_logging // round-176 SEC-003
             } catch (Exception e) {
                 // v1.2.3 (S1181): catch Exception, not Throwable — startActivity
                 //   throws ActivityNotFoundException/SecurityException/IllegalStateException
                 //   (all Exception subtypes). Errors (OOM etc.) must not be swallowed.
-                Log.w(TAG, "Failed to open external URL: " + url, e); // mobsf-ignore: android_logging
+                Log.w(TAG, "Failed to open external URL: " + scheme + "://" + parsed.getHost(), e); // mobsf-ignore: android_logging
             }
             return true; // Always return true so the WebView itself doesn't try to load it
         }
         // Block all other schemes (file:, content:, javascript:, intent:, etc.)
-        Log.w(TAG, "Blocked non-asset, non-http(s) URL: " + url); // mobsf-ignore: android_logging
+        Log.w(TAG, "Blocked non-asset, non-http(s) URL scheme=" + Uri.parse(url).getScheme()); // mobsf-ignore: android_logging
         return true;
     }
 
@@ -147,21 +173,43 @@ public class ChessWebViewClient extends WebViewClient {
         Log.i(TAG, "Page loaded: " + url); // mobsf-ignore: android_logging
         // v1.2.4 round-84 (R77 ROB-10): only OUR chess.html page may trigger
         //   engine init. onPageFinished also fires for about:blank (the
-        //   fallback/teardown paths load it right before destroy()), for
-        //   error pages and for subframe navigations — running
-        //   initEngineAfterPermissions() for those starts Stockfish with no
-        //   JS bridge attached, or re-arms init retries on a WebView that is
-        //   being destroyed. The gate mirrors shouldOverrideUrlLoading's
-        //   file:///android_asset/ allow-list (line 67) and additionally
-        //   requires the chess.html document itself.
-        if (url == null || !url.startsWith("file:///android_asset/chess.html")) {
+        //   fallback/teardown paths load it right before destroy()) and for
+        //   error pages — running initEngineAfterPermissions() for those
+        //   starts Stockfish with no JS bridge attached, or re-arms init
+        //   retries on a WebView that is being destroyed. The gate mirrors
+        //   shouldOverrideUrlLoading's file:///android_asset/ allow-list
+        //   (line 67) and additionally requires the chess.html document itself.
+        // v1.2.4 round-169 (J55): corrected — the platform calls onPageFinished
+        //   for the MAIN FRAME only; subframe navigations do NOT fire it (do not
+        //   look for subframe loads here).
+        if (url == null || !stripQueryFragment(url).equals("file:///android_asset/chess.html")) {
             Log.d(TAG, "onPageFinished: non-app page — skipping engine init"); // mobsf-ignore: android_logging
             return;
         }
         // v18.6.0: Use WeakReference to avoid leaking the Activity
         MainActivity activity = activityRef.get();
         if (activity != null) {
+            // v1.2.4 round-87 (T-14, IN-11): onPageFinished can fire AFTER the
+            //   Activity started finishing or was destroyed (a pending load
+            //   completing during teardown). initEngineAfterPermissions()
+            //   would then arm an engine that nothing owns any more -- a
+            //   foreground service with no consumer, i.e. exactly the leak
+            //   the fallback path had to clean up by hand.
+            // v1.2.4 round-108 (R-13): isActivityDestroyed() — the union of
+            //   MainActivity's own flag (set at the START of onDestroy) and the
+            //   framework's isDestroyed(). v1.2.4 round-169 (J64): AOSP sets
+            //   mDestroyed BEFORE dispatching onDestroy(), so the framework method is
+            //   already true while onDestroy() runs; the union is kept as a
+            //   conservative check, not because of an ordering window.
+            if (activity.isFinishing() || MainActivity.isActivityDestroyed(activity)) {
+                Log.d(TAG, "onPageFinished: Activity is finishing/destroyed — skipping engine init"); // mobsf-ignore: android_logging
+                return;
+            }
             activity.initEngineAfterPermissions();
+            // v1.2.4 round-175 (P1-04): the main document is now ready — let the
+            // Activity replay any one-shot review/import handoff that arrived
+            // while chess.html was still loading (previously cleared and lost).
+            try { activity.onChessPageFinished(); } catch (Throwable t) { Log.w(TAG, "onChessPageFinished failed", t); }
         }
     }
 
@@ -177,7 +225,12 @@ public class ChessWebViewClient extends WebViewClient {
     @Override
     public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
         // v1.0.8 PHASE 30: simplified log (removed invented "policy" label)
-        Log.e(TAG, "WebView render process gone: crashed=" + detail.didCrash()); // mobsf-ignore: android_logging
+        // v1.2.4 round-113 (B-02): the callback itself is API 26+, and the
+        //   explicit short-circuit also keeps didCrash() verifiably unreachable
+        //   on API 23-25 during platform/OEM callback dispatch edge cases.
+        boolean crashed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && detail != null && detail.didCrash();
+        Log.e(TAG, "WebView render process gone: crashed=" + crashed); // mobsf-ignore: android_logging
         // v1.1.1 Phase 60 (audit P1-4.4): Crash-count backoff to prevent infinite
         //   recreate() loop. If the GPU driver is buggy and the renderer keeps
         //   crashing, unconditional recreate() forms a crash-restart-crash loop
@@ -243,10 +296,13 @@ public class ChessWebViewClient extends WebViewClient {
         if (activity != null) {
             try {
                 // Use recreate() to fully rebuild the Activity + WebView.
-                // This is the simplest and most robust recovery — any
-                // in-memory JS state is lost, but the engine subprocess
-                // persists (it's a separate process), and persistent state
-                // (SharedPreferences, PGN cache) survives.
+                // round-97 (ROB-09 / RED-04): the old "engine subprocess
+                //   persists" claim was WRONG. The old Activity's onDestroy()
+                //   calls shutdownEngineOffMainThread() -> quit / kill process /
+                //   stop EngineService; the NEW Activity starts a fresh engine.
+                //   Expect a 2-10 s restart, a lost in-flight analysis and a
+                //   notification flicker — not a preserved subprocess.
+                //   Persistent state (SharedPreferences, PGN cache) does survive.
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {

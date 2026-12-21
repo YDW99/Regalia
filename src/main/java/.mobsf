@@ -28,8 +28,10 @@
 #   swallowed by a global rule here. Review boundary (round-71): editing an
 #   already marked statement may remain suppressed; every such edit therefore
 #   requires renewed line-level review. Accepted engine diagnostics may contain
-#   PV moves, but no FEN or user identity data. Current/stripped mobsfscan 1.2.0
-#   double-scan: android_logging 0/259; both runs must report successful execution.
+#   PV moves, but no FEN or user identity data. The 0/259 figure above is a
+#   round-70 snapshot (223 unique annotation points at that time); the current
+#   inline marker count on this tree is 338 lines. Current/stripped mobsfscan 1.2.0
+#   double-scan must report successful execution.
 #   This file
 #   intentionally carries NO active directives; it survives as the audit
 #   trail for the stance. If code scanning shows android_logging findings:

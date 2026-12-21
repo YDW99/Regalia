@@ -1,9 +1,11 @@
+> **交付轮次**：本树处于 **round-192**（2026-12-22，基线 `upload@0482ea3`）：实施 V-01——主页面 PGN 嵌套变例（RAV）展开改为迭代式并设置硬边界（深度 1000、复制 20,000 token、字符 200,000），超限时整批舍弃变例并保留完整主线；导入成功时按中英双语弹出 5 秒提示（多局提示优先，失败回滚不泄漏待处理状态）。回归测试（新增 74 条断言，28 脚本验证电池共 1415 条）与 README 目录树、说明书示意图/更新日志、BUILDING、PRIVACY、许可台账、wiki 同步。bundle：34,545 LF / 2,116,312 B / SHA-256 `f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4`。
+
 # Regalia ♔
 
 <!-- AI-GEN: AI assisted
      This document was AI-assisted and has been reviewed for AGPL v3 compliance. -->
 
-A standalone, open-source chess app for Android — play offline against Stockfish 19, analyze your games, and explore openings. No account, no tracking; offline-first — the only network access is the optional Lichess tablebase probe (certificate-pinned, on explicit user request; auto-disabled when offline). Now with **Chess960 (Fischer Random Chess)** support (v1.0.4).
+A standalone, open-source chess app for Android — play offline against Stockfish 19, analyze your games, and explore openings. No account, no tracking; offline-first — the only network access is the optional Lichess tablebase probe (certificate-pinned, on explicit user request; auto-disabled when offline). Now with **Chess960 (Fischer Random Chess)** support (v1.0.4). The optional tablebase lookup has **two network paths** (both limited to ≤7 pieces): a user-triggered manual query, and an automatic AI-move probe at **AI level 7** when the position has ≤7 pieces. Other levels and larger positions never query it automatically (a manual query remains available). A cache hit issues no request, and repeated failures arm a 60 s offline flag. Certificate pinning via `network_security_config.xml` is enforced in **release builds on API 24+ only, until the pins expire on 2028-12-31**; API 23 falls back to the system trust store, and **debug builds bypass the pin-set** via `<debug-overrides>` (system + user CAs, `overridePins` defaults to true).
 
 "Regalia" is used solely as a project name for this open-source chess app. No trademark rights are claimed. Anyone is free to fork and rename their own version.
 
@@ -13,7 +15,9 @@ A standalone, open-source chess app for Android — play offline against Stockfi
   <img src="assets/screenshot.jpg" alt="Regalia gameplay screenshot" width="280">
 </p>
 
-Portrait mode — evaluation bar, move history, AI opponent display with ponder info, and Control heatmap. See the user manual (`Manual/Regalia-v1.2.4-manual-{zh,en}.html`) for wireframe diagrams of every screen.
+> `assets/screenshot.png` is a **byte-identical copy** of `assets/screenshot.jpg` kept as a compatibility filename; despite the `.png` extension its bytes are JPEG. `assets/README.license` documents this. `.github/assets/` holds the same screenshot for `.github/README.md`.
+
+Portrait mode — evaluation bar, move history, AI opponent display with ponder info, and Control heatmap. See the user manual (`Manual/Regalia-v1.2.4-manual-{zh,en}.html`) for current v1.2.4 figures of every documented screen. Those figures are rendered from a desktop Chromium DOM, not from an Android WebView, and are therefore not WebView verification evidence.
 
 **Control Heatmap** — Tap the 🌗/🌈 button on the toolbar to toggle the control heatmap. Each square is dynamically colored by HSL to indicate which side controls it: blue-purple = your control, red = opponent's control, purple = contested. Hovering a square shows SVG arrows from each controlling piece to that square (warm gold for your pieces, cool silver-blue for opponent's). The info card below the board shows per-piece control contributions with position labels.
 
@@ -26,13 +30,14 @@ Portrait mode — evaluation bar, move history, AI opponent display with ponder 
 - **Standardized PGN** (v1.0.4 NEW) — import/export follows the 1994 PGN spec strictly: Seven-Tag Roster always emitted, `[%eval]` / `[%clk]` / `[%emt]` annotations embedded, Result terminator enforced, tolerant parser auto-corrects malformed input
 - **NAG &amp; Visual Annotations** (v1.0.4 NEW) — NAG ($1-$19) support; automatic selection &amp; caching of `[%csl ...]` (square highlights) and `[%cal ...]` (arrows) per move: Square highlights — Blue=player net-control strong squares, Red=AI net-control strong squares, Yellow=high total-control squares, Green=neutral center squares; Arrows — Blue=multi-threat (one piece threatens 2+ enemy pieces), Red=check path, Yellow=queen-threat path, Green=escape squares
 - **Time-Control Chess** (v1.0.4 NEW) — Sudden Death / Fischer Increment / Bronstein Delay / US Delay modes; live clock display with low-time warning; auto-emits `[TimeControl "..."]` header and `[%clk HH:MM:SS]` per-move annotations; for untimed games, emits `[%emt HH:MM:SS]` (elapsed move time); flag-fall follows FIDE 6.9 — if the winner lacks mating material (incl. K+B+B same-color, KNN since round-40) the game is drawn
-- **Stats-page background heatmap** — the statistics page (stats.html) computes the full-game control heatmap in a page-inline Web Worker (Blob-URL, taskId-dispatched Promise API, sync fallback when Worker is unavailable); PGN import uses the "toast + paint-yield + synchronous import" path since v1.0.8 PHASE 49 (the standalone `worker-pool.js` module introduced in v1.0.4 was removed as zero-caller dead code in round-56)
-- **8 Difficulty Levels** — from beginner (800 ELO) to maximum strength (2800+ ELO), plus Skill Level mode
-- **PGN Import** — paste PGN from clipboard, or select a PGN file from your device
-- **Review Mode** — full game replay with evaluation trend chart, move-by-move analysis, move classification (brilliant/good/blunder), and engine evaluation cache
+- **Stats-page background heatmap** — the statistics page (stats.html) computes the full-game control heatmap in a page-inline Web Worker (Blob-URL, taskId-dispatched Promise API, sync fallback when Worker is unavailable); PGN import uses a generation-owned asynchronous pipeline: small inputs retain the paint-yield path, eligible large inputs use a dedicated Worker when available, cancellation or replacement by a newer import ends the current import, and only a timeout or Worker failure returns to the safe synchronous fallback (v1.2.4 round-114)
+- **8 Difficulty Levels** — presets 1–6 map to UCI_Elo 1320/1694/2068/2442/2816/3190, level 7 is unlimited strength (stored Skill Level, 20 = full strength) and level 8 is a manual Elo profile, plus Skill Level mode
+- **PGN Import** — paste PGN from clipboard, or select a PGN file from your device; nested variations are expanded under bounded budgets (depth 1000, 20,000 copied tokens, 200,000 characters; round-192). Over-budget input keeps the complete main line and shows a five-second bilingual notice that variations were omitted.
+- **Review Mode** — full game replay with evaluation trend chart, move-by-move analysis, move classification (brilliant/good/blunder), and engine evaluation cache. Scores, ordinary per-move deltas and the trend chart are White-POV (positive = White, negative = Black); emoji/text advantage reports remain player-POV; mate labels use `#+` / `#-`
+- **Player Evaluation summary (round-188)** — the Statistics page shows a bilingual “Player Evaluation” block for the selected position. The numeric score and mate label stay White-POV, while the emoji and advantage wording follow the player’s colour; the same `evaluation-report.js` model is shared with the main page.
 - **MultiPV Analysis** — 1–8 lines of analysis simultaneously
 - **ECO Opening Classification** — 500+ standard openings with search, category filtering, and book move recommendations
-- **Syzygy Endgame Tablebases** — 7-piece endgame lookup via Lichess Tablebase API (requires network; auto-disables when offline)
+- **Syzygy Endgame Tablebases** — 7-piece endgame lookup via the Lichess Tablebase API, **user-triggered or automatically probed at AI level 7** (both only when the position has ≤7 pieces; requires network; auto-disables after repeated failures and recovers after 60 s; cached positions make no request). Recommendations now respect the top-level WDL perspective (round-188): a winning position only selects child losses, a draw only child draws, and a losing position prolongs resistance; DTZ is a secondary ordering. Certificate pinning is enforced in **release builds on API 24+** while the pins are unexpired (expiration 2028-12-31); API 23 uses the system trust store only, and debug builds bypass the pin-set via `<debug-overrides>`.
 - **Position Setup** — custom board editing with FEN copy/import
 - **Ponder Mode** — engine thinks on opponent's time for stronger play
 - **WDL Display** — Win/Draw/Loss probability shown alongside evaluation
@@ -56,12 +61,19 @@ Download the latest APK from [GitHub Releases](https://github.com/YDW99/Regalia/
 > - **Signing certificate changed in v1.2.3 round-21** (the release signing
 >   key had to be regenerated; the certificate fingerprint differs from
 >   earlier builds). Android refuses an in-place upgrade across signing
->   certificates — **uninstall any older build first**, then install.
+>   certificates. **If — and only if — the installer reports a signature
+>   mismatch**, uninstall the older build first and then install this one.
+>   Uninstalling is not part of a normal upgrade: it **deletes the app's
+>   local data**, i.e. the saved games, the PGN cache and the settings, so
+>   export what you need (PGN / settings file) **before** you uninstall.
 > - **ABI:** arm64-v8a is the only supported ABI
 >   (`abiFilters 'arm64-v8a'` in `build.gradle`).
 > - **Compatibility:** targets Android 15 (API 35); Xiaomi HyperOS 3
->   compatibility verified statically (SDK / arm64-v8a ABI / 16 KB page-aligned
->   native libs / non-debuggable release). APKs are v1+v2+v3 signed.
+>   compatibility verified statically (SDK / arm64-v8a ABI / non-debuggable
+>   release). 16 KB-page devices are NOT supported: the pinned official
+>   `libstockfish.so` (Stockfish sf_19) has two `PT_LOAD` segments that are not
+>   16 KB-congruent, so the engine cannot be mapped on a 16 KB-page device. The
+>   project is therefore not published on Google Play. APKs are v1+v2+v3 signed.
 
 ## Requirements
 
@@ -80,10 +92,12 @@ Bilingual, self-contained HTML manuals (open in any browser):
 
 ### Prerequisites
 
-- JDK 21 (e.g. Temurin JDK 21.0.5+11) — provides `javac`
-- Android SDK with API 35 (Android 15), Build-Tools 34.0.0, NDK 27.2.12479018, CMake 3.31.6
+- JDK 17 (e.g. Temurin JDK 17.0.x) — provides `javac`  <!-- round-100: aligned with gradle.properties:16 and build.gradle:294-295 (VERSION_17); the old JDK 21 note was stale -->
+- Android SDK with API 35 (Android 15), Build-Tools 35.0.0, NDK 27.2.12479018, CMake 3.31.6  <!-- round-100: Build-Tools 35.0.0, matching BUILDING.md:102/1399 and verifier v11|v13 verify-apk.py -->
 - Gradle 8.11.1 (wrapper included)
 - Stockfish 19 engine binary for arm64-v8a (universal build)
+
+> **Debug builds**: no development keystore is required. round-113 (B-03) removed the explicit debug signingConfig, so AGP generates and uses its standard `~/.android/debug.keystore` on a clean clone or CI host; `.gitignore` still ignores `*.keystore`. CI runs `assembleDebug` and verifies the produced APK (including the debug keystore it actually used), so a signing problem is visible there too. Do NOT add a development keystore to the repository.
 
 ### Build Steps
 
@@ -116,70 +130,94 @@ see [BUILDING.md](BUILDING.md).
 
 ```
 Regalia/
-├── .github/                    # GitHub CI workflows (12) + dependabot.yml (round-56 NEW) + issue/PR templates + README.license
+├── .github/                    # GitHub CI workflows (13) + dependabot.yml (round-56 NEW) + issue/PR templates + README.md + assets/ + README.license
+│   ├── workflows/              # 13 workflow definitions (android-ci, codeql, greetings, issue-auto-label, kimi-review, mobsf, pmd, publish-wiki, release-helper, semgrep, stale, summary, unzip-folder-optimized)
+│   ├── ISSUE_TEMPLATE/         # bug_report.yml + feature_request.yml
+│   ├── PULL_REQUEST_TEMPLATE-en.md / PULL_REQUEST_TEMPLATE-zh.md
+│   ├── dependabot.yml          # Dependency-update schedule
+│   ├── README.md               # Path-adapted copy of the root README.md (root-relative links gain "../")
+│   ├── assets/                 # screenshot.jpg (copy of assets/screenshot.jpg) + README.license
+│   └── README.license
 ├── .gitignore                  # Git ignore rules (round-56 NEW: signing material / local.properties / build outputs / .gradle-dumps; version.properties is intentionally NOT ignored)
+├── .kimi-review.yml           # Kimi Code Review file-scope config (exclude list + ignore rules; the workflow still sends the excluded files' text to Moonshot — see PRIVACY.md)
 ├── src/main/
 │   ├── assets/
 │   │   ├── chess.src/          # Source files (JS + CSS + HTML template)
-│   │   │   ├── game-logic.js   # Chess rules, move generation, i18n, castling detection, move animation
+│   │   │   ├── position-notation.js # Shared strict FEN/X-FEN parser (round-188; both pages)
+│   │   │   ├── evaluation-report.js # Shared White-POV/Player-POV evaluation report (round-188)
+│   │   │   ├── game-logic.js   # Chess rules, move generation, i18n, castling detection, move animation (round-86: live clock/ordering/draw claims; round-192: omitted-variations Toast)
 │   │   │   ├── chess960.js     # Chess960 SP-ID, Shredder-FEN, 960 castling rules (v1.0.4 NEW)
 │   │   │   ├── pgn-standard.js # Standardized PGN encoder/decoder, NAG, [%csl]/[%cal], TimeControl (v1.0.4 NEW)
 │   │   │   ├── state-store.js  # Global state store (Redux-like, v1.2.0 Phase 75 NEW)
-│   │   │   ├── ai-bridge.js    # Engine communication, eval display, PGN export, FEN sanitization, theme detection
-│   │   │   ├── tablebase.js    # Lichess Syzygy tablebase queries + PGN import
+│   │   │   ├── ai-bridge.js    # Engine communication, eval display, PGN export, FEN sanitization, theme detection (round-86: MultiPV primary-line PV, single variation de-duplication point, draw_agreement wiring)
+│   │   │   ├── tablebase.js    # Lichess Syzygy tablebase queries + PGN import (round-86: multi-game notice; round-192: bounded iterative RAV expansion)
 │   │   │   ├── eco-data.js     # ECO opening classification data
 │   │   │   ├── ui-gameflow.js  # Game start + game-clock subsystem (v1.2.3 round-17 God-Class split NEW)
 │   │   │   ├── ui-interactions.js # Click handling, move execution, toolbar, setup, dialogs, back-press (v1.2.3 round-17 NEW)
 │   │   │   ├── ui.js           # Core rendering, review mode, ChessAudioEngine, eval bar (round-24 God Function split: 10 helpers extracted; round-30 _updateCtrlInfoPanel optimized + dead lastRenderRequest removed; round-36 posDesc→evalBucket dedup, ~7,100 lines)
 │   │   │   ├── index.html.tpl  # CSS template (theme variables, responsive layout, animation keyframes)
 │   │   │   └── README.license  # Per-file license classification for this directory
-│   │   ├── chess.html          # Built output (combined JS+CSS+HTML)
-│   │   ├── stats.html          # Statistics page (📊统计) — fullscreen WebView
+│   │   ├── chess.html          # Built output (combined JS+CSS+HTML); round-192: 34,545 LF / 2,116,312 B / SHA-256 f022ddb1…
+│   │   ├── stats.html          # Generated Statistics page (📊统计) built from stats.html.tpl + shared modules (round-188/191: player evaluation, strict shared FEN/X-FEN, linear variation fallback; round-192 unchanged)
+│   │   ├── stats.html.tpl      # Statistics-page source template (round-188; injected with position-notation.js/evaluation-report.js at build time)
 │   │   ├── AGPLv3_Logo.svg     # AGPL logo for About page
 │   │   ├── GPLv3_Logo.svg      # GPL logo for 💾HTML export dialog
 │   │   └── README.license      # Per-file license classification for this directory
-│   ├── java/com/Regalia/
-│   │   ├── MainActivity.java   # WebView host, immersive mode, lifecycle, SAF file pickers
-│   │   ├── StockfishNative.java # Engine Facade: @JavascriptInterface methods, delegates to managers (v1.2.0 refactored)
-│   │   ├── EngineProcessManager.java # makeExecutable chmod helper (v1.2.0 Phase 73 NEW; v1.2.1 round-4 slimmed to 111 lines; round-9 ChmodProvider interface slimmed to 1 method, 118 lines; round-44 hardening, 171 lines)
-│   │   ├── JsBridgeGateway.java      # Sandbox path validation & UCI whitelist (v1.2.0 Phase 73 NEW)
-│   │   ├── PgnCacheManager.java      # PGN cache CRUD (v1.2.0 Phase 73 NEW)
-│   │   ├── AtomicFileStore.java      # Shared atomic UTF-8 file writer: unique tmp → write → fsync → Os.rename (v1.2.3 round-77 NEW)
-│   │   ├── EngineHealthMonitor.java  # Engine response-time + recovery-count state holder (v1.2.0 Phase 73 NEW; v1.2.1 slimmed to 85 lines; round-32 SystemClock.elapsedRealtime for monotonic timestamps, 97 lines; round-44 recovery-count moved into task execution (A8), 126 lines)
-│   │   ├── FileIoHelper.java         # File I/O operations (v1.2.0 Phase 73+ NEW)
-│   │   ├── PermissionHelper.java     # Runtime permission checks (v1.2.0 Phase 73+ NEW)
-│   │   ├── SafPickerHelper.java      # SAF file picker: export/import settings & PGN (v1.2.0 Phase 73+ NEW)
-│   │   ├── EngineSettingsHelper.java # Engine settings query/export/import (v1.2.0 Phase 73+ NEW)
-│   │   ├── EngineConfigHelper.java   # Engine config: setAutoConfig/detectHardware/configure/setGameDifficulty (v1.2.0 Phase 81 NEW)
-│   │   ├── StatsActivity.java  # Fullscreen WebView for 📊统计 statistics page
-│   │   ├── ChessWebViewClient.java # Page load handler, render-process crash recovery
-│   │   ├── EngineService.java  # Foreground service for engine stability
-│   │   ├── ChessApp.java       # Application class, crash protection
-│   │   ├── HapticManager.java  # Haptic feedback (@JavascriptInterface delegate, vibration waveform API; v1.2.3 round-17 NEW; round-23 PWLE reflection removed → public createWaveform API; round-30 isHapticEnabled 5s setting cache; round-31 SystemClock.elapsedRealtime for cache TTL, 523 lines; round-44 VibratorManager API31+ (D8) + single-Runnable reuse (D11), 546 lines)
-│   │   ├── StabilizationHelper.java # Sensor-fusion board anti-shake (v1.0.5 NEW; round-31 SystemClock.elapsedRealtime for 16ms JS-callback throttle, 386 lines; round-44 Math.exp(-dt/tau) decay (D4) + 33ms throttle/bwrap cache (D12), 430 lines)
-│   │   ├── TlsSecurityHelper.java # TLS 1.2+ enforcement for tablebase API
-│   │   ├── RootDetector.java   # Informational root detection (About dialog)
-│   │   └── README.license      # Per-file license classification for this directory
+│   ├── java/
+│   │   ├── .mobsf              # MobSF scan exemption config — comment-only, carries NO active directives
+│   │   └── com/Regalia/
+│   │       ├── MainActivity.java   # WebView host, immersive mode, lifecycle, SAF file pickers; round-185 Base64/TextDecoder statistics PGN transport; round-186 WebViewHardening.apply()
+│   │       ├── StockfishNative.java # Engine Facade: @JavascriptInterface methods, delegates to managers (v1.2.0 refactored)
+│   │       ├── EngineProcessManager.java # makeExecutable chmod helper (v1.2.0 Phase 73 NEW; v1.2.1 round-4 slimmed to 111 lines; round-9 ChmodProvider interface slimmed to 1 method, 118 lines; round-44 hardening, 171 lines)
+│   │       ├── JsBridgeGateway.java      # Sandbox path validation & UCI whitelist (v1.2.0 Phase 73 NEW)
+│   │       ├── PgnCacheManager.java      # PGN cache CRUD (v1.2.0 Phase 73 NEW); round-183 two-phase publish, round-185 canonical `cacheFile` containment; round-186 cached `canonicalCacheDir`
+│   │       ├── AtomicFileStore.java      # Shared atomic UTF-8 file writer: unique tmp → write → fsync → Os.rename (v1.2.3 round-77 NEW); round-183 PreparedWrite, round-185 reused encoder/buffer + canonical targets
+│   │       ├── EngineHealthMonitor.java  # Engine response-time + recovery-count state holder (v1.2.0 Phase 73 NEW; v1.2.1 slimmed to 85 lines; round-32 SystemClock.elapsedRealtime for monotonic timestamps, 97 lines; round-44 recovery-count moved into task execution (A8), 126 lines)
+│   │       ├── FileIoHelper.java         # File I/O operations (v1.2.0 Phase 73+ NEW); round-184 log redaction, round-185 canonicalTarget path resolution, round-186 redactPathForLog + canonical MediaStore listFiles
+│   │       ├── PermissionHelper.java     # Runtime permission checks (v1.2.0 Phase 73+ NEW)
+│   │       ├── SafPickerHelper.java      # SAF file picker: export/import settings & PGN (v1.2.0 Phase 73+ NEW)
+│   │       ├── EngineSettingsHelper.java # Engine settings query/export/import (v1.2.0 Phase 73+ NEW)
+│   │       ├── EngineConfigHelper.java   # Engine config: setAutoConfig/detectHardware/configure/setGameDifficulty (v1.2.0 Phase 81 NEW); round-186 forceFullStrength mirror invalidation + difficulty acknowledgements
+│   │       ├── StatsActivity.java  # WebView host for 📊统计 statistics page (non-Fullscreen theme since round-188); round-186 delegates WebView hardening to WebViewHardening.apply()
+│   │       ├── ChessWebViewClient.java # Page load handler, render-process crash recovery
+│   │       ├── EngineService.java  # Foreground service for engine stability
+│   │       ├── ChessApp.java       # Application class, crash protection
+│   │       ├── HapticManager.java  # Haptic feedback (@JavascriptInterface delegate, vibration waveform API; v1.2.3 round-17 NEW; round-23 PWLE reflection removed → public createWaveform API; round-30 isHapticEnabled 5s setting cache; round-31 SystemClock.elapsedRealtime for cache TTL, 523 lines; round-44 VibratorManager API31+ (D8) + single-Runnable reuse (D11), 546 lines)
+│   │       ├── StabilizationHelper.java # Sensor-fusion board anti-shake (v1.0.5 NEW; round-31 SystemClock.elapsedRealtime for 16ms JS-callback throttle, 386 lines; round-44 Math.exp(-dt/tau) decay (D4) + 33ms throttle/bwrap cache (D12), 430 lines)
+│   │       ├── TlsSecurityHelper.java # TLS 1.2+ enforcement for tablebase API
+│   │       ├── RootDetector.java   # Informational root detection (About dialog)
+│   │       ├── WebViewHardening.java # Round-186 shared pkg-private WebView hardening (Safe Browsing, textZoom, force-dark reflection fallback, logs)
+│   │       └── README.license      # Per-file license classification for this directory
 │   ├── cpp/
-│   │   ├── engine_jni.cpp      # JNI native chmod/renice (from DroidFish)
+│   │   ├── engine_jni.cpp      # JNI native chmod (from DroidFish); nativeRenice was removed in round-48 — this file now exports exactly ONE symbol, nativeChmod
 │   │   ├── CMakeLists.txt
 │   │   └── README.license      # Per-file license classification for this directory
 │   ├── res/
 │   │   ├── values/strings.xml  # License header only — app_name is injected by build.gradle resValue (round-44 F4)
-│   │   ├── xml/network_security_config.xml  # TLS + certificate pinning for tablebase API
+│   │   ├── xml/network_security_config.xml  # TLS + certificate pinning for tablebase API (API 24+; API 23 system trust store only)
 │   │   ├── mipmap-{m,h,xh,xxh,xxxh}dpi/     # Launcher icons (ic_launcher, ic_launcher_round, ic_launcher_foreground)
 │   │   └── README.license      # Per-file license classification for this directory
 │   ├── AndroidManifest.xml
 │   ├── README.license          # Per-file license classification for src/main/
-│   └── jniLibs/arm64-v8a/      # (build-time) libstockfish.so + libc++_shared.so — Stockfish 19
-                                #   engine binary + NDK C++ runtime; NOT in source tarball;
-                                #   download separately and place here (see BUILDING.md).
-                                #   Excluded from source distribution to keep the tarball
-                                #   small and avoid redistributing the ~100MB engine binary
-                                #   with the source.
+│   └── jniLibs/arm64-v8a/      # (build-time) the source tree carries ONLY:
+                                #   libstockfish.so    — Stockfish 19 engine binary (~100 MB,
+                                #                      fetched separately; see BUILDING.md)
+                                # The APK's native payload is EXACTLY THREE libraries:
+                                #   libstockfish.so     — the engine above (the only one
+                                #                      present in the source tree)
+                                #   libengine_bridge.so — NDK-built JNI shim from
+                                #                      engine_jni.cpp (chmod only) — a BUILD
+                                #                      OUTPUT, never committed
+                                #   libc++_shared.so   — NDK C++ runtime — a BUILD
+                                #                      OUTPUT, never committed
+                                #   NOT in the source tarball: the engine is downloaded
+                                #   separately so the backup stays small and does not
+                                #   redistribute the ~100 MB binary.
 ├── Manual/                     # User manuals (HTML, self-contained)
-│   ├── Regalia-v1.2.4-manual-zh.html  # Chinese user manual (current v1.2.4)
-│   ├── Regalia-v1.2.4-manual-en.html  # English user manual (current v1.2.4)
+│   ├── Regalia-v1.2.4-manual-zh.html  # Chinese user manual (current v1.2.4; 32 DOM figures incl. round-192 Toast)
+│   ├── Regalia-v1.2.4-manual-en.html  # English user manual (current v1.2.4; 32 DOM figures incl. round-192 Toast)
+│   ├── Regalia-v1.2.3-manual-zh.html  # Chinese user manual (previous version, kept)
+│   ├── Regalia-v1.2.3-manual-en.html  # English user manual (previous version, kept)
 │   └── README.license          # Manual license classification
 ├── assets/                     # README assets (not packaged into APK)
 │   ├── screenshot.jpg          # Gameplay screenshot (referenced by README.md)
@@ -207,7 +245,75 @@ Regalia/
 │   ├── v4/ … v10/              # Historical acceptance verifiers (append-only; v9 verify-apk superseded by v13)
 │   ├── v11/                    # Authoritative source gate since round-72: fixed baseline, recursive archive scan, full manifest, negative + integration tests
 │   ├── v13/                    # Round-77+ gate: atomic writes, NDK/engine identity, license pin, APK + source-zip direct verification
+│   │   ├── acceptance.md / archive_scan.py / archive-scan-lzma-test.py / atomic-file-store-test.py / build-concurrency.py  # Acceptance notes, archive scanning and atomic-write/concurrency harnesses
+│   │   ├── bundle-harness.js / deep-clone-warning-test.js / draw-claim-scope-test.js / ep-repetition-test.js / eval-persistence-test.js  # Bundle and rule/persistence regressions
+│   │   ├── forbidden-suffix-test.py / integration-tests.py / ndk-check.py / perft-test.js / pgn-clock-nag-test.js  # Source/NDK/integration and chess/PGN regressions
+│   │   ├── multipv-display-test.js / o04-pgn-worker-test.js / o07-recovery-prompt-test.js / rav-dedup-test.js / rav-flatten-diff.js  # Engine display, worker, recovery and RAV regressions
+│   │   ├── source-checks.py / source-gate.py / source_archive.py / stage-engine.py / syntax-checks.py / verify-apk.py  # Source gates, archive pins, engine staging, syntax and APK verification
+│   │   ├── wiki-facts.py / wiki-ledger.py / wiki-links.py  # Wiki fact recomputation, ledger pin and link checks
+│   │   ├── round112-run-all.py / round112-caps-test.py / round112-engine-error-test.py / round112-export-cleanup-test.py / round112-o03-ab-diff-test.py  # Round-112 aggregate, caps, engine error, export cleanup, fixed-baseline A/B
+│   │   ├── round112-o03-batch-test.py / round112_o03_harness.py / round112-pgn-rename-test.py / round112-progress-benchmark.py / round112-progress-snapshot-test.py / round112-saf-i18n-test.py  # Round-112 batch/PGN/SAF/performance harnesses
+│   │   ├── round113-eval-contract-test.js / round113-workflow-contract-test.js  # 58 evaluation + 26 workflow/documentation contracts
+│   │   ├── round166-saf-read-generation-test.py # SAF PGN read generation receipts (round-166; run by round112 battery)
+│   │   ├── round176-fix-contract-test.js # Round-176 bundle/stats/Java log-redaction contracts (46 assertions)
+│   │   ├── round179-fix-contract-test.js # Round-179 sandbox/write-gate, import/PGN escaping, stats receipt and concurrency contracts (23 assertions)
+│   │   ├── round181-fix-contract-test.js # Round-181 quality contracts (64 assertions: a11y/stats/engine/AI/Java)
+│   │   ├── round180-a11y-contract-test.js # Round-180 WCAG 2.1 AA static/behavior contracts (125 assertions)
+│   │   ├── round180-a11y-chromium.py # Round-180 local Playwright/Chromium + axe matrix, layout and keyboard E2E (manual; axe not vendored)
+│   │   ├── round182-a11y-contrast-test.js # Round-182 visible high-contrast switch contracts (53 assertions incl. round-186 Toast + ◒/header geometry contracts)
+│   │   ├── round183-pgn-two-phase-test.py # Round-183 two-phase PGN publish contracts + host-Java harness
+│   │   ├── round184-fix-contract-test.js # Round-184 stability/concurrency/redaction contracts (42 assertions)
+│   │   ├── round185-fix-contract-test.js # Round-185 chess rules, atomic writer, canonical paths, Base64 transport, contrast Toast and docs contracts (38 assertions)
+│   │   ├── round186-fix-contract-test.js # Round-186 F-01/F-02/M-1/UI-1/UI-2/P3-1..4 contracts (34 assertions; includes real javac/JVM probes)
+│   │   ├── round186-pgn-linear-test.js # Round-186/186b PGN linear scaling/differential checks for _pgnGameResult and _slicePGNAtMove (26 assertions)
+│   │   ├── round187-xfen-castling-test.js # Round-187/189 X-FEN Chess960 castling rights in the main and stats parsers (31 assertions: all 960 starts, designated inner rooks, symmetric cases, real O-O/O-O-O PGNs)
+│   │   ├── round188-tablebase-wdl-test.js # Round-188 Tablebase top-level vs child WDL buckets, DTZ ordering and real Lichess fixtures (12 assertions)
+│   │   ├── round188-position-notation-test.js # Round-188/191 shared strict FEN/X-FEN, F-02 side selection, boundary negatives and main/stats parity (22 assertions)
+│   │   ├── round188-evaluation-pov-test.js # Round-188/191 White-POV numbers and Player-POV report matrix, nine-bucket thresholds and Statistics summary (16 assertions)
+│   │   ├── round188-stats-variation-linear-test.js # Round-188 stats variation/mainline unknown digit-run linearisation (4 assertions)
+│   │   ├── round188-fix-contract-test.js # Round-188/189 StatsActivity theme, FEN-derived Chess960, wiki isolation, trusted builder and cancelled-read interrupt contracts (22 assertions)
+│   │   ├── round188-tablebase-fixtures.json # Saved real Lichess tablebase responses used by the offline round-188 WDL test
+│   │   ├── round192-rav-budget-test.js # Round-192 V-01 bounded RAV expansion (74 assertions: depth/copy/char budgets, legal parity, Worker parity, bilingual notice, failure/multi-game priority)
+│   │   ├── run-and-log.sh # Manual verifier runner/log helper (archived; not referenced by a workflow, still a required archive file)
+│   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 28 scripts / 1415 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192 contracts)
+│   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
+│   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
+│   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
+│   │   ├── round114-game-runtime-contract-test.js # Setup clocks, repetition and stale-selection runtime contracts
+│   │   ├── round114-heatmap-contract-test.js # Statistics heatmap Worker lifecycle contracts
+│   │   ├── round114-init-recovery-test.py # Java-host initialization/recovery and BACK generation contracts
+│   │   ├── round114-modal-contract-test.js # Dialog ownership, focus/theme and layered BACK contracts
+│   │   ├── round114-notification-contract-test.js # Engine notification coalescing and retryable delivery
+│   │   ├── round114-pgn-worker-lifecycle-test.js # PGN Worker cancel/timeout/error/re-import and cleanup
+│   │   ├── round114-recovery-v2-contract-test.js # Recovery schema v2, legacy fallback and clock rebase
+│   │   ├── round114-stats-tactics-contract-test.js # Statistics tactics and local export feedback contracts
+│   │   ├── round114-ui-feedback-contract-test.js # Bilingual picker/export/copy/engine feedback contracts
+│   │   ├── round115-run-all.py # Fail-closed aggregate: 5 host-Java scripts / 199 PASS assertions
+│   │   ├── round115-fileio-null-test.py # writeTextFile unusable-path contract (P2-22)
+│   │   ├── round115-failed-engine-reset-test.py # Failed-handshake runtime reset (P2-13)
+│   │   ├── round115-batch-lifecycle-test.py # Batch ownership, option epoch and teardown (P1-9/P2-11/P2-7)
+│   │   ├── round115-engine-teardown-test.py # MultiPV release, shutdown order, restart lock (P2-14/P2-10/P2-9)
+│   │   ├── round115-persistence-test.py # Flush-only ref, rename fsync, residue sweep (P1-14/P2-38/P2-39)
+│   │   ├── round116-run-all.py # Fail-closed aggregate: 3 scripts / 37 PASS assertions
+│   │   ├── round116-perf-contract-test.js # P2-27/28/33/34/36 performance contracts
+│   │   ├── round116-java-stream-test.py # P2-32 streaming eval-cache write and byte cap
+│   │   └── round116-verifier-manifest-test.py # live/manual/archived manifest gate
+│   ├── LIVE-MANIFEST.md         # live / manual / archived / intentionally-failing classification
 │   └── runs/                   # Timestamped run artifacts (append-only logs + RESULT.md)
+├── docs/                       # Round deliverables + reviewer setup + project wiki source
+│   ├── kimi-code-reviewer-setup.md        # Kimi Code Review operator guide (setup, secrets, opt-out, §1-§8)
+│   ├── kimi-code-reviewer-app-manifest.json # Android app manifest for the Kimi reviewer app
+│   ├── kimi-code-reviewer-app.env.example   # Env template for the Kimi reviewer app
+│   ├── round96-ROB-01-design-review.md / round96-W5-r67-bench.md / round98-sonarcloud-triage.md
+│   ├── wiki/                     # 19 pages + README.license; published by publish-wiki.yml
+│   │   ├── Home.md / Installation.md / Building.md / Manual-Index.md / Releases.md
+│   │   ├── Architecture.md / Code-Map.md / Engine-Integration.md / Verification.md
+│   │   ├── Security-Posture.md / Known-Issues.md / Accessibility.md / Troubleshooting.md / License.md
+│   │   ├── Glossary.md / Contributing.md
+│   │   ├── _Sidebar.md / _Footer.md / _Page-Template.md
+│   │   └── README.license
+│   └── README.license
 ├── NOTICE                      # Third-party component notices (round-56 rewrite as a true notices document; the former English dev-log content is archived verbatim in worklog.md)
 ├── NOTICE-DroidFish            # Original DroidFish notice
 ├── NOTICE-gradle               # Gradle notice (Apache v2.0)
@@ -219,15 +325,15 @@ Regalia/
 ├── LICENSE&NOTICE.zip          # Combined license/notice archive (maintainer-updated; never auto-reverted)
 ├── PRIVACY.md                  # Privacy policy
 ├── BUILDING.md                 # Build instructions
-├── PATCH-NOTES.md              # Delivery/patch notes (newest round first)
+├── PATCH-NOTES.md              # Delivery/patch notes (append-only; current-status index at the top, latest detailed entries at the end)
 ├── UBIQUITOUS_LANGUAGE.md      # Domain terminology glossary (English) — 80+ chess/engine/PGN/UI terms
 ├── Regalia-bug-hunting-methodology.md # Hidden-bug discovery & repair methodology
 ├── About_v18.x.x_.md           # Historical v18.x.x versioning note
-├── build.gradle                # Gradle build config (reads version.properties at project root, then ../version.properties fallback; release fails fast when missing; versionCode=max(VERSION_BUILD, major*10000+minor*100+patch)=10204, v1/v2/v3 signing, NDK 27.2, cmake 3.31.6+)
+├── build.gradle                # Gradle build config (reads version.properties at the PROJECT ROOT only; release fails fast when it is missing or incomplete; versionCode=max(VERSION_BUILD, major*10000+minor*100+patch)=10204, v1/v2/v3 signing, NDK 27.2, cmake 3.31.6+)
 ├── settings.gradle             # Gradle settings (plugin/repo config)
-├── gradle.properties           # Gradle properties (JDK 21, Xmx4096m; heap dumps → .gradle-dumps/, round-56)
+├── gradle.properties           # Gradle properties (JDK 17, Xmx4096m; heap dumps → .gradle-dumps/, round-56)
 ├── version.properties          # Version single-source-of-truth (round-56 NEW, committed: 1/2/4/124 → versionCode 10204; no secrets)
-├── build-chess.py              # Python build script (merges JS modules → chess.html)
+├── build-chess.py              # Python build script (merges JS modules → chess.html; injects shared modules → stats.html; trusted-root seam round-188)
 ├── proguard-rules.pro          # ProGuard/R8 rules (JS bridge keep, JNI keep, log stripping)
 ├── lint.xml                    # Lint severity config (security=error, i18n/icon=ignore)
 ├── lint-baseline.xml           # Lint baseline (accepted historical findings)
@@ -252,10 +358,18 @@ See [CONTRIBUTING-zh.md](CONTRIBUTING-zh.md) (中文) and
 ## Privacy
 
 Regalia collects no personal data and ships no advertising or analytics
-SDKs. It works fully offline; the only network access is the optional
+SDKs. Its core features work offline; the only network access is the
 Lichess tablebase lookup (`tablebase.lichess.ovh`, positions with 7 or
-fewer pieces). See [PRIVACY.md](PRIVACY.md) for the full privacy policy
-(permissions table, network access, local data).
+fewer pieces): the explicit query button sends a request, and a query is
+also sent automatically before an AI move when the dispatch AI difficulty
+level is 7 — either the effective level is 7 (the Elo limit is switched
+off) or a just-selected level 7 is still awaiting its native settings
+callback — only once the native strength is already known (an unhydrated
+pending level 7 alone does not trigger the probe; a hydration reset followed
+by a failed read keeps the strength unknown) — and seven or fewer pieces are
+on the board on a cache miss. See
+[PRIVACY.md](PRIVACY.md) for the full privacy policy (permissions table,
+network access, local data).
 
 ## Licensing
 
@@ -346,7 +460,7 @@ The v1.2.4 line ships in two rounds. **Round-83** was the version-bump +
 documentation-sync release on top of v1.2.3 round-82 (VERSION_PATCH 3→4,
 VERSION_BUILD 123→124; versionCode = max(124, 10204) = 10204; app-side
 changes limited to version strings, engine/permissions/gameplay unchanged).
-**Round-84** (current) is the **R77/UP0 residual-defect fix round**: the
+**Round-84** is the **R77/UP0 residual-defect fix round**: the
 stale-bestmove request-identity invalidation (BUG-01/P0), executeMove
 turn/legality/promotion validation (BUG-02), heartbeat busy-guard (BUG-03),
 UTF-8 byte-accurate stats payload budget with a Java failure receipt
@@ -369,6 +483,40 @@ build output (PERF-03). chess.html rebuilt deterministically
 with the existing release certificate (v1+v2+v3). The v1.2.4 manual set,
 NOTICE AtomicFileStore listing and license ledgers from round-83 carry
 over unchanged.
+
+**Round-85** (PR #64 review) closed the remaining CodeRabbit/SonarCloud
+findings of the round-84 batch (the stale-eval `_evalLoading` latch, the
+MultiPV display waste, the eval-trend refresh, the stats-page import
+generation guard, and the round-85 verifier split).
+
+**Round-86** was the **FIDE draw-claim +
+PGN-variation round**: the 50-move rule and threefold repetition became
+*claimable* draws with a modal prompt (the clock is frozen and the AI is
+held while the player decides; the back gesture always means "continue"),
+the dead-position test moved ahead of the move counters, the live clock
+reaches the engine, the statistics page flattens nested RAVs into parallel
+ones (PGN §8.2.5), the variation de-duplication collapsed onto one key
+(the final RAV text) at the output boundary, the PGN cache gained a real
+LRU on an independent access-time map, the SAF import line cap rose to
+200,000, and the `verifier/` harness was wired into CI for the first time
+(`unzip-folder-optimized.yml` → `verifier_gate`).
+
+**Round-87** was the **review-response round** on top of round-86:
+the draw-claim state moved to module scope (the bare read in
+`_applyGameOver` threw `ReferenceError` and broke the board render), the
+clock is genuinely frozen while the prompt is open, declining the claim
+resumes the AI turn, the statistics-page tokenizer learned `;` comments and
+`!?` annotations, same-anchor RAVs no longer swallow a main-line comment,
+the PGN import caps are shared by every importer, the engine settings
+report a failed persistence, the storage runtime permission is no longer
+requested, the CI gate runs on the *candidate* tree (the checkout plus the
+uploaded zip) and the `gradlew` index mode is fixed before the commit, and
+the raw-LZMA archive scan no longer rejects a legal member without an
+end-of-stream marker.
+
+**Round-176** (current delivery, 2026-12-18) is the **round-176 repair round** on top of round-175: 13 JS/Java fixes (stale eval-callback settle, review eval-cache write token ordering, long-press touchend suppression, resign AI safety-timer cleanup, PGN import forged-move state history, stats worker rejection on crash/timeout, stats selectMove bounds, tablebase position-key re-check, `_withPGNSaveCheck` wrappers on start/exit/import paths, PGN export receipt early return, human name sanitization, bestmove ponder state cleanup, tablebase NaN eval guard) plus SEC-001/003/004 log redaction in StockfishNative/ChessWebViewClient/FileIoHelper; new `verifier/v13/round176-fix-contract-test.js` (23 checks); bundle rebuilt deterministically to 33,406 LF / 2,060,615 B / SHA-256 `8e359e7d9995f6ff8904957ba7e25b2afd44143fcd91d15781dcb80315ef9fa0`; details and validation counts are in the delivery banner at the top of this README.
+
+**Round-175** (2026-12-18) is the **upload-review P1 remediation round** on top of round-174: it closes 17 P1 findings across engine lifecycle, page-bridge handoff, game/clock state, PGN cache callbacks, gate integrity, test assertions and post-upload security-scan dispatch; details and validation counts are in the delivery banner at the top of this README. The deterministic bundle is 33,323 LF / 2,054,578 B / SHA-256 `a4d8aad292fd8e99a30bac63f547bbf8759a0c227038f12fcff7827de131aeb0`.
 
 **v1.2.3** (versionCode 10203)
 
@@ -3861,7 +4009,7 @@ Replaced `width:fit-content` (ignored in WebView flex containers) with `display:
 
 ### v1.0.8 Phase 46 (final review: sound-haptic decoupling + importPGNAsync success fix + redundancy cleanup, 2026.7.1)
 
-- Sound effects use independent `if` statements (Web Audio API allows overlap); haptics use mutually-exclusive `if/else if` chain (Android vibrator cancels). 
+- Sound effects use independent `if` statements (Web Audio API allows overlap); haptics use mutually-exclusive `if/else if` chain (Android vibrator cancels).
 - `importPGNAsync` success detection fixed: compare `gameState` reference (not `moveRecords.length`, since `importPGN` clears+repopulates).
 - `_exitSetupImpl` redundancy: removed castling-rights re-validation (already done by `exitSetup()`).
 
@@ -4234,3 +4382,15 @@ AGPL v3). The new `ChessAudioEngine` class is original code embedded in ui.js
 (GPL v3 per DroidFish derivation).
 
 </details>
+
+## Third-party AI code review (round-98 disclosure)
+
+This repository uses `howardpen9/kimi-code-reviewer` (pinned commit `460ade8b…`, upstream tag `v2`) on pull requests. When the review runs, the **PR title, description, diff and the full text of changed files** are sent to the Moonshot AI open platform (`files.exclude` in `.kimi-review.yml` only narrows which findings the reviewer reports — it is NOT a sending boundary; excluded files can still be transmitted) at `https://api.moonshot.cn/v1` using a pay-as-you-go `MOONSHOT_API_KEY` held as a GitHub encrypted Secret.
+
+- The Moonshot open-platform privacy policy states that personal information is stored within the People's Republic of China and is not transferred abroad without separate consent.
+- The open-platform service agreement grants the provider a free licence to use input/output content for model-service optimisation. A Chinese help-centre page states API data is not used for training; these two statements conflict, so the conservative (agreement-level) interpretation is assumed here.
+- Review is **advisory**: `fail_on: never` and `continue-on-error: true`. It is not a required status check. Fork PRs are skipped explicitly because they cannot receive repository secrets.
+- Contributors who do not want their changes processed by a third party can opt out by adding the `no-ai-review` label (maintainers) or by including the HTML comment `<!-- no-ai-review -->` in the PR description; the `review` job then skips that PR when the workflow is triggered (opened / synchronize / reopened / ready_for_review); a review already in progress is not cancelled. The workflow also appends an explicit "AI 生成内容声明" label to the generated PR review, check-run output and job summary; treat the AI output as advisory and verify it before relying on it. A workflow-level guard skips the review entirely when a changed path looks credential-bearing (`.env*`, `*.pem`, `*.key`, `*.keystore`, `*.jks`, `*.p12`, `*.pfx`, `id_rsa*`).
+- Do not include customer data, personal information, NDA-covered material or secrets in a PR. Enterprise/sensitive deployments should evaluate the provider's zero-data-retention option before enabling this workflow.
+
+See `docs/kimi-code-reviewer-setup.md` §8 for the verbatim official clauses, URLs and verification date.

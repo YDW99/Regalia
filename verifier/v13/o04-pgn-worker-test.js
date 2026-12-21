@@ -208,8 +208,12 @@ function stubUi(sandbox){
   return toasts;
 }
 
-/** A stable, order-sensitive rendering of any value (Map/Set/Array/Object). */
-function canon(v){
+/** A stable, order-sensitive rendering of any value (Map/Set/Array/Object).
+ *  v1.2.4 round-124 (B7/N03): the optional `skip` set omits object keys that
+ *  carry the repetition identity (posKey / posCount) so an A/B comparison
+ *  against the frozen pre-round-112 baseline can stay byte-exact everywhere
+ *  else. */
+function canon(v,skip){
   const seen=new Set();
   const walk=(x)=>{
     if(x===null)return 'null';
@@ -231,7 +235,7 @@ function canon(v){
     }else if(tag==='[object Set]'){
       out='{Set:['+Array.from(x.values()).map(walk).join(',')+']}';
     }else{
-      const keys=Object.keys(x).sort();
+      const keys=Object.keys(x).sort().filter(function(k){return !(skip&&skip.has(k));});
       out='{'+keys.map(k=>JSON.stringify(k)+':'+walk(x[k])).join(',')+'}';
     }
     seen.delete(x);
@@ -307,6 +311,31 @@ FIXTURES.push({name:'huge multi-game PGN',pgn:BIG_PGN});
 // ---------------------------------------------------------------------------
 const sandbox=loadBundle(null,true);
 stubUi(sandbox);
+// v1.2.4 round-124 (B7-07): the A/B comparison below SKIPS posKey/posCount, so
+//   the new identity contract needs its own fixture — an empty Map, or a Map
+//   still keyed by numeric hashes, would pass the field-type check, and the sync
+//   and worker paths share the replay logic, so their agreement cannot catch it.
+//   Placed BEFORE the baseline probe so it also runs without the fixed baseline.
+{
+  // round-167 (K80): _replayPGNText() hands back the SAME mutated state object for every
+  //   move, so sampling repMoves[].state proved nothing about the individual steps. The
+  //   review path in importPGN() pushes an independent cloneS() snapshot per move —
+  //   sample those: initial position, the position after 1. Nf3, and the final return.
+  sandbox.importPGN('1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 *');
+  const review=vm.runInContext(`(function(){
+    const hist=stateHistory.map(function(h){return h&&h.state;});
+    return {keys:hist.map(function(s){return s?s.posKey:null;}),
+      distinct:new Set(hist).size,
+      finalKey:gameState.posKey,
+      finalCount:gameState.posCount.get(gameState.posKey)};
+  })()`,sandbox);
+  const repKeys=review.keys||[];
+  const keysOk=repKeys.length===8&&review.distinct===8&&
+    repKeys.every(function(k){return typeof k==='string'&&k.length>0;});
+  console.log('B7-07 review keys: distinct='+review.distinct+' finalCount='+review.finalCount);
+  H.check(keysOk&&repKeys[0]===review.finalKey&&repKeys[1]!==repKeys[0]&&review.finalCount===3,
+    'B7-07 the initial, post-Nf3 and final positions carry distinct canonical keys and the repeat is counted once per occurrence');
+}
 const baselineRef=process.env.REGALIA_R112_BASELINE||'5d2fdce4a12449397c58654e26110840ce1df01f';
 const baselineSource=spawnSync('git',['show',baselineRef+':src/main/assets/chess.src/tablebase.js'],
   {cwd:H.root,encoding:'utf8'});
@@ -322,7 +351,7 @@ const B=baselineSandbox;
 
 console.log('== O-04 PGN worker verification ==');
 console.log('NOTE the bundle under test is the freshly assembled production build of the current sources');
-for(const n of H.loadProductionBundle?[]:[]){/* no-op */}
+
 
 // ---------------------------------------------------------------------------
 // 1. The worker source is self-contained.
@@ -379,7 +408,14 @@ function compareTextStage(syncText,workerText,label){
     if(HAVE_BASELINE){
       const baseFull=B._parsePGN(fx.pgn);
       const curFull=S._parsePGN(fx.pgn);
-      H.check(canon(baseFull)===canon(curFull),label+' [A/B vs fixed pre-round-112 object]: the parse result is byte-identical to the baseline');
+      // v1.2.4 round-124 (B7/N03): the parse result now carries the canonical
+      //   position key and keys posCount by it, so it is no longer byte-identical
+      //   to the baseline. Compare every other field byte-exactly and assert the
+      //   new identity separately.
+      const REPETITION_IDENTITY=new Set(['posKey','posCount']);
+      H.check(canon(baseFull,REPETITION_IDENTITY)===canon(curFull,REPETITION_IDENTITY),label+' [A/B vs fixed pre-round-112 object]: the parse result is byte-identical to the baseline outside the repetition identity');
+      const _st=curFull&&curFull.moves&&curFull.moves.length?curFull.moves[0].state:null;
+      H.check(!!_st&&typeof _st.posKey==='string'&&_st.posKey.length>0&&_st.posCount instanceof Map,'B7 the current parse carries the canonical position key and a key-keyed repetition map');
     }
   }
 
@@ -578,6 +614,21 @@ function compareTextStage(syncText,workerText,label){
     H.check(r2===true,'the newest small import resolves true');
     const fen=vm.runInContext('generateFEN(gameState)',S);
     H.check(fen!=='','the newest small import was applied');
+  }
+
+  // -------------------------------------------------------------------------
+  // v1.2.4 round-124 (B8-07 / B9-02): the tag section ends at the last REAL tag
+  //   pair. A trailing comment is not movetext, and a ']' inside a comment is
+  //   not the end of the tags.
+  // -------------------------------------------------------------------------
+  {
+    const split=vm.runInContext('_pgnFirstGameSplit',S);
+    const a=split('[Event "A"] 1. Nf3 Nf6 2. Ng1 Ng8 * ; [%eval 0.00]\n\n[Event "B"]\n\n1. e4 *');
+    H.check(a.length===2,'B8-07 movetext followed by a "; [%eval ...]" comment still starts the next game');
+    const b=split('[Event "A"] ; note\n[Site "S"]\n\n1. e4 *');
+    H.check(b.length===1,'B9-02 a trailing "; note" after a tag is not movetext');
+    const c=split('[Event "A"] {note} 1. e4 *\n\n[Event "B"]\n\n1. d4 *');
+    H.check(c.length===2,'B9-02 a brace comment after the tags does not hide the movetext on the same line');
   }
 
   H.summary('o04-pgn-worker-test');

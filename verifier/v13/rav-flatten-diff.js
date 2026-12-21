@@ -108,18 +108,23 @@ const CASES=[
   },
   {
     name:'a "!? " annotation survives the flattening',
-    pgn:'[Event "x"]\n\n1. e4!? e5?! (1... c5)',
-    expect:(out)=>out.includes('e4!?')&&out.includes('e5?!'),
+    pgn:'[Event "x"]\n\n1. e4!? e5?! (1. d4 d5 (1... Nf6))',
+    expect:(out)=>out.includes('e4!?')&&out.includes('e5?!')&&out.includes('(1...d4 Nf6)'),
   },
   {
     name:'a main-line comment between two same-anchor RAVs is not swallowed',
-    pgn:'[Event "x"]\n\n1. e4 (1... c5) {main note} (1... d5) 2. Nf3',
-    expect:(out)=>out.includes('{main note}'),
+    pgn:'[Event "x"]\n\n1. e4 (1. d4 d5 (1... Nf6)) {main note} (1... c5) 2. Nf3',
+    expect:(out)=>out.includes('{main note}')&&out.includes('(1.d4 Nf6)'),
   },
   {
     name:'a FEN-started PGN keeps its move numbering',
     pgn:'[FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"]\n\n1. e4 (1. d4 d5 (1... Nf6)) e5',
     expect:(out)=>out.includes('(1.d4 d5) (1.d4 Nf6)'),
+  },
+  {
+    name:'a Black-to-move start numbers its RAVs as Black moves (round-124 B9-08)',
+    pgn:'[Event "x"]\n\n1... e5 (1... d5 (1... c5)) 2. e4 *',
+    expect:(out)=>out.includes('(1...d5)')&&out.includes('(1...c5)')&&!out.includes('1.d5')&&!out.includes('1.c5'),
   },
 ];
 
@@ -129,11 +134,21 @@ for(const c of CASES){
   check(err===null&&c.expect(out),c.name+(err?(' ('+err.message+')'):('')));
 }
 
+// v1.2.4 round-124 (B9-09): the flattened RAV of a frame must not re-walk its parent
+//   chain — 2,000 nested levels cost ~2M parent visits on the synchronous first render.
+check(source.indexOf('while(top.parent&&top.parent!==root)top=top.parent')===-1&&source.indexOf('var top=fr.top;')>=0,'B9-09 the flattener carries the top-level frame instead of re-walking every parent chain');
+
 // ---- the negative space: without the ";" branch the comment becomes moves --
 {
-  const mutated=source.replace(
+  // v1.2.4 round-166: the PGN Worker source near the top of stats.html now also
+  //   contains `if(c===';'){...continue;\n...}`. Mutating the whole file would
+  //   hit that embedded copy and leave the real flattener untouched, turning the
+  //   negative-space assertion into a false alarm. Anchor the mutation inside
+  //   the extracted flattener slice only.
+  const _tokStart=source.indexOf('function _pgnTokenizeBody(body){');
+  const mutated=_tokStart<0?source:(source.slice(0,_tokStart)+source.slice(_tokStart).replace(
     /if\(c===';'\)\{[\s\S]*?continue;\n(\s*)\}/,
-    'if(false){/* the ";" branch was removed */}');
+    'if(false){/* the ";" branch was removed */}'));
   if(mutated===source){
     check(false,'NEGATIVE SPACE: the ";" branch could be removed (the mutation did not apply)');
   }else{

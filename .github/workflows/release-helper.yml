@@ -1,67 +1,312 @@
 name: Release Helper
 
+# =============================================================================
+# round-87 完善记录（相对 PR68 head 4ada306 的 .github/workflows/release-helper.yml）
+# -----------------------------------------------------------------------------
+# CR-087-A  CodeRabbit IN-29 (Minor, :92)：hasWord 只匹配裸词形，
+#           "docs: update manual" / "fixed: crash" / "fixes: ..." 落入 Other。
+#           补完整词形表，保留 a-z0-9 边界，确保 "fixture" / "prefix" 不会
+#           重新误判为 Bug Fixes。正则预编译，去掉多余的 toLowerCase。
+# CR-087-B  CodeRabbit IN-30 (Minor, :154)：bodyIsOurs 仅 startsWith(marker)。
+#           维护者保留 marker 头但编辑正文（或追加几行）时，published 二次
+#           触发照样覆盖。改为把「本次生成正文」的 SHA-256 埋进 marker，
+#           运行时比对正文实际哈希；只有字节未变才允许重写。
+# CR-087-C  注释失真：旧注释宣称 "is exactly the previously generated notes"，
+#           实现却只是 startsWith。重写为与哈希契约一致的说明；v1 旧标记
+#           （无哈希）保守视为未知/人工，不自动迁移、不覆盖。
+# CR-087-D  findIndex 返回 -1 时 releases[0] 会把当前 release 自己当成
+#           previous，造成 compareCommits(tag...tag) 空对比。补兜底。
+# CR-087-E  created 事件里 tag 可能尚未就绪，compareCommits 会 404 让整个
+#           job 崩。FIX-22 后失败只回退到固定 tag（见 FIX-23）；tag 也
+#           不可用时保留正文、等后续事件，绝不回退到可移动分支。
+# CR-087-F  created + published 会并发起两个 run 写同一个 body。按 release.id
+#           串行化，避免与哈希判定交错。
+# CR-087-G  资产校验只认小写 ".apk" 且只列 APK。补大小写不敏感与完整清单；
+#           仍保持 warning（本 workflow 不构建/不上传 APK，发布链真值以
+#           round87 段 5 的 APK 六连验为准），不擅自改成 fail-closed。
+# -----------------------------------------------------------------------------
+# CodeRabbit PR#68 复审（2026-11-30 23:51, Minor / Functional Correctness）
+# FIX-22  compareCommits 失败后不再回退到 release.target_commitish。它是可
+#        移动分支：若标签指向 B 而 main 已推进到 C，会把未发布的 C 写进
+#        本次发布说明。回退只用固定 ref release.tag_name；标签尚不可用时
+#        保留现有正文、等后续事件（published / re-run）再生成；成功的零
+#        提交比较仍保持为空，绝不拉取无关历史。
+# -----------------------------------------------------------------------------
+# # -----------------------------------------------------------------------------
+# # round-87 定稿 v2（针对 release-helper.yml 自身的 4 处复核发现）
+# # FIX-23  compareCommits 失败后的降级不是「增量」：listCommitsAt(tag) 本来
+# #        返回 tag 往回 30 条历史，会把上一个 release 已发布的提交重新写进
+# #        本次说明，且带 marker+SHA → published 二次运行判定「未编辑」而幂等
+# #        保留错误正文。改为 sha=固定 tag + since=上一 release 的
+# #        published_at/created_at + 100 条/页分页（上限 10 页），把范围截到
+# #        近似增量；正文显式标注「降级/非精确」。compare 返回 250 条上限时
+# #        另发 warning。无可信范围（tag 也不可用）仍 return、不写正文。
+# # FIX-24  分类按 matchers 顺序 break 首个命中，Features 词表含 add/new，
+# #        导致 "fix: add new crash guard" 被吞进 Features。改为收集全部命中，
+# #        按 Bug Fixes > Features > Improvements > Documentation > Build / CI
+# #        取最具体的一类。
+# # FIX-25  顶层 contents: write 下移：generate job 写、verify job 只读；
+# #        与 unzip-folder-optimized.yml 的 FIX-7 保持同一最小权限姿态。
+# # FIX-26  listReleases 会返回 draft，可能被选成 previousRelease；先过滤
+# #        !draft。同时修正 CR-087-E 的旧注释（FIX-22 后已不是「零提交保持
+# #        空列表」这一条路径），并把 per_page 30 改为分页 100。
+# # -----------------------------------------------------------------------------
+# # -----------------------------------------------------------------------------
+# # CodeRabbit PR#68 复审（2026-12-01 01:17, 2 actionable, Minor/Quick win）
+# # FIX-28  "过滤草稿后，应继续分页查找上一发布"：listReleases 只读第一页 10 项，
+# #         且对有 contents:write 的 GITHUB_TOKEN 会返回 drafts。若第一页是
+# #         「当前发布 + 9 个草稿」，FIX-26 过滤后 comparable 只剩当前发布，
+# #         previousRelease 被误置为 null → 走 noPrevious 分支：不带 since 地
+# #         读取 tag 历史、写入「没有上一标签」提示、省略 Full Changelog 链接。
+# #         修法：per_page=100 分页累积非 draft 项，直到「找到有效基线」或
+# #         「列表耗尽」才停；第一页已有基线时立即停，不额外请求。保留
+# #         CR-087-D 的 findIndex=-1 兜底与 FIX-26 的 draft 过滤。
+# # FIX-29  见 unzip-folder-optimized.yml：smoke path 不再掩盖 gradlew 模式回归。
+# # -----------------------------------------------------------------------------
+# 未改：github-script@v7 / checkout@v4 / 触发 types（§7.3 依赖锁定）；
+#       versionCode、引擎、归档、证书均不在本文件职责内。
+# =============================================================================
+
 on:
   release:
     types: [created, published]
 
 permissions:
-  contents: write
+  contents: read
+
+# CR-087-F: one release can fire `created` and `published` back to back.
+#   Serialize them so the second run reads the body the first one actually
+#   wrote. `cancel-in-progress: false` — never drop a release event.
+concurrency:
+  group: release-helper-${{ github.event.release.id }}
+  cancel-in-progress: false
 
 jobs:
   generate-release-notes:
     name: Generate Release Notes
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 10
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
-          fetch-depth: 0  # Full history for accurate changelog
+          fetch-depth: 1  # No local git consumers; shallow clone is sufficient
+          persist-credentials: false  # contents: write job; no local git consumer needs the token
 
       - name: Generate Release Notes
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
+            const crypto = require('crypto');
+            const sha256 = (value) =>
+              crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+            const normalize = (value) => (value || '').replace(/\r\n/g, '\n');
+
             const { data: release } = await github.rest.repos.getRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
               release_id: context.payload.release.id,
             });
 
-            // Get the previous release for comparison
-            const { data: releases } = await github.rest.repos.listReleases({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              per_page: 10,
-            });
-
-            const currentIndex = releases.findIndex(r => r.id === release.id);
-            const previousRelease = releases[currentIndex + 1]; // Next in list is older
-
-            let commitsData = [];
-            if (previousRelease) {
-              // Get commits between previous and current release
-              const { data: comparison } = await github.rest.repos.compareCommits({
+            // FIX-28: listReleases is paginated AND returns drafts to a token
+            //   with contents:write. Filtering drafts from ONLY the first page
+            //   can leave nothing but the current release, which then looks
+            //   like "no previous release" even when one exists on page 2.
+            //   Keep paging until a usable baseline is found or the list is
+            //   exhausted. Stop immediately when page 1 already has one.
+            const PER_PAGE = 100;
+            const MAX_RELEASE_PAGES = 10;   // hard cap: 1000 releases
+            const comparable = [];
+            const comparableIds = new Set();
+            let releaseListExhausted = false;
+            for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
+              const { data: batch } = await github.rest.repos.listReleases({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                base: previousRelease.tag_name,
-                head: release.tag_name,
+                per_page: PER_PAGE,
+                page,
               });
-              commitsData = comparison.commits;
-            } else {
-              // First release - get last 30 commits
-              const { data: commits } = await github.rest.repos.listCommits({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                sha: release.target_commitish || 'main',
-                per_page: 30,
-              });
-              commitsData = commits.map(c => ({ ...c, commit: c.commit }));
+              if (!batch.length) { releaseListExhausted = true; break; }
+              // FIX-26: drafts are never a valid baseline. A release created
+              //   while later pages are fetched can shift the list and repeat
+              //   an id, so keep only the first non-draft entry per id.
+              for (const r of batch) {
+                if (r.draft || comparableIds.has(r.id)) continue;
+                comparableIds.add(r.id);
+                comparable.push(r);
+              }
+
+              // A baseline exists iff the current release is in the collected
+              //   list AND a non-draft release follows it (list is sorted by
+              //   created_at descending). Stop as soon as that is true.
+              const found = comparable.findIndex(r => r.id === release.id);
+              if (found >= 0 && found + 1 < comparable.length) {
+                releaseListExhausted = true;
+                break;
+              }
+
+              // Last page -> the list really is exhausted. If the current
+              //   release never appeared (API cache lag), CR-087-D's
+              //   created_at fallback below still picks the closest older one.
+              if (batch.length < PER_PAGE) { releaseListExhausted = true; break; }
+            }
+            if (!releaseListExhausted) {
+              console.log(
+                '::warning::listReleases pagination hit the ' +
+                `${MAX_RELEASE_PAGES * PER_PAGE}-release cap without ` +
+                'exhausting the list; the previous-release baseline may be ' +
+                'incomplete.');
             }
 
-            // Categorize commits
+            // CR-087-D: a freshly created release may not appear in the list
+            //   yet. Without this guard findIndex() returns -1 and
+            //   releases[0] is used as "previous" -- which can be the current
+            //   release itself, producing an empty tag...tag comparison.
+            const currentIndex = comparable.findIndex(r => r.id === release.id);
+            let previousRelease = null;
+            if (currentIndex >= 0) {
+              previousRelease = comparable[currentIndex + 1] || null;
+            } else {
+              previousRelease = comparable
+                .filter(r => r.id !== release.id &&
+                  Date.parse(r.created_at) <= Date.parse(release.created_at))
+                .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] || null;
+            }
+            let commitsData = [];
+            let notesReady = false;
+            let degraded = false;
+            let degradedReason = '';
+
+            // FIX-23: paginate (the old per_page: 30 silently truncated long
+            //   release cycles). `since` restricts the fixed tag's history to
+            //   the window after the previous release, so a failed compare
+            //   does NOT reship already-published commits.
+            const listCommitsAt = async (ref, since) => {
+              const collected = [];
+              const MAX_PAGES = 10;
+              for (let page = 1; page <= MAX_PAGES; page++) {
+                const params = {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  sha: ref,
+                  per_page: 100,
+                  page,
+                };
+                if (since) params.since = since;
+                const { data: batch } = await github.rest.repos.listCommits(params);
+                collected.push(...batch.map(c => ({ ...c, commit: c.commit })));
+                if (batch.length < 100) break;
+                if (page === MAX_PAGES) {
+                  console.log(
+                    `::warning::listCommitsAt(${ref}) hit the ${MAX_PAGES * 100}-commit cap; ` +
+                    `the degraded changelog is incomplete.`);
+                }
+              }
+              return collected;
+            };
+
+            // v1.2.4 round-167 (N05): one unpaginated compareCommits call stops
+            //   at 250 commits and only warned in the log. Paginate it (any paging
+            //   parameter lifts the 250 cap) and say "incomplete" in the BODY: the
+            //   text below is produced through the degraded path, which is also
+            //   what refuses to overwrite an exact existing auto body.
+            const compareAllCommits = async (base, head) => {
+              const PER_PAGE = 100;
+              const MAX_PAGES = 10;
+              const collected = [];
+              let total = null;
+              let truncated = false;
+              for (let page = 1; page <= MAX_PAGES; page++) {
+                const { data } = await github.rest.repos.compareCommits({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  base,
+                  head,
+                  per_page: PER_PAGE,
+                  page,
+                });
+                if (typeof data.total_commits === 'number') total = data.total_commits;
+                const batch = data.commits || [];
+                collected.push(...batch);
+                if (batch.length < PER_PAGE) break;
+                if (page === MAX_PAGES) {
+                  truncated = true;
+                  console.log(
+                    `::warning::compareCommits(${base}...${head}) hit the ` +
+                    `${MAX_PAGES * PER_PAGE}-commit local cap; the changelog is incomplete.`);
+                }
+              }
+              if (total !== null && collected.length < total) truncated = true;
+              if (truncated) {
+                console.log(
+                  `::warning::compareCommits(${base}...${head}) is incomplete: ` +
+                  `${collected.length} of ${total === null ? 'an unknown' : total} commits.`);
+              }
+              return { commits: collected, truncated };
+            };
+
+            if (previousRelease) {
+              try {
+                // A successful comparison is authoritative, INCLUDING a
+                //   legitimate zero-commit range, which must stay empty.
+                const compared = await compareAllCommits(
+                  previousRelease.tag_name, release.tag_name);
+                commitsData = compared.commits;
+                notesReady = true;
+                if (compared.truncated) {
+                  degraded = true;
+                  degradedReason =
+                    `the tag-to-tag comparison returned only ${commitsData.length} commits ` +
+                    `between ${previousRelease.tag_name} and ${release.tag_name} (API / local cap). ` +
+                    'The list below is INCOMPLETE.';
+                }
+              } catch (err) {
+                console.log(
+                  `::warning::compareCommits(${previousRelease.tag_name}...${release.tag_name}) ` +
+                  `failed (${err.message}); trying the fixed release tag`);
+              }
+            }
+
+            // FIX-22: NEVER fall back to release.target_commitish. It is a
+            //   MOVABLE branch: if the tag points at B but main has since
+            //   advanced to C, listing it would write unpublished commits
+            //   into this release's notes. The tag is the fixed position.
+            if (!notesReady) {
+              // FIX-23: without `since` this would be "the last 30 commits
+              //   reachable from the tag", i.e. mostly the PREVIOUS release's
+              //   history. The since window makes it an approximate delta.
+              const since = previousRelease
+                ? (previousRelease.published_at || previousRelease.created_at)
+                : null;
+              try {
+                commitsData = await listCommitsAt(release.tag_name, since);
+                notesReady = true;
+                degraded = true;
+                degradedReason = previousRelease
+                  ? 'compareCommits was unavailable. The list below is an APPROXIMATE window of commits since the previous release, read from the fixed release tag; it is NOT an exact tag-to-tag diff.'
+                  : 'this release has no previous tag. The list below is the recent history reachable from the release tag, not a tag-to-tag diff.';
+              } catch (err) {
+                console.log(
+                  `::notice::release tag ${release.tag_name} is not resolvable yet ` +
+                  `(${err.message}); keeping the existing body untouched and ` +
+                  `waiting for a later event instead of substituting the ` +
+                  `movable target_commitish history.`);
+              }
+            }
+
+            // Nothing trustworthy yet (e.g. `created` fired before the tag
+            //   was ready). Leave the release body completely untouched; the
+            //   `published` event or a re-run will generate it properly.
+            if (!notesReady) {
+              console.log(
+                `::notice::no trustworthy commit range for ${release.tag_name} - ` +
+                `release notes were NOT written on this run.`);
+              return;
+            }
             const categories = {
               'Features': [],
               'Bug Fixes': [],
@@ -71,77 +316,153 @@ jobs:
               'Other': [],
             };
 
-            const featurePatterns = ['feat', 'feature', 'add', 'implement', 'new'];
-            const fixPatterns = ['fix', 'bug', 'repair', 'correct', 'resolve'];
-            const improvePatterns = ['improve', 'enhance', 'optimize', 'refactor', 'perf', 'performance'];
-            const docPatterns = ['doc', 'readme', 'comment', 'wiki'];
-            const buildPatterns = ['build', 'ci', 'gradle', 'workflow', 'dependabot'];
+            // CR-087-A: explicit inflections. The N-1 word-boundary fix
+            //   stopped "fixture"/"prefix" false positives but also dropped
+            //   "docs:", "fixed:", "fixes:", "added:" from their buckets.
+            //   Every form is still anchored on non-alphanumeric boundaries,
+            //   so substring matches remain impossible. Compiled once.
+            const CATEGORY_FORMS = [
+              ['Features', ['feat', 'feats', 'feature', 'features', 'add', 'adds',
+                            'added', 'implement', 'implements', 'implemented', 'new']],
+              ['Bug Fixes', ['fix', 'fixes', 'fixed', 'bug', 'bugs', 'repair',
+                             'repairs', 'repaired', 'correct', 'corrects',
+                             'corrected', 'resolve', 'resolves', 'resolved']],
+              ['Improvements', ['improve', 'improves', 'improved', 'enhance',
+                                'enhances', 'enhanced', 'optimize', 'optimizes',
+                                'optimized', 'refactor', 'refactors', 'refactored',
+                                'perf', 'performance']],
+              ['Documentation', ['doc', 'docs', 'readme', 'comment', 'comments',
+                                 'wiki', 'documentation']],
+              ['Build / CI', ['build', 'builds', 'ci', 'gradle', 'workflow',
+                              'workflows', 'dependabot']],
+            ];
+            const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const matchers = CATEGORY_FORMS.map(([category, forms]) => [
+              category,
+              new RegExp('(^|[^a-z0-9])(?:' + forms.map(escapeRegExp).join('|') +
+                        ')([^a-z0-9]|$)', 'i'),
+            ]);
 
+            // FIX-24: the old loop broke on the FIRST matching category, so
+            //   "fix: add new crash guard" hit Features (add/new) before Bug
+            //   Fixes (fix). Collect every hit and take the most specific.
+            const CATEGORY_PRIORITY = [
+              'Bug Fixes', 'Features', 'Improvements', 'Documentation', 'Build / CI',
+            ];
+            // Conventional-commit prefixes decide the bucket before word
+            //   matching, so "docs: fix typo" is Documentation, not Bug Fixes.
+            // Null prototype: a subject like "constructor: x" must not hit
+            //   Object.prototype and become a non-string bucket.
+            const CONVENTIONAL_TYPES = Object.assign(Object.create(null), {
+              feat: 'Features', fix: 'Bug Fixes', docs: 'Documentation',
+              build: 'Build / CI', ci: 'Build / CI',
+              perf: 'Improvements', refactor: 'Improvements',
+            });
             for (const item of commitsData) {
-              const message = item.commit.message.split('\n')[0].toLowerCase();
+              const subject = item.commit.message.split('\n')[0];
               const sha = item.sha.substring(0, 7);
               const author = item.author?.login || item.commit.author?.name || 'unknown';
-              const line = `- ${item.commit.message.split('\n')[0]} (@${author}) \`${sha}\``;
+              const line = `- ${subject} (@${author}) \`${sha}\``;
 
-              if (featurePatterns.some(p => message.includes(p))) {
-                categories['Features'].push(line);
-              } else if (fixPatterns.some(p => message.includes(p))) {
-                categories['Bug Fixes'].push(line);
-              } else if (improvePatterns.some(p => message.includes(p))) {
-                categories['Improvements'].push(line);
-              } else if (docPatterns.some(p => message.includes(p))) {
-                categories['Documentation'].push(line);
-              } else if (buildPatterns.some(p => message.includes(p))) {
-                categories['Build / CI'].push(line);
-              } else {
-                categories['Other'].push(line);
-              }
+              const prefix = /^([a-z]+)(?:\([^)]*\))?!?:/i.exec(subject);
+              const prefixed = prefix && CONVENTIONAL_TYPES[prefix[1].toLowerCase()];
+              const hits = matchers
+                .filter(([, re]) => re.test(subject))
+                .map(([category]) => category);
+              const bucket = prefixed || CATEGORY_PRIORITY.find(c => hits.includes(c)) || 'Other';
+              categories[bucket].push(line);
             }
-
-            // Build release notes
             let notes = `## What's New in ${release.tag_name}\n\n`;
-
+            // FIX-23: a degraded changelog MUST say so in the written body,
+            //   otherwise the digest-bound marker makes it look authoritative
+            //   and the next `published` run preserves it verbatim.
+            if (degraded) {
+              notes += `> ⚠️ **Degraded changelog** — ${degradedReason}\n\n`;
+            }
             if (previousRelease) {
               notes += `**Full Changelog**: https://github.com/${context.repo.owner}/${context.repo.repo}/compare/${previousRelease.tag_name}...${release.tag_name}\n\n`;
             }
 
-            // Add contributor list
             const contributors = [...new Set(commitsData.map(c => c.author?.login).filter(Boolean))];
             if (contributors.length > 0) {
               notes += `### Contributors\n`;
-              for (const contributor of contributors) {
-                notes += `- @${contributor}\n`;
-              }
+              for (const contributor of contributors) notes += `- @${contributor}\n`;
               notes += `\n`;
             }
 
-            // Add categorized changes
             for (const [category, items] of Object.entries(categories)) {
               if (items.length > 0) {
                 notes += `### ${category}\n`;
-                for (const item of items) {
-                  notes += `${item}\n`;
-                }
+                for (const item of items) notes += `${item}\n`;
                 notes += `\n`;
               }
             }
 
-            // Add installation note
             notes += `---\n\n`;
             notes += `### Installation\n`;
             notes += `Download the APK from the assets below and install it on your Android device.\n`;
             notes += `Note: This app bundles the official prebuilt Stockfish 19 engine binary (arm64-universal build) (\`libstockfish.so\`, downloaded from the official Stockfish release into \`src/main/jniLibs/\`); the NDK is only used to build the \`libengine_bridge.so\` JNI shim from \`engine_jni.cpp\`.\n\n`;
             notes += `> ⚠️ **Note**: If you encounter any issues, please [report them here](https://github.com/${context.repo.owner}/${context.repo.repo}/issues).\n`;
 
-            // Update the release with generated notes
-            await github.rest.repos.updateRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              release_id: release.id,
-              body: notes,
-            });
+            // CR-087-B / C: the body we write carries a digest of the notes
+            //   it contains. On the next run (e.g. `published`) we recompute
+            //   that digest from the ACTUAL body. A maintainer who kept the
+            //   marker but edited or appended anything changes the digest,
+            //   so the generated summary is NOT written over their text.
+            //   A v1 legacy marker has no digest -> treated as unknown/human
+            //   and deliberately left alone (no silent migration, no overwrite).
+            //   We deliberately do NOT trim: any byte change, including a
+            //   trailing blank line, must block the rewrite.
+            const GENERATED = normalize(notes).replace(/\n+$/, '');
+            const NOTES_SHA = sha256(GENERATED);
+            const AUTO_MARKER = `<!-- AUTO-RELEASE-NOTES:v2 sha256=${NOTES_SHA} -->`;
+            const desiredBody = AUTO_MARKER + '\n\n' + GENERATED;
+            const MARKER_RE = /^<!-- AUTO-RELEASE-NOTES:v2 sha256=([0-9a-f]{64}) -->\n\n([\s\S]*)$/;
 
-            console.log(`Release notes updated for ${release.tag_name}`);
+            const existingBody = normalize(release.body);
+            const bodyIsEmpty = existingBody.trim().length === 0;
+            const match = MARKER_RE.exec(existingBody);
+            const bodyIsUntouchedOurs = !!match && match[1] === sha256(match[2]);
+            // N07: a degraded fallback must not overwrite an existing exact
+            //   auto body; a later run with a working compare will refresh it.
+            // v1.2.4 round-161 (N03): judge the degraded marker ONLY at its generated
+            //   position — the banner directly after the `## What's New in <tag>`
+            //   heading and before the `**Full Changelog**` line. The old whole-body
+            //   includes() matched a commit SUBJECT that quoted the phrase, so an exact
+            //   auto body was misread as degraded and a later degraded fallback could
+            //   overwrite it.
+            const existingIsDegraded = (() => {
+              if (!match) return false;
+              const body = match[2];
+              const heading = `## What's New in ${release.tag_name}`;
+              const start = body.indexOf(heading);
+              if (start === -1) return false;
+              const afterHeading = body.slice(start + heading.length);
+              const fullChangelog = afterHeading.indexOf('**Full Changelog**');
+              const bannerRegion = fullChangelog === -1 ? afterHeading : afterHeading.slice(0, fullChangelog);
+              return bannerRegion.includes('> ⚠️ **Degraded changelog**');
+            })();
+            const canReplaceExisting =
+              bodyIsEmpty || (bodyIsUntouchedOurs && (!degraded || existingIsDegraded));
+
+            if (canReplaceExisting) {
+              await github.rest.repos.updateRelease({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                release_id: release.id,
+                body: desiredBody,
+              });
+              console.log(`Release notes updated for ${release.tag_name} (sha256=${NOTES_SHA})`);
+            } else {
+              const why = match
+                ? (bodyIsUntouchedOurs
+                    ? 'the existing auto-generated summary is already exact and this run only produced a degraded changelog'
+                    : 'the auto-generated body was edited after it was written')
+                : 'the body is neither empty nor a digest-bearing auto body';
+              console.log(
+                `::notice::Release body for ${release.tag_name} kept untouched: ${why}. ` +
+                `The generated summary was NOT written.`);
+            }
 
   verify-release-assets:
     name: Verify Release Assets
@@ -151,7 +472,7 @@ jobs:
 
     steps:
       - name: Check Release Assets
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
@@ -162,7 +483,13 @@ jobs:
             });
 
             const assets = release.assets || [];
-            const apkAssets = assets.filter(a => a.name.endsWith('.apk'));
+            // CR-087-G: case-insensitive suffix, and report the complete
+            //   asset list so a missing checksum / signature block is visible.
+            //   This job stays advisory on purpose: the workflow neither
+            //   builds nor uploads an APK. The authoritative APK six-point
+            //   check happens in the round-87 release step. Do not turn this
+            //   into a hard failure without that pipeline in place.
+            const apkAssets = assets.filter(a => /\.apk$/i.test(a.name));
 
             if (apkAssets.length === 0) {
               console.log('::warning::No APK assets found in this release.');
@@ -175,7 +502,9 @@ jobs:
               }
             }
 
-            // List all assets
             if (assets.length > 0) {
               console.log(`\nTotal assets: ${assets.length}`);
+              for (const asset of assets) {
+                console.log(`  - ${asset.name} (${asset.size} bytes)`);
+              }
             }

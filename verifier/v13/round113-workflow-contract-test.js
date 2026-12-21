@@ -428,7 +428,9 @@ function checkPublishWikiGuard() {
     if (/^  [A-Za-z0-9_-]+:\s*$/.test(lines[i])) { end = i; break; }
   }
   const block = lines.slice(start + 1, end).join('\n');
-  assert.match(block, /^    needs:\s*guard\s*$/m);
+  // v1.2.4 round-188 (F-17): publish now waits for both the exact-ref guard
+  // and the separate verify job that packages the validated wiki artifact.
+  assert.match(block, /^    needs:\s*\[guard, verify\]\s*$/m);
   assert.match(block, /^    concurrency:\s*$/m);
   assert.match(block, /^      group:\s*publish-wiki-upload\s*$/m);
   assert.match(block, /^      cancel-in-progress:\s*true\s*$/m);

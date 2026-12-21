@@ -2,9 +2,17 @@ name: Android CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, upload ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.gitignore'
   pull_request:
-    branches: [main, master]
+    branches: [main, master, upload]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.gitignore'
   workflow_dispatch:
 
 permissions:
@@ -21,10 +29,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Validate Gradle Wrapper checksum
-        uses: gradle/actions/wrapper-validation@v3
+        uses: gradle/actions/wrapper-validation@d9c87d481d55275bb5441eef3fe0e46805f9ef70  # v3
 
   code-checks:
     name: Java/Kotlin Code Checks
@@ -34,10 +44,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -59,6 +71,265 @@ jobs:
             --no-daemon \
             --stacktrace
 
+  # round-113 (B-03): compile-only checks cannot expose a missing debug signing
+  #   key. Build and sign a real debug APK after deleting any pre-existing AGP
+  #   debug key, proving that a clean host needs no repository-external
+  #   ../debug.keystore. The generated key and APK are not uploaded.
+  debug-package:
+    name: Debug APK Signing and Packaging
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: gradle-validation
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+      - name: Assemble debug APK from a clean debug-key state
+        run: |
+          set -euo pipefail
+          # v1.2.4 round-116 (CI fix, runs 47743997550 / 47747459902): the build
+          #   SUCCEEDED and the old `test -s "$HOME/.android/debug.keystore"`
+          #   guard failed silently. AGP resolves the Android user home through
+          #   AndroidLocationsProvider: with ANDROID_USER_HOME / ANDROID_SDK_HOME
+          #   unset it used the XDG location on this runner — the diagnostic run
+          #   printed /home/runner/.config/.android/debug.keystore. Delete EVERY
+          #   known location first (so the "clean debug-key state" claim is real)
+          #   and assert on whichever location AGP recreates.
+          for stale in "$HOME/.config/.android/debug.keystore" \
+                       "$HOME/.android/debug.keystore" \
+                       "${ANDROID_USER_HOME:-}/debug.keystore" \
+                       "${ANDROID_SDK_HOME:-}/.android/debug.keystore"; do
+            rm -f "$stale"
+          done
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          DEBUG_KEYSTORE=""
+          for candidate in "$HOME/.config/.android/debug.keystore" \
+                           "$HOME/.android/debug.keystore" \
+                           "${ANDROID_USER_HOME:-}/debug.keystore" \
+                           "${ANDROID_SDK_HOME:-}/.android/debug.keystore"; do
+            if [ -s "$candidate" ]; then DEBUG_KEYSTORE="$candidate"; break; fi
+          done
+          if [ -z "$DEBUG_KEYSTORE" ]; then
+            # Last resort: the key exists somewhere under HOME on a layout we do
+            #   not know yet — find it before declaring the build broken.
+            DEBUG_KEYSTORE="$(find "$HOME" -maxdepth 5 -name debug.keystore -size +0 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$DEBUG_KEYSTORE" ]; then
+            echo "::error::AGP did not recreate a debug keystore in any known location"
+            echo "ANDROID_USER_HOME=${ANDROID_USER_HOME:-<unset>} ANDROID_SDK_HOME=${ANDROID_SDK_HOME:-<unset>} XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-<unset>} HOME=$HOME"
+            find / -maxdepth 6 -name debug.keystore 2>/dev/null | head -5
+            exit 1
+          fi
+          echo "✅ debug keystore recreated at $DEBUG_KEYSTORE"
+          mapfile -t DEBUG_APKS < <(find build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk')
+          if [ "${#DEBUG_APKS[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one debug APK, found ${#DEBUG_APKS[@]}"
+            find build/outputs -name '*.apk' 2>/dev/null | head -10
+            exit 1
+          fi
+          if [ ! -s "${DEBUG_APKS[0]}" ]; then
+            echo "::error::debug APK is empty: ${DEBUG_APKS[0]}"
+            exit 1
+          fi
+          echo "✅ debug APK: ${DEBUG_APKS[0]} ($(stat -c%s "${DEBUG_APKS[0]}") bytes)"
+      - name: Verify debug APK signature
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          mapfile -t DEBUG_APKS < <(find build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk')
+          test "${#DEBUG_APKS[@]}" -eq 1
+          "$APKSIGNER" verify --verbose --print-certs "${DEBUG_APKS[0]}"
+
+  # round-100 (T-54): a LIGHTWEIGHT STATIC GUARD — the other half of the
+  #   delivery-channel compile blind-spot fix.
+  #
+  #   Background: `unzip-folder-optimized.yml` pushes with GITHUB_TOKEN, and
+  #   GitHub does NOT start a workflow run for a GITHUB_TOKEN push. The
+  #   repository's ONLY Java compilation point (the `code-checks` job above /
+  #   `compileDebugJavaWithJavac`) therefore never ran on the trees that
+  #   channel lands. The channel now dispatches this workflow explicitly after
+  #   the push — that can DISCOVER a broken tree but cannot PREVENT one from
+  #   landing. This job is the belt to that braces: it runs on EVERY push and
+  #   pull_request and needs no JDK, no Gradle and no Android SDK.
+  #
+  #   RULE: a Javadoc block (`/** ... */`) must not contain a NESTED comment
+  #   starter (`/**` or `/*`). The nested `/*` opens a comment inside the
+  #   Javadoc, so the OUTER block ends at the FIRST `*/` and the remainder of
+  #   the intended documentation leaks into the source as code (or the doc is
+  #   silently truncated). That is the shape of this round's two P0 findings,
+  #   and only the Java compiler / Javadoc tool would otherwise surface it —
+  #   which is exactly what the delivery channel never compiled.
+  #
+  #   FAIL-CLOSED WITH DIAGNOSTICS (§9.8): the scan exits non-zero and prints
+  #   one `::error::` annotation per offending occurrence, each naming the
+  #   file, the line and the offending text, so the red check says WHERE to
+  #   fix instead of just turning red. If the scan cannot run (missing source
+  #   directory, no Java sources, or an internal error) it FAILS instead of
+  #   silently passing.
+  #
+  #   No existing job's `name:` is touched: CI check names are referenced by
+  #   the documentation and by the run history.
+  javadoc-nesting-check:
+    name: Javadoc Nesting Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+
+      - name: Reject nested comment starters inside Javadoc blocks
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import io, os, re, sys
+
+          SRC = 'src/main/java/com/Regalia'
+
+          if not os.path.isdir(SRC):
+              print('::error::source directory %s is missing — the Javadoc guard cannot scan; failing closed' % SRC)
+              sys.exit(1)
+          # v1.2.4 round-108 (R-08): os.listdir is NOT recursive, so this scan
+          #   silently covered only the top level. The step's own comment claims
+          #   "FAIL-CLOSED WITH DIAGNOSTICS (§9.8): ... If the scan cannot run
+          #   (missing source directory, no Java sources, or an internal error) it
+          #   FAILS instead of silently passing" — but "a new subpackage was added"
+          #   is a third case: neither "cannot run" nor "fully passed", just
+          #   quietly scanning less. This guard exists for round-100's two P0s
+          #   (nested /* closing a Javadoc early, docs leaking into code) and is the
+          #   only check that can catch that shape without a JDK, so its coverage
+          #   must not shrink as the tree grows. Today there are 20 .java files and
+          #   no subdirectory, so behaviour is identical — the change only makes the
+          #   scan keep up with the tree.
+          files = sorted(
+              os.path.join(dirpath, f)[len(SRC) + 1:]
+              for dirpath, _dirs, names in os.walk(SRC)
+              for f in names if f.endswith('.java')
+          )
+          if not files:
+              print('::error::no *.java sources found under %s — the Javadoc guard has nothing to scan; failing closed' % SRC)
+              sys.exit(1)
+
+          def scan(path):
+              # Returns [(line, snippet)] for every nested comment starter found
+              # inside a Javadoc block. String / char literals are skipped so a
+              # literal "/*" cannot raise a false positive.
+              with io.open(path, encoding='utf-8', errors='replace') as fh:
+                  text = fh.read()
+              hits = []
+              i = 0
+              n = len(text)
+              while i < n:
+                  c = text[i]
+                  if c == '/' and i + 1 < n and text[i + 1] == '/':
+                      j = text.find('\n', i)
+                      i = n if j < 0 else j + 1
+                      continue
+                  if c == '/' and i + 1 < n and text[i + 1] == '*':
+                      is_javadoc = (i + 2 < n and text[i + 2] == '*'
+                                    and not (i + 3 < n and text[i + 3] == '/'))
+                      end = text.find('*/', i + 2)
+                      if end < 0:
+                          break
+                      if is_javadoc:
+                          body = text[i + 3:end]
+                          for m in re.finditer(r'/\*', body):
+                              pos = i + 3 + m.start()
+                              line = text.count('\n', 0, pos) + 1
+                              snippet = body[m.start():m.start() + 60].replace('\n', ' ')
+                              hits.append((line, snippet))
+                      i = end + 2
+                      continue
+                  if c == '"':
+                      j = i + 1
+                      while j < n:
+                          if text[j] == '\\':
+                              j += 2
+                              continue
+                          if text[j] == '"':
+                              break
+                          j += 1
+                      i = j + 1
+                      continue
+                  if c == "'":
+                      j = i + 1
+                      while j < n:
+                          if text[j] == '\\':
+                              j += 2
+                              continue
+                          if text[j] == "'":
+                              break
+                          j += 1
+                      i = j + 1
+                      continue
+                  i += 1
+              return hits
+
+          problems = []
+          for fn in files:
+              try:
+                  for line, snippet in scan(os.path.join(SRC, fn)):
+                      problems.append((fn, line, snippet))
+              except Exception as exc:
+                  print('::error::%s: the Javadoc guard failed to scan the file: %s' % (fn, exc))
+                  sys.exit(1)
+
+          if problems:
+              print('::error::%d nested comment starter(s) inside Javadoc blocks under %s' % (len(problems), SRC))
+              for fn, line, snippet in problems:
+                  print('::error file=%s/%s,line=%d::nested comment starter inside a Javadoc block: %s' % (SRC, fn, line, snippet))
+              sys.exit(1)
+          print('OK: no nested comment starter inside any Javadoc block (%d Java files scanned under %s)' % (len(files), SRC))
+          PY
+
+  # round-113 (B-02): lint error-severity findings, including NewApi, are
+  #   blocking compatibility/security gates. abortOnError is true in
+  #   build.gradle and this job has no continue-on-error escape hatch.
+  lint-check:
+    name: Android Lint (required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: gradle-validation
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+      - name: Run Android lint
+        run: ./gradlew lintDebug --no-daemon --stacktrace
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: lint-report
+          # v1.2.4 round-92 (CodeRabbit 02:46, Minor): the Android plugin
+          #   is applied to the ROOT project -- settings.gradle declares no
+          #   ':app' module and lint does not redirect its report -- so
+          #   lintDebug writes to build/reports/, not app/build/reports/.
+          path: build/reports/lint-results-debug.xml
+          if-no-files-found: warn
+
   manifest-check:
     name: AndroidManifest Validation
     runs-on: ubuntu-latest
@@ -67,7 +338,9 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Validate AndroidManifest.xml exists
         run: |
@@ -127,7 +400,9 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Check for trailing whitespace in source files
         run: |

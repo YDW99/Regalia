@@ -27,6 +27,18 @@
 
 // Stockfish evaluation state (declared first to avoid TDZ issues)
 let _sfEval=0,_sfEvalReady=false,_evalLoading=false;
+// v1.2.4 round-104 (T-10..14): cross-module write accessors. SonarJS S2703 flags bare
+//   cross-module assignment as an implicit global; round-85/93 established
+//   "single let + accessor". NO duplicate let — the declaration stays here.
+function setSfEvalReady(v){_sfEvalReady=v;}
+function setEvalLoading(v){_evalLoading=v;}
+// v1.2.4 round-87 (T-14, IN-06): a review eval that was REQUESTED but never
+//   DISPATCHED (the engine/bridge was not ready) is not a running search.
+//   The 120s engine heartbeat excludes `!_evalLoading` so that a legitimately
+//   long search is not killed -- but a request that was never sent is not
+//   legitimate, and with the flag latched the heartbeat could never restart
+//   a wedged engine. This flag separates the two states.
+let _reviewEvalPending=false;
 // v1.2.4 round-85 review-2 (SonarCloud S2703+S3504, PR #64): _engineReady is
 //   read AND assigned from every module (game-logic.js, ui-interactions.js,
 //   ui.js) — a top-level `let` binding IS shared across the concatenated
@@ -51,12 +63,52 @@ let _sfMateDistance=0;
 // We convert to White's perspective on receipt; this flag captures whose
 // turn it was when the eval was requested, so we can negate correctly.
 let _evalForBlackTurn=false;
-// Review eval cache: maps reviewStep → {eval: cpValue, mate: mateDistance, depth, wdlW, wdlD, wdlL}
-// Avoids re-requesting engine eval for previously visited steps.
-// v1.0.2: Persisted to localStorage so it survives app backgrounding / process kill
-// on aggressive memory managers (Xiaomi HyperOS 3). On page reload, the cache is
-// restored from localStorage and the eval values are immediately available for
-// review mode without re-running the engine.
+// Review eval cache: maps reviewStep to a typed, versioned entry. `kind` is
+// deliberate: cp, mate and terminal are not interchangeable numeric sentinels.
+const _REVIEW_EVAL_CACHE_SCHEMA=2;
+function _normaliseReviewEvalEntry(v){
+  if(!v||typeof v!=='object')return null;
+  if(Number.isFinite(v.schema)&&v.schema>_REVIEW_EVAL_CACHE_SCHEMA)return null;
+  const out=Object.assign({},v,{schema:_REVIEW_EVAL_CACHE_SCHEMA});
+  const terminal=v.kind==='terminal'||['1-0','0-1','1/2-1/2'].includes(v.result);
+  if(terminal){
+    if(!['1-0','0-1','1/2-1/2'].includes(v.result))return null;
+    out.kind='terminal';out.result=v.result;out.mate=0;
+    out.eval=v.result==='1-0'?99999:v.result==='0-1'?-99999:0;
+    return out;
+  }
+  if(!Number.isFinite(v.eval))return null;
+  out.eval=Math.trunc(v.eval);
+  // v1.2.4 round-124 (T06): a legacy mate-delivered sentinel {eval:±99999,
+  //   mate:0} without `kind` used to normalise to kind:'cp', so
+  //   _reviewEvalWhiteValue() returned 99999 instead of 90000 and the review
+  //   coloured "mate delivered" green. Convert it to the terminal entry the
+  //   current writer produces. `v.kind==null` is required: {kind:'mate',mate:0}
+  //   must stay rejected (round113-eval-contract-test.js).
+  if(v.kind==null&&!v.result&&Math.trunc(v.mate||0)===0&&Math.abs(out.eval)>=90000){
+    out.kind='terminal';out.result=out.eval>0?'1-0':'0-1';out.mate=0;
+    out.mateConfirmed=true; // the ±90000 sentinel only ever meant "mate delivered"
+    return out;
+  }
+  if(v.kind==='mate'||(Number.isFinite(v.mate)&&Math.trunc(v.mate)!==0)){
+    if(!Number.isFinite(v.mate)||Math.trunc(v.mate)===0)return null;
+    out.kind='mate';out.mate=Math.trunc(v.mate);
+  }else{
+    out.kind='cp';out.mate=0;
+  }
+  return out;
+}
+// v1.2.4 round-154 (N13/N14): `mateConfirmed` records that the BOARD proved the mate.
+//   A result tag alone (resignation, timeout, agreement) must not render as '#±'.
+function _terminalReviewEvalEntry(result,depth,seldepth,wdlW,wdlD,wdlL,mateConfirmed){
+  return _normaliseReviewEvalEntry({kind:'terminal',result:result,
+    depth:depth||0,seldepth:seldepth||0,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,
+    mateConfirmed:mateConfirmed===true});
+}
+// v1.2.4 round-166 (B11): declare batch-write mode BEFORE the eval-cache
+//   constructor runs — its startup trim calls _saveToStorage(true), which
+//   reads this binding; a later `let` hit the TDZ and aborted the trim.
+let _batchWriteMode=false;
 let _reviewEvalCache=new function(){
   const m=new Map();
   // v1.0.7 PHASE 18: Soft cap MAX_ENTRIES=2000 with LRU eviction — see
@@ -116,44 +168,84 @@ let _reviewEvalCache=new function(){
     }
   }
 
+  // v1.2.4 round-124 (B9): the game token and the eval payload live in ONE record
+  //   with a schema version, a monotonic generation and a content checksum, so the
+  //   two can never represent different versions. Every backend (primary file and
+  //   both fallbacks) stores the SAME record; a read validates each candidate and
+  //   keeps the highest valid generation — a failed atomic replace with a successful
+  //   fallback therefore still yields the new evaluation. The separate token key is
+  //   only a derived cache from here on.
+  const _RECORD_SCHEMA=1;
+  let _recordGeneration=0;
+  let _loadedRecordToken=null;
+  function _recordChecksum(entriesJson,token){
+    let h=2166136261>>>0;
+    const s=entriesJson+'|'+String(token==null?'':token);
+    for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}
+    return h>>>0;
+  }
+  function _buildRecord(){
+    const entries=Array.from(m.entries());
+    const entriesJson=JSON.stringify(entries);
+    // v1.2.4 round-124 (F17/P11): the token is read through the hoisted accessor
+    //   only at WRITE time — the constructor's synchronous load must not touch a
+    //   binding that is declared later in the module.
+    // v1.2.4 round-175 (P1-07): a missing game identity must be a no-op, never a
+    //   cache purge/write based on the parseable '0:' sentinel.
+    let token=(typeof _reviewGameToken==='function')?_reviewGameToken():null;
+    if(token==='0:')token=null;
+    if(token!==null&&typeof token!=='string')token=null;
+    // v1.2.4 round-167 (K22): the constructor trim runs while _reviewGameToken() still hits its
+    //   TDZ sentinel, but the record it is re-writing already carries the game it belongs to —
+    //   keep that token. Legacy (pre-B9 array) records have none, so the separate token key
+    //   stays the fallback in _reviewEvalCacheBindGame.
+    if(token===null&&typeof _loadedRecordToken==='string')token=_loadedRecordToken;
+    return JSON.stringify({recordSchema:_RECORD_SCHEMA,generation:++_recordGeneration,
+      checksum:_recordChecksum(entriesJson,token),token:token,entries:entries});
+  }
+  function _parseRecord(raw){
+    if(typeof raw!=='string'||raw==='')return null;
+    let rec=null;
+    try{rec=JSON.parse(raw);}catch(e){return null;}
+    if(Array.isArray(rec))return {legacy:true,generation:0,token:null,entries:rec};
+    if(!rec||typeof rec!=='object'||rec.recordSchema!==_RECORD_SCHEMA)return null;
+    if(!Array.isArray(rec.entries)||!Number.isFinite(rec.generation)||rec.generation<0)return null;
+    if(_recordChecksum(JSON.stringify(rec.entries),rec.token)!==rec.checksum)return null;
+    return {legacy:false,generation:rec.generation,token:typeof rec.token==='string'?rec.token:null,entries:rec.entries};
+  }
   function _readPersisted(){
-    // Try the dedicated eval cache file FIRST (Rev20 — durable, fast).
+    const candidates=[];
+    const _push=function(raw){const r=_parseRecord(raw);if(r)candidates.push(r);};
+    // Primary: the dedicated eval cache file (Rev20 — durable, fast).
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.loadEvalCacheSync){
-        const json=AndroidBridge.loadEvalCacheSync();
-        if(json){
-          const arr=JSON.parse(json);
-          if(Array.isArray(arr))return arr;
-        }
+        _push(AndroidBridge.loadEvalCacheSync());
       }
     }catch(e){_warnEvalCache('load (file path)',e);}
-    // Fall back to localStorage (fast in-memory, may be wiped by HyperOS)
-    try{
-      const saved=localStorage.getItem(STORAGE_KEY);
-      if(saved){const arr=JSON.parse(saved);if(Array.isArray(arr))return arr;}
-    }catch(e){_warnEvalCache('load (localStorage path)',e);}
-    // Fall back to legacy SharedPreferences-backed persistentGet (Rev17 path)
+    // localStorage (fast in-memory, may be wiped by HyperOS)
+    try{_push(localStorage.getItem(STORAGE_KEY));}catch(e){_warnEvalCache('load (localStorage path)',e);}
+    // Legacy SharedPreferences-backed persistentGet (Rev17 path)
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
-        const persisted=AndroidBridge.persistentGet(STORAGE_KEY);
-        if(persisted){
-          const arr=JSON.parse(persisted);
-          if(Array.isArray(arr)){
-            // Rehydrate localStorage so subsequent reads hit the fast path
-            try{localStorage.setItem(STORAGE_KEY,persisted);}catch(e){_warnEvalCache('rehydrate localStorage',e);}
-            return arr;
-          }
-        }
+        _push(AndroidBridge.persistentGet(STORAGE_KEY));
       }
     }catch(e){_warnEvalCache('load (legacy path)',e);}
-    return null;
+    if(!candidates.length)return null;
+    candidates.sort(function(a,b){return b.generation-a.generation;});
+    const best=candidates[0];
+    if(best.generation>_recordGeneration)_recordGeneration=best.generation;
+    _loadedRecordToken=best.token;
+    return best.entries;
   }
   // Load from persisted storage on construction (instant — synchronous JNI call)
   try{
     const arr=_readPersisted();
     if(arr){
       for(const [k,v] of arr){
-        m.set(k,v);
+        const normalised=_normaliseReviewEvalEntry(v);
+        // Unsupported future schemas and malformed entries fail closed. Legacy
+        // cp/mate entries are migrated in memory and written as schema 2.
+        if(normalised)m.set(k,normalised);
       }
     }
   }catch(e){_warnEvalCache('constructor load',e);}
@@ -192,28 +284,43 @@ let _reviewEvalCache=new function(){
     },DEBOUNCE_MS);
   }
   function _writeToDiskNow(){
-    const arr=Array.from(m.entries());
-    const json=JSON.stringify(arr);
-    // Primary: dedicated eval cache file (atomic write, fsync, never cleared by HyperOS)
+    // v1.2.4 round-124 (B9): ONE record (schema + generation + checksum + token +
+    //   entries) goes to the primary AND to both fallbacks, so a failed atomic
+    //   replace still leaves a readable newer generation behind.
+    const json=_buildRecord();
     let fileOk=false,legacyOk=false;
+    // Primary: dedicated eval cache file (atomic write, fsync, never cleared by HyperOS)
     try{
       if(typeof AndroidBridge!=='undefined'&&AndroidBridge.saveEvalCacheSync){
         fileOk=AndroidBridge.saveEvalCacheSync(json)===true;
       }
     }catch(e){_warnEvalCache('save (file path)',e);}
-    // Always write to localStorage as a fast in-memory read cache (best-effort)
+    // localStorage as a fast in-memory read cache (best-effort)
     try{localStorage.setItem(STORAGE_KEY,json);}catch(e){_warnEvalCache('save (localStorage path)',e);}
-    // Also write to SharedPreferences persistentGet backing store (legacy compat)
-    if(!fileOk){
-      try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync)legacyOk=AndroidBridge.persistentSetSync(STORAGE_KEY,json)===true;}catch(e){_warnEvalCache('save (legacy path)',e);}
-    }
+    // Legacy SharedPreferences backing store — now ALWAYS written, so the fallback
+    //   carries the same version as the primary.
+    try{
+      if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
+        legacyOk=AndroidBridge.persistentSetSync(STORAGE_KEY,json)===true;
+      }
+    }catch(e){_warnEvalCache('save (legacy path)',e);}
     return fileOk||legacyOk;
   }
   // Public flush method — called from Java onPause/onStop/onUserLeaveHint
   // and from JS pagehide/visibilitychange/beforeunload handlers.
+  // v1.2.4 round-124 (B9): the token that travelled INSIDE the loaded record (null for
+  //   a pre-B9 array or when nothing was loaded). The separate token key is derived.
+  this.recordToken=function(){return _loadedRecordToken;};
+  // v1.2.4 round-125: the in-memory cache must hold the token of the entries it now
+  //   owns — a cold-start token must never outrank a completed in-memory switch.
+  this.setRecordToken=function(t){_loadedRecordToken=(typeof t==='string')?t:null;};
+  // v1.2.4 round-153 (O10): report DURABILITY. A caller that writes a game token after
+  //   this flush must not advance it past a failed write (the old cache would then be
+  //   adopted by the new token on the next start).
   this._flushSync=function(){
     if(_saveTimer){clearTimeout(_saveTimer);_saveTimer=null;}
     if(_dirty&&_writeToDiskNow())_dirty=false;
+    return !_dirty;
   };
   this.get=function(k){if(m.has(k)){const v=m.get(k);m.delete(k);m.set(k,v);return v;}return undefined;};
   // v1.0.2 PERF: peek() reads without refreshing LRU order. Use this in
@@ -260,6 +367,8 @@ let _reviewEvalCache=new function(){
   //     Array.from(m.entries()), so the JSON array order === LRU order, and
   //     on reload the order is restored exactly.
   const MAX_ENTRIES=2000;
+  // v1.2.4 round-116 (P2-28): bumped by every mutation so readers can memoise.
+  let _mutGen=0;
   function _evictIfOverCap(){
     if(m.size<=MAX_ENTRIES)return;
     let _toEvict=m.size-MAX_ENTRIES;
@@ -279,6 +388,7 @@ let _reviewEvalCache=new function(){
       _toEvict--;
     }
     for(const k of _victimKeys)m.delete(k);
+    if(_victimKeys.length)_mutGen++;
   }
   // v1.0.4 Rev23: set() now uses the debounced write path (150ms coalescing).
   // _flushSync() (called from lifecycle handlers) forces an immediate write
@@ -286,28 +396,62 @@ let _reviewEvalCache=new function(){
   // v1.0.7 PHASE 18 Task 1: set() now also calls _evictIfOverCap() to enforce
   // the soft MAX_ENTRIES cap. Eviction happens BEFORE the debounced save, so
   // the persisted file never exceeds the cap (after the next flush).
-  this.set=function(k,v){if(m.has(k)){m.delete(k);}m.set(k,v);_evictIfOverCap();_saveToStorage(false);};
-  this.delete=function(k){const r=m.delete(k);_saveToStorage(false);return r;};
+  this.set=function(k,v){
+    const normalised=_normaliseReviewEvalEntry(v);
+    if(!normalised)return false;
+    if(m.has(k))m.delete(k);
+    m.set(k,normalised);_evictIfOverCap();_saveToStorage(false);_mutGen++;return true;
+  };
+  this.delete=function(k){const r=m.delete(k);_saveToStorage(false);_mutGen++;return r;};
   Object.defineProperty(this,'size',{get:function(){return m.size;},configurable:true});
-  this.clear=function(){m.clear();_saveToStorage(true);};
+  this.clear=function(){m.clear();_saveToStorage(true);_mutGen++;};
   this.keys=()=>m.keys();
   // v1.0.7 PHASE 18 Task 1: Expose _evictIfOverCap for tests / debug introspection.
   this._evictIfOverCap=_evictIfOverCap;
   this.MAX_ENTRIES=MAX_ENTRIES;
+  // v1.2.4 round-116 (P2-28): mutation generation for the memoised analyzed count.
+  this._mutGen=function(){return _mutGen;};
+  // v1.2.4 round-116 (P2-33): an over-cap persisted file (older build, restored
+  //   backup) used to stay over the cap until the next set() — the constructor
+  //   loaded every entry, so the first review session could run with an
+  //   unbounded map. Trim once here, in LRU order, and persist the trimmed state
+  //   so the file matches memory.
+  try{
+    const _before=m.size;
+    _evictIfOverCap();
+    if(m.size<_before){_mutGen++;_saveToStorage(true);}
+  }catch(e){_warnEvalCache('constructor trim',e);}
 }();
 // v1.0.4 Round-5 Rev20: Expose _flushReviewEvalCache globally so Java can call it
 // via evaluateJavascript("if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache()").
 window._flushReviewEvalCache=function(){
+  // v1.2.4 round-162 (B-03): return a boolean (false when the sync flush failed).
   try{
     if(_reviewEvalCache !== undefined&&_reviewEvalCache&&typeof _reviewEvalCache._flushSync==='function'){
-      _reviewEvalCache._flushSync();
+      return _reviewEvalCache._flushSync()!==false;
     }
-  }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    return true;
+  }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);return false;}
 };
 // Critical event handlers — flush synchronously before app can be killed
 (function(){
+  // v1.2.4 round-150: pagehide + visibilitychange + beforeunload can all fire for ONE
+  //   backgrounding, and each one re-serialised the whole game (~1 MB for 200 plies).
+  // v1.2.4 round-155 (N16/N17): performance.now() starts at page load, not at the
+  //   first save — an early exit save must not be swallowed by the 1500 ms window.
+  let _lastFlushAt=null;
   function _flushOnExit(){
+    // v1.2.4 round-158 (N30): the eval-cache flush is a no-op while the cache is clean, so it
+    //   runs on EVERY exit event — a visibilitychange flush 200 ms before pagehide must not
+    //   swallow the pagehide one and lose whatever was written in between. Only the
+    //   unconditional snapshot write below stays throttled.
     try{window._flushReviewEvalCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    const _now=(typeof performance!=='undefined'&&performance.now)?performance.now():Date.now();
+    if(_lastFlushAt!==null&&_now-_lastFlushAt<1500)return;
+    _lastFlushAt=_now;
+    // v1.2.4 round-124 (exit save): the game snapshot goes with the eval cache, so a
+    //   background kill also leaves something to recover.
+    try{if(typeof window._saveRecoverySnapshot==='function')window._saveRecoverySnapshot();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     // Also flush SharedPreferences pending writes (covers persistentSet async writes)
     try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentFlush)AndroidBridge.persistentFlush();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   }
@@ -323,26 +467,110 @@ window._flushReviewEvalCache=function(){
 // Track which review step the eval was requested for — allows onEngineEval to
 // discard stale callbacks when the user has navigated to a different step.
 let _reviewEvalRequestedStep=-1;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setReviewEvalRequestedStep(v){_reviewEvalRequestedStep=v;}
 // Debounce timer for review eval — prevents rapid navigation from triggering multiple engine evals
 let _reviewEvalDebounceTimer=null;
 // Flag: after startGame() or importFEN(), the first engineGo call must use engineGoNewGame()
 // to send ucinewgame atomically on the same thread (fixes race condition bug)
 let _needNewGameForEngine=true;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setNeedNewGameForEngine(v){_needNewGameForEngine=v;}
 let showAboutPage=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowAboutPage(v){showAboutPage=v;}
 let showEngineConfig=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowEngineConfig(v){showEngineConfig=v;}
 let showImportDialog=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowImportDialog(v){showImportDialog=v;}
 // v1.0.4 Round-5 Rev27: Resign confirmation dialog state + winner color.
 // _resignWinnerColor is set when the human resigns: it stores the color that
 // WINS (i.e. the AI's color). Used by _gameOverStrFromStatus() and _buildPGNString()
 // to produce the correct display text and PGN [Result]/[Termination] tags.
 let showResignConfirm=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowResignConfirm(v){showResignConfirm=v;}
 let _resignWinnerColor=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setResignWinnerColor(v){_resignWinnerColor=v;}
 // v1.0.4 Rev47: Timeout winner color — stores which color WINS by timeout.
 // Used by _gameOverStrFromStatus('timeout') for re-localization on language toggle.
 let _timeoutWinnerColor=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setTimeoutWinnerColor(v){_timeoutWinnerColor=v;}
 // v1.0.4 Round-5 Rev18: PGN cache manager dialog state
 let showPGNCacheManager=false;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setShowPGNCacheManager(v){showPGNCacheManager=v;}
 let _pgnCacheList=[]; // [{name, size, mtime, tags}]
+// round-152 (R15): tri-state list result — a read failure must not masquerade
+// as a successful empty cache. _refreshPGNCacheList resets this on every load.
+let _pgnCacheListError=false;
 let _pgnCacheSelected=new Set(); // set of names selected for deletion
 // v1.0.4 Round-5 Rev21: Tag filter / search state for PGN cache manager.
 // _pgnCacheFilter holds the currently-applied filter text (tag name or substring).
@@ -350,18 +578,81 @@ let _pgnCacheSelected=new Set(); // set of names selected for deletion
 // Empty string = no filter (show all entries).
 let _pgnCacheFilter='';
 let _pgnCacheFilterInput='';
+// v1.2.4 round-162 (A6): tag selection is a separate AND-filter from the text search.
+let _pgnCacheTagSel=new Set();
+let _pgnCacheTagSpecial='';
+function getPgnCacheTagSel(){return _pgnCacheTagSel;}
+function setPgnCacheTagSel(v){_pgnCacheTagSel=(v instanceof Set)?v:new Set();}
+function getPgnCacheTagSpecial(){return _pgnCacheTagSpecial;}
+function setPgnCacheTagSpecial(v){_pgnCacheTagSpecial=String(v||'');}
 let engineConfigData=null;
 let engineSettingsData=null;
+// v1.2.4 round-162 (D): the native store persists (limitStrength, elo); JS starts with
+// engineSettingsData=null on a cold start, so getEffectiveAILevel() fell back to aiLevel=4
+// and the first dispatch overwrote the user's saved strength with Elo 2442.
+let _strengthHydrated=false;
+let _strengthHydrateAttemptAt=0;
+// v1.2.4 round-164: the last verified (limitStrength, elo) pair survives a failed
+//   settings-panel reload. engineSettingsData stays null for the panel's loading state,
+//   while dispatch still reads this cached strength instead of falling back to aiLevel.
+let _verifiedStrength=null;
+function _rememberVerifiedStrength(limitStrength,elo){
+  if(typeof limitStrength!=='boolean'||typeof elo!=='number'||!Number.isFinite(elo)||elo<=0)return false;
+  _verifiedStrength={limitStrength:limitStrength,elo:Math.round(elo)};
+  _strengthHydrated=true;
+  return true;
+}
+function _getStrengthSettings(){
+  const _cur=engineSettingsData;
+  if(_cur&&typeof _cur.limitStrength==='boolean'&&typeof _cur.elo==='number'&&Number.isFinite(_cur.elo)&&_cur.elo>0)return _cur;
+  return _verifiedStrength||_cur||null;
+}
+function _isStrengthKnown(){return _strengthHydrated===true;}
+// v1.2.4 round-162 (D7): true after onEngineError('engine_file_missing'); cleared by onEngineReady.
+function _engineUnavailableNow(){return typeof window!=='undefined'&&window._engineUnavailable===true;}
+function _resetStrengthHydrated(){_strengthHydrated=false;_strengthHydrateAttemptAt=0;_verifiedStrength=null;}
+function _hydrateStrengthFromNative(force){
+  if(_strengthHydrated===true)return true;
+  try{
+    const _now=Date.now();
+    if(force!==true&&_strengthHydrateAttemptAt&&_now-_strengthHydrateAttemptAt<30000)return false;
+    _strengthHydrateAttemptAt=_now;
+    if(typeof AndroidBridge==='undefined'||typeof AndroidBridge.getEngineSettings!=='function')return false;
+    const raw=AndroidBridge.getEngineSettings();
+    if(typeof raw!=='string'||!raw)return false;
+    const s=JSON.parse(raw);
+    if(!s||typeof s.limitStrength!=='boolean'||typeof s.elo!=='number'||!Number.isFinite(s.elo)||s.elo<=0)return false;
+    engineSettingsData=Object.assign({},engineSettingsData||{},s);
+    _rememberVerifiedStrength(s.limitStrength,s.elo);
+    _strengthHydrated=true;
+    try{if(typeof render==='function')render();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    return true;
+  }catch(e){console.warn('[AIBridge] strength hydrate failed:',e?.message?e.message:e);return false;}
+}
 let engineConfigTab='engine';
 // v1.0.3: Cache the original PGN text from imports so the stats page can
 // access the complete PGN with all headers ([FEN], [SetUp], [TimeControl],
 // [%clk] comments, etc.) — not just the rebuilt move text from _buildPGNString().
 // Set by importPGN/importPGNFile, cleared by startGame.
 let _cachedOriginalPGN=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setCachedOriginalPGN(v){_cachedOriginalPGN=v;}
 // v1.0.3: Cached FEN from setup mode — when the user sets up a custom position
 // and then plays moves, this FEN is included in the exported PGN as [FEN] and
 // [SetUp "1"] headers. Set by exitSetup, cleared by startGame.
 let _setupFEN=null;
+// v1.2.4 round-93 (Sonar PR#68 failure #16, Reliability BLOCKER): see the
+//   matching note in game-logic.js. All chess.src modules share one
+//   <script>; route cross-module writes through this setter so Sonar's
+//   per-file analysis never sees a bare assignment to an undeclared name.
+function _setSetupFEN(v){_setupFEN=v;}
 // v1.0.3: Starting move number for display when a PGN with [FEN] header is
 // imported (or a FEN with fullMoveNumber>1 is pasted). The move list and PGN
 // export use Math.floor(i/2) + _importedStartMoveNum for the move pair number,
@@ -369,6 +660,15 @@ let _setupFEN=null;
 // instead of "1. Bxf7+ Kxf7 2. Ne5 ...".
 // Default 1 (standard initial position). Reset by startGame.
 let _importedStartMoveNum=1;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setImportedStartMoveNum(v){_importedStartMoveNum=v;}
 let showVariations=false; // 💬显示变例 toggle state
 let _reviewAnalyzeSafetyTimer=null; // Safety timeout for reviewAnalyzeAll (prevents infinite hang)
 // v1.2.3 round-57c (crash-loop terminator): wall-clock timestamp
@@ -383,6 +683,14 @@ let _reviewAnalyzeSafetyTimer=null; // Safety timeout for reviewAnalyzeAll (prev
 //   start and on every completed step; a healthy batch (each step ≤60s of
 //   silence + cached) can never trip it.
 let _batchLastStepCompletedAt=0;
+// v1.2.4 round-161 (N09): steps completed by the CURRENT analyze-all batch, tracked
+//   INDEPENDENTLY of the eval-cache cap (MAX_ENTRIES=2000). A game longer than the
+//   cap evicts its oldest entries while the batch is still running, so "is it in the
+//   cache" can never be the completion signal: the completion scan kept finding the
+//   evicted steps again, re-dispatched them, and the batch never reached "all
+//   analyzed" (the 2000-step wall). Cleared when a batch starts; the batch scans in
+//   ui.js treat a cache hit OR a member of this set as done.
+let _reviewBatchCompletedSteps=null;
 // v1.2.3 round-56 (B1): all writes/reads use performance.now() (monotonic) —
 //   Date.now() jumps on system-clock changes (NTP sync, user adjustment) and
 //   could stall or false-trigger the 120s heartbeat-restart check.
@@ -400,6 +708,289 @@ let _lastEngineCallbackTime=0; // Monotonic timestamp (performance.now()) of las
 //   - _reviewAnalyzeReturnStep: step to return to after the batch completes
 //     (captured at batch start; user nav during batch doesn't change it).
 let _reviewAnalyzeStep=-1;
+
+// v1.2.4 round-101 (A方案, 「已分析数」不一致): 「本局已分析数」的单一真源。
+//
+// 背景：通知栏与复盘界面此前用两个语义不同的量当分子 —— 通知栏用
+//   _reviewAnalyzeStep+1（当前批次走到的步序，position），复盘界面用
+//   _reviewEvalCache.size（缓存条目总数，count）。二者由 6 个条件触发分歧：
+//   优先插队直接改写 _reviewAnalyzeStep；步骤推进与缓存写入不是同一动作；
+//   PGN [eval] 注释 / 手动单步 / 终局哨兵值都会写缓存；页面重载后跨局缓存残留；
+//   缓存删除与 LRU 淘汰；以及通知栏 1 秒节流 + 相同文本去重。
+//
+// 本函数返回「reviewStates 覆盖范围内实际有缓存的步数」，即用户真正想看到的
+//   「已分析数」。它对上述 6 个条件全部免疫：
+//   - 不依赖 _reviewAnalyzeStep（插队不影响）；
+//   - 按 0..reviewStates.length-1 逐格 has() 计数（非批次写入也计入，符合语义）；
+//   - 越界 key（跨局残留）不在范围内，不计入；
+//   - 删除/淘汰后立即反映。
+//
+// 分母口径不变：reviewStates.length === moveRecords.length + 1（ui.js:3121-3132）。
+// v1.2.4 round-116 (P2-28): the count used to be recomputed by scanning
+//   0..reviewStates.length-1 on EVERY progress tick (before the notification
+//   throttle), i.e. O(N) per tick for a whole analyze-all batch. It is now
+//   memoised on (cache mutation generation, reviewStates length) — the cache
+//   bumps its generation in set/delete/clear/evict, so a tick that arrives
+//   while nothing changed costs one comparison instead of a full scan.
+let _reviewAnalyzedCountCache=-1;
+let _reviewAnalyzedCountGen=-1;
+let _reviewAnalyzedCountLen=-1;
+let _reviewAnalyzedCountSet=null;
+let _reviewAnalyzedCountSetSize=-1;
+// v1.2.4 round-163 (C2-2): single funnel for "this step completed in the CURRENT batch".
+// Keeps the set in sync with every cache write path so LRU eviction cannot lose completion.
+function _markReviewBatchStepCompleted(step){
+  if(typeof step!=='number'||!Number.isInteger(step))return;
+  if(step<0)return;
+  const _max=(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords))?moveRecords.length:-1;
+  if(_max>=0&&step>_max)return;
+  if(!_reviewBatchCompletedSteps||typeof _reviewBatchCompletedSteps.add!=='function')return;
+  if(!_reviewBatchCompletedSteps.has(step)){
+    _reviewBatchCompletedSteps.add(step);
+    _reviewAnalyzedCountCache=-1;
+  }
+}
+function _reviewAnalyzedCount(){
+  try{
+    if(_reviewEvalCache===undefined||!_reviewEvalCache||typeof _reviewEvalCache.has!=='function')return 0;
+    const _n=(typeof reviewStates!=='undefined'&&reviewStates&&reviewStates.length>0)?reviewStates.length:0;
+    if(_n===0)return 0;
+    const _gen=(typeof _reviewEvalCache._mutGen==='function')?_reviewEvalCache._mutGen():-1;
+    const _set=(typeof _reviewBatchCompletedSteps!=='undefined')?_reviewBatchCompletedSteps:null;
+    const _setSize=(_set&&typeof _set.size==='number')?_set.size:0;
+    if(_reviewAnalyzedCountCache>=0&&_reviewAnalyzedCountGen===_gen&&_reviewAnalyzedCountLen===_n
+       &&_reviewAnalyzedCountSet===_set&&_reviewAnalyzedCountSetSize===_setSize){
+      return _reviewAnalyzedCountCache;
+    }
+    let _c=0;
+    for(let i=0;i<_n;i++){
+      if(_reviewEvalCache.has(i)||(_set&&typeof _set.has==='function'&&_set.has(i)))_c++;
+    }
+    _reviewAnalyzedCountCache=_c;_reviewAnalyzedCountGen=_gen;_reviewAnalyzedCountLen=_n;
+    _reviewAnalyzedCountSet=_set;_reviewAnalyzedCountSetSize=_setSize;
+    return _c;
+  }catch(e){console.warn('[AIBridge] _reviewAnalyzedCount failed:',e?.message?e.message:e);return 0;}
+}
+
+// v1.2.4 round-103 (T-01/T-02/T-03): 跨对局键空间净化改为**按步失效**。
+//
+// round-101 的做法是「整局一个哈希 token，不匹配就 clear()」。缓存本身是**按步序**
+//   为键的，所以「整局清空」会连带删掉局面并未改变的步骤 —— 三条真实数据丢失路径：
+//   ① 同一局追加一步后 token 变 → 此前已分析且局面未变的步骤全被删；
+//   ② importPGN() 写入 [%eval] 后 enterReview() 看到新局 token → 刚导入的评估被删；
+//   ③ 升级后 token key 缺失（读出 null）→ null !== tok → 首次进复盘即清空旧缓存。
+//
+// 正确口径：步 i 的评估只依赖「起始局面 + 第 0..i-1 步走法」。因此
+//   · 起始局面变 → 全部失效；
+//   · 否则找出**首个分歧走法索引 j**，只删除 key > j。步 j 本身仍然有效 —— 它只
+//     依赖第 0..j-1 步，而这些步都未变。
+//
+// token 格式（存在独立 key，**缓存本体的序列化格式不变**，因此无需迁移）：
+//   "<起始局面哈希>:<走法哈希>,<走法哈希>,..."
+// 两个 token 的公共前缀长度恰好等于两局一致的走法数 —— 这就是按步失效所需的全部信息。
+const _REVIEW_GAME_TOKEN_KEY='Regalia_reviewEvalCacheGame';
+
+// 起始局面取 reviewBaseState：enterReview()（ui.js:4643）与 importPGN()
+//   （tablebase.js:1505）都先于本函数赋值。旧实现读 reviewStates[0]，但 enterReview()
+//   在绑定前才执行 reviewStates=[]，所以那一分支在这条路径上恒为假 —— 起始局面
+//   从未真正参与过比对。
+// v1.2.4 round-159 (N35): use the canonical position key, not the 32-bit Zobrist hash —
+//   computeHash ignores the Chess960 rook-file fields (round-152 R18) and is not a game-identity key.
+function _reviewGameToken(){
+  try{
+    // v1.2.4 round-175 (P1-07): without a review base there is NO game identity to
+    //   claim. Returning the parseable sentinel '0:' made _reviewEvalCacheBindGame()
+    //   treat a normal-game export bind as a mismatching game and WIPE the cache.
+    if(typeof reviewBaseState==='undefined'||!reviewBaseState)return null;
+    let _sh='';
+    if(typeof _positionKey==='function')_sh=_positionKey(reviewBaseState);
+    else if(typeof computeHash==='function')_sh=String(computeHash(reviewBaseState)>>>0);
+    if(!_sh)return null;
+    // v1.2.4 round-169 (#22): the start position's halfmove clock is part of the game
+    //   identity. Two games with the same board, side and moves but a different starting
+    //   clock (e.g. 149 vs 0) have a different 75-move draw status, so a terminal draw
+    //   entry cached for one must not be read back for the other. It is kept OUT of
+    //   _positionKey() (FIDE repetition identity) and appended as a separate segment so
+    //   the canonical start key stays intact.
+    const _h=Number(reviewBaseState.halfMoveClock);
+    const _hm='|h'+(Number.isFinite(_h)&&_h>0?Math.trunc(_h):0);
+    const _n=(typeof moveRecords!=='undefined'&&moveRecords)?moveRecords.length:0;
+    const _mv=new Array(_n);
+    for(let i=0;i<_n;i++){
+      const mr=moveRecords[i];
+      let t='';
+      if(mr){
+        if(mr.notation) t=String(mr.notation);
+        else if(mr.san) t=String(mr.san);
+        else if(mr.from!==undefined&&mr.to!==undefined) t=String(mr.from)+String(mr.to);
+      }
+      let h=0;
+      for(let k=0;k<t.length;k++)h=(h*31+t.charCodeAt(k))>>>0;
+      _mv[i]=h;
+    }
+    return _sh+_hm+':'+_mv.join(',');
+  }catch(e){console.warn('[AIBridge] _reviewGameToken failed:',e?.message?e.message:e);return null;}
+}
+
+// 解析 round-103 格式；缺 key 或 round-101/102 的单哈希旧格式一律返回 null，
+//   由调用方决定「采用」还是「清空」。
+function _parseReviewGameToken(tok){
+  if(typeof tok!=='string'||tok==='')return null;
+  const _i=tok.indexOf(':');
+  if(_i<0)return null;
+  let _s=tok.slice(0,_i);
+  // v1.2.4 round-169 (#22): optional "|h<n>" start-clock segment. Tokens written before
+  //   this round have none (_hm stays null) and remain parseable so the upgrade adopts them.
+  let _hm=null;
+  const _hp=_s.lastIndexOf('|');
+  if(_hp>=0){
+    if(!/^\|h\d+$/.test(_s.slice(_hp)))return null;
+    _hm=Number(_s.slice(_hp+2));
+    _s=_s.slice(0,_hp);
+  }
+  let _start;
+  if(/^\d+$/.test(_s))_start=Number(_s); // legacy Zobrist hash token
+  else if(/^[wb](?:[pnbrqk][WB]|\.\.){64}(?:(?:[KQkq][0-7-])|--){4}(?:--|[0-7]{2})$/.test(_s))_start=_s;
+  else return null;
+  const _rest=tok.slice(_i+1);
+  const _mv=[];
+  if(_rest!==''){
+    const _parts=_rest.split(',');
+    for(const _part of _parts){
+      if(!/^\d+$/.test(_part))return null;
+      _mv.push(Number(_part));
+    }
+  }
+  return {start:_start,moves:_mv,halfmove:_hm};
+}
+
+function _reviewEvalCacheReadToken(){
+  let _prev=null;
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentGet){
+      _prev=AndroidBridge.persistentGet(_REVIEW_GAME_TOKEN_KEY);
+    }
+  }catch(e){_prev=null;}
+  if(_prev===null||_prev===undefined){
+    try{_prev=localStorage.getItem(_REVIEW_GAME_TOKEN_KEY);}catch(e){_prev=null;}
+  }
+  return (_prev===null||_prev===undefined||_prev==='')?null:String(_prev);
+}
+
+// 记录「这份缓存属于当前这一局」。importPGN() 在**成功路径**上也调用它，使随后
+//   enterReview() 看到匹配 token 而不再清空刚导入的 [%eval]（T-02）。
+// v1.2.4 round-125: keep the in-memory owner in step with the persisted token, so
+//   _reviewEvalCacheBindGame() compares against the game the entries belong to.
+// v1.2.4 round-154 (N27/N28): the two are separate facts. The IN-MEMORY owner names the
+//   game the entries in the map belong to; the PERSISTED token says what reached disk. A
+//   failed flush may only hold the persisted copy back — leaving the in-memory owner on the
+//   OLD game made the next bind purge again and delete the evals the new game had already
+//   computed in the meantime.
+function _reviewEvalCacheSetMemoryOwner(tok){
+  try{if(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache.setRecordToken==='function')_reviewEvalCache.setRecordToken(tok);}catch(e){/* best-effort */}
+}
+function _reviewEvalCachePersistToken(tok){
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSetSync){
+      AndroidBridge.persistentSetSync(_REVIEW_GAME_TOKEN_KEY,tok);
+    }
+  }catch(e){/* best-effort */}
+  try{localStorage.setItem(_REVIEW_GAME_TOKEN_KEY,tok);}catch(e){/* best-effort */}
+}
+function _reviewEvalCacheWriteToken(tok){
+  _reviewEvalCacheSetMemoryOwner(tok);
+  // v1.2.4 round-176 (B-03): the token must never outrun the cache it names. Flush the
+  //   record first; a failed flush leaves the persisted token on the old game so the next
+  //   bind still sees the mismatch and retries instead of adopting stale evals.
+  let _flushed=false;
+  try{_flushed=(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&typeof _reviewEvalCache._flushSync==='function')&&_reviewEvalCache._flushSync()!==false;}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
+  if(_flushed)_reviewEvalCachePersistToken(tok);
+  return _flushed;
+}
+
+function _reviewEvalCacheBindGame(){
+  try{
+    if(_reviewEvalCache===undefined||!_reviewEvalCache)return;
+    const _tok=_reviewGameToken();
+    // v1.2.4 round-175 (P1-07): no current game identity (normal game without a
+    //   review base, or a token failure) — leave the cache/token untouched.
+    if(typeof _tok!=='string'||_tok===''||_tok==='0:')return;
+    // v1.2.4 round-124 (B9): the record's own token is authoritative; the separate
+    //   key is only a derived cache and is used when no record token exists.
+    const _recTok=(typeof _reviewEvalCache.recordToken==='function')?_reviewEvalCache.recordToken():null;
+    const _prev=(_recTok!==null&&_recTok!==undefined)?_recTok:_reviewEvalCacheReadToken();
+    if(_prev===null){
+      // T-03：升级后尚无 token key —— **采用**现有缓存并写入 token。在此处清空
+      //   会静默丢掉用户已经付出引擎时间的评估。
+      _reviewEvalCacheWriteToken(_tok);
+      return;
+    }
+    const _old=_parseReviewGameToken(_prev);
+    if(!_old){
+      // round-101/102 的 token 是单个哈希、没有逐走法粒度，无法证明这份缓存属于
+      //   哪一局。**清空**：错误评估会误导用户，缺失评估只花引擎时间。
+      try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
+      // v1.2.4 round-104 (T-02): flush BEFORE the token write — see the note on
+      //   the main path below. clear() already forces a sync write, but it can
+      //   fail (both backends down), and then the token must not get ahead of it.
+      // v1.2.4 round-153 (O10): a FAILED flush keeps the old token, so the next bind
+      //   still sees the mismatch and retries the purge instead of adopting the cache.
+      // v1.2.4 round-154 (N27/N28): the purge landed in memory — claim the current game
+      //   there now, so a failed flush below only retries the write.
+      _reviewEvalCacheSetMemoryOwner(_tok);
+      let _purged=false;
+      try{_purged=_reviewEvalCache._flushSync()!==false;}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
+      if(_purged)_reviewEvalCachePersistToken(_tok);
+      return;
+    }
+    const _cur=_parseReviewGameToken(_tok);
+    // Legacy numeric token (pre-round-159 Zobrist hash): adopt the existing cache when its
+    //   start hash still matches, so the format upgrade alone does not purge it.
+    const _legacyStart=typeof _old.start==='number'&&typeof _cur?.start==='string'
+      &&typeof computeHash==='function'&&typeof reviewBaseState!=='undefined'&&reviewBaseState
+      &&String(computeHash(reviewBaseState)>>>0)===String(_old.start);
+    // v1.2.4 round-169 (#22): a start whose halfmove clock differs is a different game even
+    //   when board, side and moves match. Pre-round-169 tokens carry no clock (null) and are
+    //   adopted once so a format upgrade does not discard cached evals.
+    const _hmDiff=_old.halfmove!==null&&_cur?.halfmove!==null&&_old.halfmove!==_cur?.halfmove;
+    if((_old.start!==_cur?.start||_hmDiff)&&!_legacyStart){
+      try{_reviewEvalCache.clear();}catch(e){console.warn('[AIBridge] eval cache purge failed:',e?.message?e.message:e);}
+    }else{
+      const _a=_old.moves,_b=_cur.moves;
+      const _n=Math.min(_a.length,_b.length);
+      let _j=_n;
+      for(let i=0;i<_n;i++){if(_a[i]!==_b[i]){_j=i;break;}}
+      if(_j<_a.length||_j<_b.length){
+        // 先收集再删除，避免在迭代 keys() 的同时改动 Map。
+        const _drop=[];
+        try{
+          for(const _k of _reviewEvalCache.keys()){if(Number(_k)>_j)_drop.push(_k);}
+        }catch(e){console.warn('[AIBridge] eval cache key scan failed:',e?.message?e.message:e);}
+        for(const _d of _drop){
+          try{_reviewEvalCache.delete(_d);}catch(e){console.warn('[AIBridge] eval cache drop failed:',e?.message?e.message:e);}
+        }
+      }
+    }
+    // v1.2.4 round-104 (T-02): the per-key delete() above only arms a 150 ms
+    //   DEBOUNCE_MS save (ai-bridge.js:297), while the token write below is
+    //   SYNCHRONOUS. If the app is killed before that debounce fires and without
+    //   onPause / onStop / onDestroy (which would call _flushReviewEvalCache()),
+    //   the disk would hold the NEW token next to the OLD cache — on the next
+    //   bind the tokens match, nothing is deleted, and the review page would
+    //   show the previous game's evals until the game changes. The token must
+    //   never get ahead of the cache mutation, so flush first.
+    // v1.2.4 round-153 (O10): the token may only advance after the cache mutation is
+    //   durable; otherwise the next bind matches tokens next to the OLD cache and keeps
+    //   the previous game's evals. A failed flush leaves the mismatch in place.
+    // v1.2.4 round-154 (N27/N28): the mutation above already landed in MEMORY, so the
+    //   in-memory owner advances here regardless — only the persisted token waits for the
+    //   flush. A retry then writes instead of purging the new game's evals a second time.
+    _reviewEvalCacheSetMemoryOwner(_tok);
+    let _flushed=false;
+    try{_flushed=_reviewEvalCache._flushSync()!==false;}catch(e){console.warn('[AIBridge] eval cache flush failed:',e?.message?e.message:e);}
+    if(_flushed)_reviewEvalCachePersistToken(_tok);
+  }catch(e){console.warn('[AIBridge] _reviewEvalCacheBindGame failed:',e?.message?e.message:e);}
+}
 // v1.1.1 Phase 65: Export annotation dialog state for handleBackPress integration
 let _pgnExportDialogActive=false;
 let _pgnExportDialogDismiss=null;
@@ -416,9 +1007,7 @@ let _batchLastDispatched=null; // {step, gen, fen, blackTurn} or null
 //   timeout or engine-not-ready). Reset on successful dispatch/callback; at 3
 //   consecutive failures the batch is terminated instead of ghost-looping.
 let _batchConsecutiveFail=0;
-// v1.2.3 round-44 (G11): batch write mode — during analyze-all, _reviewEvalCache
-//   skips per-set disk writes (marks dirty only); flushed once at batch end.
-let _batchWriteMode=false;
+// v1.2.4 round-166 (B11): _batchWriteMode is declared above the eval-cache constructor.
 // v1.0.4 Rev24 NEW: Human player's custom name (rename feature).
 // Loaded from persistent storage at module init. When non-null, used in:
 //   - Player bar display (ui.js)
@@ -426,6 +1015,21 @@ let _batchWriteMode=false;
 //   - PGN cache archives and clipboard copies
 // Persists across sessions via AndroidBridge.persistentSet('Regalia_humanName', ...).
 let _humanPlayerName=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setHumanPlayerName(v){
+  _humanPlayerName=v;
+  // v1.2.4 round-141: importPGN persists the imported name, so the rollback accessor must
+  //   put the persisted key back too -- memory-only left the imported name in storage and
+  //   it came back on the next launch. persistentSet(key,null) removes the key.
+  try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.persistentSet)AndroidBridge.persistentSet('Regalia_humanName',v==null?null:v);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+}
 // v1.0.4 Rev24 NEW: Explicit player names from PGN import.
 // When set (non-null), _buildPGNString uses these verbatim for [White]/[Black]
 // instead of the default "你"/"AI对手". Cleared by startGame().
@@ -433,7 +1037,25 @@ let _humanPlayerName=null;
 //   `let x;` is already undefined by default; explicit `= undefined` is
 //   redundant and can mislead readers into thinking there's special semantics.
 let playerWhite;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPlayerWhite(v){playerWhite=v;}
 let playerBlack;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPlayerBlack(v){playerBlack=v;}
 // v1.0.4 Rev24: Load _humanPlayerName from persistent storage at module init.
 // This runs synchronously, so the name is available before the first render.
 try{
@@ -449,10 +1071,25 @@ let scannedEngines=[];
 let _pendingSwitchPath=null;
 // Cached multiPV setting from engine config — avoids JNI call per progress tick
 let _cachedMultiPV=1;
+// v1.2.4 round-120 (R120-01): the cap check added in R117-04 must not drop lines
+//   before the cap has been synced from the persisted settings. On a cold start
+//   the user can request a hint without ever opening the engine settings, so
+//   _cachedMultiPV is still 1 while the native search emits index 2..N — the
+//   check then silently discarded them and the hint bar showed only line 1.
+let _multiPVCapSynced=false;
 // v1.2.3 round-30 (robustness): generation token for onSettingsImported's
 //   safety-net setTimeout closures. Incremented on each new import so any
 //   pending closures from a previous import become no-ops.
 let _settingsImportGen=0;
+// v1.2.4 round-98 (Sonar PR#68 failure #12, Reliability BLOCKER): route the
+//   cross-module increment through this accessor (round-93 pattern); the
+//   single lexical binding is unchanged, per-file analysis sees only a call.
+function _bumpSettingsImportGen(){_settingsImportGen=Math.trunc(_settingsImportGen)+1;return _settingsImportGen;}
+// v1.2.4 round-155 (N23/N24): generation of the settings panel when the current import was
+//   requested; a panel reopened during the import gets a newer one from openEngineConfig().
+let _settingsImportPanelGen=0;
+// v1.2.4 round-155 (N50/N51): identity (Java generation) of the settings read in flight.
+let _settingsImportReadGen=0;
 
 // ===================== HAPTIC FEEDBACK MANAGER =====================
 // 5-level compatibility degradation chain for haptic feedback
@@ -631,6 +1268,17 @@ function _armEvalSafetyTimer(isReview){
   },isReview?45000:30000);
 }
 
+// v1.2.4 round-176 (B-02): every discard branch of onEngineEval must settle the
+//   manual-eval bookkeeping — a dropped callback delivers no result, so the loading
+//   flag and the watchdog are cleared and the eval displays are refreshed. The
+//   round-100 T-30 mode-mismatch branch already did this inline; the three stale
+//   branches below now share this helper.
+function _settleDiscardedEngineEval(){
+  _evalLoading=false;
+  if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
+  try{if(typeof _updateAllEvalDisplays==='function')_updateAllEvalDisplays();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+}
+
 let _toastTimer=0;
 // v1.2.3 round-30 (perf): track the inner 300ms removal timer so rapid
 //   showToast() calls don't leave orphaned timers that fire on already-
@@ -673,6 +1321,10 @@ function showToast(msg,duration=3750){
   if(_toastRemoveTimer)clearTimeout(_toastRemoveTimer);
   const t=document.createElement('div');
   t.id='_toast';
+  // v1.2.4 round-180 (A05): toast messages are announced politely by screen
+  //   readers (role=status / aria-live=polite) without stealing focus.
+  t.setAttribute('role','status');
+  t.setAttribute('aria-live','polite');
   t.style.cssText='position:fixed;bottom:60px;left:50%;transform:translateX(-50%);background:var(--overlay-card-bg);color:var(--text);padding:10px 24px;border-radius:6px;font-size:.85rem;z-index:10000;border:1px solid var(--border2);box-shadow:var(--panel-shadow);pointer-events:none;opacity:0;transition:opacity .3s;font-family:system-ui,-apple-system,sans-serif';
   t.textContent=msg;
   document.body.appendChild(t);
@@ -695,7 +1347,14 @@ let _lastNotificationInfo='';
 let _notificationThrottleTimer=0;
 let _pendingNotificationInfo=''; // v1.0.7 PHASE 19: buffer last info during throttle window
 function _updateEngineNotification(info){
-  if(!info||info===_lastNotificationInfo)return;
+  if(!info)return;
+  // v1.2.4 round-155 (N18): record the pending value BEFORE the delivered-state dedup —
+  //   a Ready matching the last delivered state must still cancel a pending error update.
+  if(_notificationThrottleTimer){
+    _pendingNotificationInfo=info;
+    return;
+  }
+  if(info===_lastNotificationInfo)return;
   // v1.0.7 BUG FIX:
   // Previously the cache was updated BEFORE the throttle check, so when a
   // second change arrived during the throttle window we'd early-return on the
@@ -704,15 +1363,9 @@ function _updateEngineNotification(info){
   // the same new value would be skipped because the cache already held it —
   // the notification bar was stuck on the first value seen.
   // Fix: only update the cache when we actually push the notification.
-  if(_notificationThrottleTimer){
-    // v1.0.7 PHASE 19 (bug fix): Buffer the latest info so it gets pushed when
-    // the throttle window expires. Without this, if the engine stops emitting
-    // progress during the 1s window, the last-seen info is silently dropped.
-    _pendingNotificationInfo=info;
-    return;
-  }
-  _lastNotificationInfo=info;
-  // Throttle: update notification at most once per second
+  // Throttle: update notification at most once per second.  Do not commit
+  // _lastNotificationInfo here: a throwing or absent bridge has not displayed
+  // anything, so the identical info must remain eligible for a later retry.
   _notificationThrottleTimer=setTimeout(function(){
     _notificationThrottleTimer=0;
     // v1.0.7 PHASE 19: Flush any pending info that arrived during the throttle window
@@ -723,7 +1376,12 @@ function _updateEngineNotification(info){
   },1000);
   try{
     if(typeof AndroidBridge!=='undefined'&&AndroidBridge.updateEngineNotification){
-      AndroidBridge.updateEngineNotification('Stockfish 19 · '+info);
+      const _delivered=AndroidBridge.updateEngineNotification('Stockfish 19 · '+info);
+      // R-18: the dedup cache is a delivery receipt, not merely a last-attempt
+      // marker. Commit it only after the native call returns successfully.
+      // v1.2.4 round-122 (R122-08): 原生方法现在返回是否真的投递成功；显式 false（服务未运行或
+      //   通知投递失败）时不提交，同一状态之后还能重试。undefined 视为旧原生实现，保持原行为。
+      if(_delivered!==false)_lastNotificationInfo=info;
     }
   }catch(e){console.warn('[AIBridge] updateEngineNotification failed:',e.message);}
 }
@@ -731,11 +1389,14 @@ function _updateEngineNotification(info){
 // Unified AndroidBridge call wrapper — prevents Native exceptions from hanging JS state
 // @param {function} fn - Function receiving AndroidBridge object
 // @param {function} [fallback] - Optional fallback when bridge unavailable
-// @param {boolean} [requireEngine] - If true, only call fn when engine is ready (default: true for backward compat)
+// @param {boolean} [requireEngine] - If true, only call fn when engine is ready (default: false — opt-in)
 function _bridgeCall(fn,fallback,requireEngine){
   try{
     if(typeof AndroidBridge!=='undefined'){
-      if(requireEngine===false||(typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady())){
+      // v1.2.4 round-152 (R42): opt-in guard — all 18 existing callers pass false,
+      //   so this change preserves behaviour while preventing future omissions from
+      //   silently skipping callbacks.
+      if(requireEngine!==true||(typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady())){
         return fn(AndroidBridge);
       }
     }
@@ -800,20 +1461,23 @@ function _isLightMode(){
   }
 }
 function _loadingKingIconHTML(){
-  // Same piece styling as .sq .pc.w (white) / .sq .pc.bk (black) in index.html.tpl.
-  // round-60 (F-1): uses the shared _KING_PIECE_STYLE from game-logic.js —
-  // the first module in the bundle, initialized before this top-level call
-  // runs. (Previously the constant lived in ui.js and the typeof guard here
-  // could NOT see it: typeof on a TDZ const throws ReferenceError, the catch
-  // swallowed it, and this function silently used the inline fallback copy
-  // on every app start — the dedup was void. Verifier V1-30 pins the fix.)
-  // \uFE0E is Variation Selector-15 (text-presentation).
-  const ps=_isLightMode()?_KING_PIECE_STYLE.black:_KING_PIECE_STYLE.white;
-  return '<div style="font-size:4rem;margin-bottom:16px;font-weight:400;color:'+ps.color+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;font-variant-emoji:text">'+ps.sym+'\uFE0E</div>';
+  // v1.2.4 round-162 (A1): shared _kingGlyphHTML() from game-logic.js — one renderer
+  // for board pieces, header crests and the loading overlay (full font stack,
+  // weight 400, -webkit-font-variant-emoji).
+  const color=_isLightMode()?'black':'white';
+  return '<div style="margin-bottom:16px;line-height:1">'+_kingGlyphHTML(color,'4')+'</div>';
 }
 function _showLoadingOverlay(){
+  // v1.2.4 round-162 (G): reset the one-way latch so a re-shown overlay can hide again.
+  _loadingOverlayHiding=false;
+  if(typeof window!=='undefined'&&window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);window._loadingErrorHideTimer=null;}
   if(document.getElementById('_loadingOverlay'))return;
   const lo=document.createElement('div');lo.id='_loadingOverlay';
+  // v1.2.4 round-180 (A05): the loading overlay is a polite status region
+  //   (named + tabindex=-1 so focus/AT can land on it without entering tab order).
+  lo.setAttribute('role','status');
+  lo.setAttribute('aria-label',T('loading_ui'));
+  lo.setAttribute('tabindex','-1');
   // v1.0.8 PHASE 22: overlay background uses CSS var so it follows light/dark theme
   lo.style.cssText='position:fixed;inset:0;background:var(--overlay-bg);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:99999;font-family:system-ui,-apple-system,sans-serif';
   lo.innerHTML=`${_loadingKingIconHTML()}<div style="font-size:1.3rem;font-weight:900;color:var(--accent2);letter-spacing:2px;margin-bottom:12px">${T('loading_title')}</div><div id="_loadingStatus" style="color:var(--muted);font-size:.85rem;margin-bottom:20px">${T('loading_ui')}</div><div style="width:200px;height:4px;background:var(--input-bg);border-radius:2px;overflow:hidden;position:relative"><div id="_loadingBar" style="width:0%;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:2px;transition:width .4s cubic-bezier(.4,0,.2,1)"></div></div><div id="_loadingPct" style="color:var(--accent2);font-size:.7rem;margin-top:8px;font-weight:700;letter-spacing:1px">0%</div>`;
@@ -833,8 +1497,10 @@ function _updateLoadingStatus(msg,pct){
 }
 let _loadingOverlayHiding=false;
 function _hideLoadingOverlay(){
+  // v1.2.4 round-162 (G): this function no longer writes "engine ready / 100%".
+  // The success status is written ONLY by onEngineReady(); every terminal error /
+  // timeout / skip path sets its own status text before calling this.
   if(_loadingOverlayHiding){return;}_loadingOverlayHiding=true;
-  _updateLoadingStatus(T('engine_ready'),100);
   const lo=document.getElementById('_loadingOverlay');
   if(lo){lo.style.opacity='0';lo.style.transition='opacity .5s';setTimeout(()=>{if(lo.parentNode)lo.remove();},500);}
   // v1.2.3 round-19: the board becomes visible once the overlay finishes
@@ -883,13 +1549,39 @@ function _attemptEngineInit(){
   try{
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.initEngine==='function'){
       AndroidBridge.initEngine();
-      // v1.1.2 Phase 70: removed debug console.log (production cleanup)
+      // v1.2.4 round-162 (D): hydrate the persisted strength right after the bridge
+      // is confirmed present (never fabricate a fallback on failure).
+      try{if(typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     }else{
       console.warn('AndroidBridge.initEngine not available');
+      // v1.2.4 round-95 (C4): the bridge was absent. Re-arm the guard so a
+      //   later user-initiated Retry (or DOMContentLoaded) can actually
+      //   re-enter _attemptEngineInit(). A successful call keeps the flag
+      //   true, preserving startup de-duplication.
+      _engineInitAttempted=false;
     }
   }catch(e){
     console.error('Engine init call failed:',e);
+    _engineInitAttempted=false;
   }
+}
+// v1.2.4 round-100 (T-04): USER-INITIATED retry entry point.
+//   _attemptEngineInit() above is the STARTUP path and is guarded by
+//   _engineInitAttempted, so the immediate call + the DOMContentLoaded
+//   listener + the bridge-missing fallback can never start the engine
+//   twice (that de-duplication MUST be preserved).
+//   The round-94 "Reconnect / Later" dialog, however, is shown when the
+//   engine RE-CREATION threw (MainActivity.java:618-634) — a case where
+//   AndroidBridge.initEngine() had ALREADY been called successfully at
+//   startup, so _engineInitAttempted is still true and a plain
+//   _attemptEngineInit() call from the dialog's Retry button was a
+//   NO-OP (the user could retry forever with no effect).
+//   This entry point re-arms the flag EXPLICITLY and then runs the very
+//   same guarded function, so the startup de-duplication is intact and
+//   the user's retry actually re-runs the initialization.
+function _retryEngineInit(){
+  _engineInitAttempted=false;
+  _attemptEngineInit();
 }
 // Try immediately (for already-loaded pages) and also on DOMContentLoaded
 _attemptEngineInit();
@@ -904,6 +1596,8 @@ let _loadingFallbackTimerId=setTimeout(function(){
   _loadingFallbackTimerId=null;
   if(!_loadingOverlayHiding&&document.getElementById('_loadingOverlay')){
     console.warn('Engine init timeout (25s) — hiding loading overlay');
+    // v1.2.4 round-162 (G): a timeout is NOT "engine ready" — show the timeout text first.
+    try{_updateLoadingStatus(T('engine_loading_timeout'),_loadingPct);}catch(e){}
     _hideLoadingOverlay();
     // Render UI after hiding loading overlay
     render();
@@ -1048,7 +1742,13 @@ function _commentHasText(commentParts,importedComment,targetText){
 // v1.2.0 Phase 76+: Extracted game result derivation from _buildPGNString
 //   to reduce cognitive complexity (SonarCloud CS02).
 function _deriveGameResult(){
-  if(!gameOver)return '*';
+  if(!gameOver){
+    // v1.2.4 round-158 (N16): the imported [Result] is a game attribute — it must survive even
+    //   when the last move also carried an engine eval, so it is not only derivable from gameOver.
+    const _ir=(typeof window!=='undefined'&&typeof window._importedGameResult==='string')?window._importedGameResult:'';
+    if(_ir==='1-0'||_ir==='0-1'||_ir==='1/2-1/2')return _ir;
+    return '*';
+  }
   // Resign: winner is _resignWinnerColor
   if(_gameOverStatusKey !== undefined&&_gameOverStatusKey==='resign'
      &&typeof _resignWinnerColor!=='undefined'&&_resignWinnerColor){
@@ -1071,7 +1771,9 @@ function _deriveGameResult(){
        ||_gameOverStatusKey==='draw_50move'
        ||_gameOverStatusKey==='draw_75move'
        ||_gameOverStatusKey==='draw_repetition'
-       ||_gameOverStatusKey==='draw_5fold'){
+       ||_gameOverStatusKey==='draw_5fold'
+       // v1.2.4 round-86 (P0-39): player accepted the draw claim.
+       ||_gameOverStatusKey==='draw_agreement'){
       return '1/2-1/2';
     }
   }
@@ -1086,6 +1788,16 @@ function _needsShredderFEN(s){
   if(!s||!s.board||!s.castlingRights)return false;
   const cr=s.castlingRights;
   if(!cr.whiteKingside&&!cr.whiteQueenside&&!cr.blackKingside&&!cr.blackQueenside)return false;
+  // v1.2.4 round-189 (X-FEN parity with stats T-16): a RECORDED designated
+  //   rook file that is not the a/h corner cannot be expressed in plain KQkq —
+  //   Shredder letters are required. The corner checks below only look at
+  //   a1/h1, so a right whose rook sits on f1/b1 was reported as NOT needing
+  //   Shredder and generateFEN emitted "K"/"Q" (pointing at the h1/a1 rook)
+  //   instead of the designated file; re-importing that FEN moved the right.
+  if(cr.whiteKingside&&cr.whiteKingsideRookFile!=null&&cr.whiteKingsideRookFile!==7)return true;
+  if(cr.whiteQueenside&&cr.whiteQueensideRookFile!=null&&cr.whiteQueensideRookFile!==0)return true;
+  if(cr.blackKingside&&cr.blackKingsideRookFile!=null&&cr.blackKingsideRookFile!==7)return true;
+  if(cr.blackQueenside&&cr.blackQueensideRookFile!=null&&cr.blackQueensideRookFile!==0)return true;
   if(cr.whiteKingside){
     const wr=s.board[7]?.[7];
     if(!wr||wr.type!=='rook'||wr.color!=='white')return true;
@@ -1194,6 +1906,8 @@ function _buildTerminationTag(){
   //   is the most descriptive for FIDE 5.2.2 (insufficient material / impossible
   //   mate). Other draw types use their FIDE rule name.
   if(_gameOverStatusKey==='draw_insufficient')return '[Termination "Dead position"]';
+  // v1.2.4 round-86 (P0-39): draw by agreement (player accepted the claim).
+  if(_gameOverStatusKey==='draw_agreement')return '[Termination "Agreement"]';
   if(_gameOverStatusKey==='draw_stalemate')return '[Termination "Stalemate"]';
   if(_gameOverStatusKey==='draw_50move')return '[Termination "50-move rule"]';
   if(_gameOverStatusKey==='draw_75move')return '[Termination "75-move rule"]';
@@ -1203,6 +1917,38 @@ function _buildTerminationTag(){
   return null;
 }
 
+/**
+ * Resolve the [%clk] value of a move record in a TIMED game.
+ *
+ * v1.2.4 round-112 (WORK-02): this used to be a nested ternary inside
+ * _buildPGNString() (`(typeof mr.clockSec==='number') ? mr.clockSec :
+ * ((i===moveRecords.length-1) ? (color==='white'?_clkWhite:_clkBlack) : null)`).
+ * The behaviour is unchanged, the contract is now written down in one place:
+ *
+ *   1. A record that carries its own post-move remaining time wins. The
+ *      value 0 is a VALID value (the player just flagged) and must not be
+ *      treated as "missing" -- hence the explicit `typeof === 'number'` test.
+ *   2. A legacy record (imported PGN, restored game -- written before
+ *      recordMoveEnd() started snapshotting the clock) has no clockSec. Only
+ *      the LAST move may fall back to the live clock of that colour; every
+ *      other move is exported without a [%clk] tag (there is no data for it).
+ *   3. Untimed games never reach this function -- the caller gates on
+ *      gameClocks.
+ *
+ * @param {Object} mr - the move record
+ * @param {number} index - 0-based index of the move
+ * @param {number} total - number of move records
+ * @param {string} color - 'white' | 'black'
+ * @param {number|null} clkWhite - live white clock (seconds)
+ * @param {number|null} clkBlack - live black clock (seconds)
+ * @returns {number|null} the [%clk] value in seconds, or null for "no tag"
+ */
+function _resolveClkSec(mr,index,total,color,clkWhite,clkBlack){
+  if(mr&&typeof mr.clockSec==='number')return mr.clockSec;
+  if(index!==total-1)return null;
+  return color==='white'?clkWhite:clkBlack;
+}
+
 function _buildPGNString(forceIncludeVariations, includeAnnotations){
   if(includeAnnotations===undefined)includeAnnotations=true; // default: include
   if(!moveRecords||!moveRecords.length)return '';
@@ -1210,6 +1956,48 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
   const result=_deriveGameResult();
   const strInfo=_buildStrInfo(result);
   const strLines=sevenTagRoster(strInfo).split('\n');
+  // v1.2.4 round-108 (F-01): [ECO] / [Opening] tags for the exported PGN.
+  //   buildSupplementaryTagsObject has supported ctx.eco / ctx.opening since
+  //   v1.0.4 (pgn-standard.js:636-637), but no call site ever passed them — so
+  //   an exported PGN could never be auto-classified by Lichess / Chessbase even
+  //   though the side panel already shows the opening (ui.js:3535 renders
+  //   queryECO(gameState) as the "📖 ECO 开局识别" card). Same data, never wired.
+  //   The gate is the SAME one ui.js uses, and it matters: queryECO matches by
+  //   move coordinates and has no _isReachableFromStandardStart check (unlike
+  //   queryECOBookMove, round-100 T-26), so without _ecoEnabled + the Chess960
+  //   exclusion a FEN-imported or Chess960 game would get a standard opening
+  //   name attached. _ecoEnabled is false after FEN import (tablebase.js:117) and
+  //   after PGN import (tablebase.js:1580); read through getEcoEnabled() so this
+  //   cross-module read goes through the accessor.
+  let _ecoTag=null;
+  try{
+    if(typeof getEcoEnabled==='function'&&getEcoEnabled()&&!(gameVariant!==undefined&&gameVariant==='chess960')){
+      // round-109 (CR-3): the export path uses queryECOCompleted(), NOT queryECO() --
+      // queryECO keeps the longest PREFIX-compatible line (1.e4 -> C97), which is
+      // a useful guess for the side panel but misinformation in an exported tag.
+      // v1.2.4 round-169 (#17): the exported movetext is built from ALL of moveRecords, so the
+      //   opening must be identified from that same full move list -- queryECOCompleted(gameState)
+      //   only saw the current/review position (stopping at 1.e4 exported a C20 movetext with
+      //   B00). Completed-line matching in queryECOCompleted() is unchanged.
+      const _ecoPos=function(v){
+        if(v&&typeof v==='object'&&Number.isFinite(v.row)&&Number.isFinite(v.col))return {row:v.row,col:v.col};
+        if(typeof v!=='string'||v.length<2)return null;
+        const _c=v.charCodeAt(0)-97,_r=8-Number(v.charAt(1));
+        return (_c>=0&&_c<8&&_r>=0&&_r<8)?{row:_r,col:_c}:null;
+      };
+      const _ecoHist=[];
+      if(typeof moveRecords!=='undefined'&&Array.isArray(moveRecords)){
+        for(let _ei=0;_ei<moveRecords.length;_ei++){
+          const _emr=moveRecords[_ei];
+          if(!_emr)continue;
+          const _ef=_ecoPos(_emr.from),_et=_ecoPos(_emr.to);
+          if(_ef&&_et)_ecoHist.push({from:_ef,to:_et});
+        }
+      }
+      const eco=_ecoHist.length?queryECOCompleted({moveHistory:_ecoHist}):null;
+      if(eco&&eco.id){_ecoTag={eco:eco.id,opening:eco.name};}
+    }
+  }catch(e){/* ECO 标签是可选的 —— 识别失败不应让整份导出失败 */}
   // v1.0.4: Build supplementary tags
   const supObj=buildSupplementaryTagsObject({
     variant:(gameVariant !== undefined)?gameVariant:null,
@@ -1222,7 +2010,11 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
     // v1.2.3 round-18 (bug fix): PlyCount must count actual half-moves.
     //   For black-to-move starts moveRecords[0] is an intentional null
     //   placeholder, so raw .length overcounts by one.
-    plyCount:moveRecords.reduce(function(n,m){return n+(m?1:0);},0)
+    plyCount:moveRecords.reduce(function(n,m){return n+(m?1:0);},0),
+    // round-108 (F-01): null is skipped by supplementaryTags (falsy check), so a
+    //   game with no recognised opening simply gets no [ECO]/[Opening] tag.
+    eco:_ecoTag?_ecoTag.eco:null,
+    opening:_ecoTag?_ecoTag.opening:null
   });
   // v1.2.0 Phase 76+: Shredder FEN conversion logic extracted
   _applyShredderFENIfNeeded(supObj);
@@ -1259,6 +2051,9 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
   //   Dedup: if the first move's mr.comment already contains the initial-
   //   position annotation (from a prior export/import cycle), skip it.
   let _preMoveComment='';
+  // v1.2.4 round-152 (R03): validate cache belongs to the current game before
+  //   peeking. Prevents stale evals from a prior game leaking into exports.
+  try{if(typeof _reviewEvalCacheBindGame==='function')_reviewEvalCacheBindGame();}catch(e){}
   // v1.1.1 Phase 63: Gate preMoveComment by includeAnnotations
   if(includeAnnotations&&_reviewEvalCache !== undefined&&_reviewEvalCache.size>0){
     const cached0=_reviewEvalCache.peek(0);
@@ -1310,16 +2105,24 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
       const emtTag=typeof formatEmtTag==='function'?formatEmtTag(Number.parseFloat(mr.time)):null;
       if(emtTag)commentParts.push(emtTag);
     }
-    // [%clk] for timed games — we need the post-move remaining time.
-    // For the export to be accurate, we'd need to track the clock history per
-    // move. Since gameClocks only has the CURRENT remaining, we approximate by
-    // walking forward from the initial clock. To keep this simple and avoid
-    // drift, we emit the CURRENT remaining as the [%clk] for the LAST move only,
-    // and for earlier moves we omit [%clk] (the user can re-import the PGN and
-    // the [%emt] tags from moveRecords[i].time will still be available).
-    // For now: if this is the last move AND the game is timed, emit [%clk].
-    if(gameClocks&&i===moveRecords.length-1){
-      const clkSec=color==='white'?_clkWhite:_clkBlack;
+    // [%clk] for timed games — the post-move REMAINING time of each move.
+    // v1.2.4 round-108 (F-02): the old code emitted [%clk] for the LAST move
+    //   only, because gameClocks holds just the CURRENT remaining and the
+    //   per-move history was never recorded. The comment claimed the [%emt] tags
+    //   from moveRecords[i].time would still cover earlier moves, but that is only
+    //   true for UNTIMED games — the [%emt] branch above is gated on !gameClocks,
+    //   so a timed game exported with exactly one [%clk] and nothing else. Every
+    //   importer shows "unknown" for the rest, and the user loses the clock
+    //   history they could see in the app.
+    //   recordMoveEnd() now snapshots clock.remainingSec onto moveRecords[i]
+    //   .clockSec at the moment the move completes, so every move carries its own
+    //   post-move remaining. Records written before this round (imported PGNs,
+    //   restored games) have no clockSec — those fall back to the previous
+    //   behaviour for the final move only, so old data still exports.
+    if(gameClocks){
+      // v1.2.4 round-112 (WORK-02): the nested ternary became a named helper
+      // with an explicit contract -- see _resolveClkSec().
+      const clkSec=_resolveClkSec(mr,i,moveRecords.length,color,_clkWhite,_clkBlack);
       if(clkSec!=null&&typeof formatClkTag==='function'){
         const clkTag=formatClkTag(clkSec);
         if(clkTag)commentParts.push(clkTag);
@@ -1494,19 +2297,11 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
     //   — both null and undefined are falsy, so behavior is identical).
     let variations;
     if((showVariations||forceIncludeVariations)&&mr.variations&&mr.variations.length>0){
-      variations=mr.variations.filter(v=>v.san&&v.group!=='analysis'&&v.group!=='ponder').map(v=>{
-        const vmn=(v.varMoveNum!=null)?v.varMoveNum:_moveNum;
-        // v1.2.3 round-37 (SonarCloud S6644): the inner ternary
-        //   `color==='white'?false:true` is `color!=='white'`. The outer
-        //   ternary is a nullish-coalescing fallback (NOT S6644 — the
-        //   branches return different values), so it stays.
-        const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:(color!=='white');
-        // v1.0.4 Rev29 FIX: was `v.prefixEllipsisNum||vmn` — but if prefixEllipsisNum
-        // is 0 (legitimate, though rare — move "0..." shouldn't normally occur, but
-        // defensive), `||` would fall back to vmn. Use explicit null check instead.
-        const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
-        return {san:prefix+_formatSANAsRAV(v.san,vmn,fiw)};
-      });
+      // v1.2.4 round-86 (work package B): de-duplication moved to the output
+      //   boundary. The vmn / fiw fallbacks below are copied VERBATIM from the
+      //   previous inline code (do not re-derive them here).
+      variations=_normalizedVariations(mr,{vmnFallback:_moveNum,fiwFallback:(color!=='white')})
+        .map(o=>({san:o.san}));
       if(variations.length===0)variations=undefined;
     }
     halfMoves.push({
@@ -1529,12 +2324,30 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
         const cur=_reviewEvalCache.peek(i+1);
         const prev=_reviewEvalCache.peek(i);
         if(!cur||!prev)return undefined;
+        // v1.2.4 round-160 (N14): a terminal placeholder is not a comparable score on EITHER
+        //   side — comparing against its 0/±99999 placeholder invents a bogus $3/$4.
+        if(!Number.isFinite(cur.eval)||!Number.isFinite(prev.eval))return undefined;
+        if(prev.kind==='terminal')return undefined;
+        // v1.2.4 round-145: a terminal DRAW carries the placeholder eval 0, not a score.
+        //   A pre-move draw claim moves no piece but still writes that terminal entry, so
+        //   classifying 0 against the previous eval stamped a bogus $4 (blunder) on the last
+        //   move. '1-0'/'0-1' keep their +-99999 "mate delivered" value and their NAG.
+        if(cur.result==='1/2-1/2')return undefined;
+        // v1.2.4 round-155 (N19/N20): a decisive result tag (resignation/timeout) carries
+        //   eval ±99999 without a board-proved mate — it is not a mate, so no $3/$4.
+        if(cur.kind==='terminal'&&cur.mateConfirmed!==true)return undefined;
         // v1.2.3 round-25 (S3358): nested ternary flattened to helper.
         //   cur.mate>0 → +90000 (White mates), cur.mate<0 → -90000 (Black mates),
         //   no mate → use cur.eval directly.
         // v1.2.3 round-29 (PR52 S3358): extract _evalOrMate helper to flatten
         //   the previously-nested ternary `mate!=null?(mate>0?90000:-90000):eval`.
-        const curEv=_evalOrMate(cur.mate,cur.eval);
+        // v1.2.4 round-163 (C2-3): a CONFIRMED terminal mate carries the display sentinel
+        //   ±99999 (mate:0), while a foreseen mate uses ±90000. Map the confirmed mate to the
+        //   same ±90000 scale HERE only: an actual mate stays $3/$4, while a foreseen conversion
+        //   (prev mate 1 -> delivered mate) has delta 0 and is not mislabelled as a brilliant move.
+        const _curConfirmedMate=cur.kind==='terminal'&&cur.mateConfirmed===true
+          &&(cur.result==='1-0'||cur.result==='0-1');
+        const curEv=_curConfirmedMate?(cur.result==='1-0'?90000:-90000):_evalOrMate(cur.mate,cur.eval);
         const prevEv=_evalOrMate(prev.mate,prev.eval);
         const delta=curEv-prevEv;
         const isW=(color==='white');
@@ -1566,6 +2379,7 @@ function _buildPGNString(forceIncludeVariations, includeAnnotations){
 function _showPGNExportAnnotationDialog(callback){
   // v1.1.1 Phase 65: Track the active dialog so handleBackPress can dismiss it.
   _pgnExportDialogActive=true;
+  if(typeof window!=='undefined')window._pgnExportDialogResult=undefined;
   const overlay=document.createElement('div');
   overlay.className='dov';
   overlay.setAttribute('role','dialog');
@@ -1586,6 +2400,7 @@ function _showPGNExportAnnotationDialog(callback){
   overlay.appendChild(dlg);
   function _dismiss(result){
     _pgnExportDialogActive=false;
+    if(typeof window!=='undefined')window._pgnExportDialogResult=result;
     overlay.remove();
     callback(result);
   }
@@ -1601,34 +2416,98 @@ function copyMoveHistory(){
     if(includeAnn===null)return; // cancelled
     const pgn=_buildPGNString(false,includeAnn);
     if(!pgn){showToast(T('no_move_records'));return}
-    safeCopyToClipboard(pgn,T('pgn_copied'));
+    safeCopyToClipboard(pgn,T('pgn_copied')).catch(function(e){console.warn('[AIBridge]',e);});
   });
 }
+// v1.2.4 round-161 (N10): the no-SAF (clipboard) export has no native request id, so its
+//   late receipt used to arrive with requestId==null and settle whichever save-then-continue
+//   action was registered at that moment. Every no-SAF export now allocates a distinct JS
+//   identity and announces it through the same _pgnExportStarted path as the native picker.
+let _pgnExportNoSafSeq=0;
 // v1.0.2 FEATURE (audit): export the current game's PGN to a user-chosen file
 // via Android SAF (ACTION_CREATE_DOCUMENT). Mirrors the settings-export flow.
-function exportPGNToFile(){
+function exportPGNToFile(forceVariations, saveToken){
   // v1.1.1 Phase 63: Ask whether to include annotations
   _showPGNExportAnnotationDialog(function(includeAnn){
     if(includeAnn===null)return; // cancelled
-    const pgn=_buildPGNString(false,includeAnn);
+    // v1.2.4 round-163 (C1-5): save-then-continue explicitly forces variations on
+    //   (the global showVariations preference is never modified).
+    // v1.2.4 round-163 (C1-6): refresh the save receipt snapshot immediately before
+    //   building the PGN, i.e. at the same stable instant as the content itself.
+    if(saveToken!==undefined&&saveToken!==null&&typeof _pgnSaveRefreshSnapshot==='function'){
+      try{_pgnSaveRefreshSnapshot(saveToken);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    }
+    const pgn=_buildPGNString(forceVariations===true,includeAnn);
     if(!pgn){showToast(T('no_move_records'));return}
+    // v1.2.4 round-166 (CR#07): record the built PGN's clock/time/annotation
+    //   completeness for the pending save receipt (same instant as construction).
+    if(saveToken!==undefined&&saveToken!==null&&typeof _pgnSaveRecordBuilt==='function'){
+      try{_pgnSaveRecordBuilt(saveToken,pgn,includeAnn);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+    }
+    // v1.2.4 round-91 (P1-8): exporting a PGN does not depend on the engine.
+    //   Without requireEngine=false the whole callback was skipped while the
+    //   engine was crashing / restarting / still initialising -- no picker,
+    //   no clipboard copy, not even a toast.
     _bridgeCall(function(bridge){
       if(typeof bridge.openPGNExportFilePicker==='function'){
         bridge.openPGNExportFilePicker(pgn);
       }else{
         // Fallback: copy to clipboard if SAF unavailable
-        safeCopyToClipboard(pgn,T('pgn_copied'));
+        // v1.2.4 round-153 (O03): the clipboard write IS the export here — report the
+        //   receipt the no-SAF path would otherwise never send.
+        // v1.2.4 round-154 (N29–N31): that receipt follows the ACTUAL copy result; a
+        //   failed copy keeps the current game instead of letting "save then continue"
+        //   discard it unexported.
+        // v1.2.4 round-161 (N10): allocate a request identity BEFORE the write and pass it
+        //   on the receipt. The old id-less receipt was accepted by _pgnExportReceipt
+        //   unconditionally, so a late receipt from an earlier normal export settled a
+        //   save-then-continue action registered after it started.
+        const _noSafReqId='js-pgn-export-'+(++_pgnExportNoSafSeq);
+        onPGNExportStarted(_noSafReqId);
+        safeCopyToClipboard(pgn,T('pgn_copied')).then(function(copied){
+          if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(copied===true,_noSafReqId);
+        },function(){
+          if(typeof _pgnExportReceipt==='function')_pgnExportReceipt(false,_noSafReqId);
+        });
       }
-    });
+    },function(){
+      // v1.2.4 round-155 (N21/N22): the picker threw or the bridge is absent — release the
+      //   parked save-then-continue action now instead of letting it wait for the 60 s timeout.
+      if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(false);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+    },false);
   });
 }
+// v1.2.4 round-155 (N12/N13): the export request identity is allocated by the native
+//   picker (the JS-facing method keeps its one-argument signature) and announced before
+//   any receipt, so a late receipt of an abandoned export can be told apart from the
+//   request the page is currently waiting for.
+function onPGNExportStarted(requestId){
+  if(typeof _pgnExportStarted==='function'){try{_pgnExportStarted(requestId);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+}
 // v1.0.2 FEATURE: callback for PGN export result (mirrors onSettingsExported)
-function onPGNExported(success,fileName){
+function onPGNExported(success,fileName,requestId){
   if(success){
     showToast(T('pgn_exported')+': '+fileName);
   }else{
-    showToast(T('settings_clipboard_fallback'));
+    showToast(T('pgn_export_failed'));
   }
+  // v1.2.4 round-161 (N10): an id-less receipt (older APK, or a native callback that lost
+  //   its id) cannot be proven to belong to the parked save-then-continue export. Only a
+  //   receipt naming the pending request may settle it; anything else leaves the action
+  //   waiting for its own export (or its 60 s timeout, which keeps the current game).
+  if(requestId==null&&typeof _pgnExportPendingAction!=='undefined'&&_pgnExportPendingAction){
+    console.warn('[AIBridge] onPGNExported: ignored an id-less receipt while a save-then-continue export is pending');
+    return;
+  }
+  // v1.2.4 round-153 (O03): this is the ONLY success signal for a save-then-continue
+  //   flow — the follow-up runs here, and a cancel/failure keeps the current game.
+  if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(!!success,requestId);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
+}
+// v1.2.4 round-158 (N85): the user dismissed the picker (or the pending record was dropped) —
+//   settle a parked "save then continue" WITHOUT the "export failed" toast. An older APK
+//   never sends this callback, so the page then keeps its round-155 60s timeout behavior.
+function onPGNExportCancelled(requestId){
+  if(typeof _pgnExportReceipt==='function'){try{_pgnExportReceipt(false,requestId);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
 }
 // v1.0.2 NEW FEATURE: 📊统计 — open a fullscreen stats page that renders the
 // current game's PGN with rich formatting + computes statistics (material
@@ -1636,7 +2515,7 @@ function onPGNExported(success,fileName){
 // The stats page is a separate HTML file (assets/stats.html) loaded into a new
 // WebView activity by the Java side. The PGN is passed via the bridge and
 // stored in a JS variable that stats.html reads on load.
-function openStatsPage(){
+function openStatsPage(bypassCompletenessCheck){
   // v1.2.1 round-11 (Bug #2 fix): In review mode, ensure ALL moves have been
   //   evaluated before opening the stats page. Previously, if the user opened
   //   📊 after navigating through only some moves, the stats page received an
@@ -1650,7 +2529,12 @@ function openStatsPage(){
   //   (in ui.js) to re-invoke openStatsPage() once every step is cached.
   //   If every step is already cached (or we're not in review mode), fall
   //   through to the normal open-stats flow.
-  if(typeof reviewMode!=='undefined'&&reviewMode
+  // v1.2.4 round-162 (N02/N04): a just-completed batch opens stats directly once; the
+  // completeness gate must not demand that every step of a big game stay resident in the LRU.
+  // v1.2.4 round-163 (C2-1): explicit per-call argument only — no mutable window global that a
+  // later manual open could inherit after a cancelled/teardown timer.
+  const _statsBypass=(bypassCompletenessCheck===true);
+  if(!_statsBypass&&typeof reviewMode!=='undefined'&&reviewMode
      &&typeof reviewStates!=='undefined'&&reviewStates&&reviewStates.length>0
      &&typeof moveRecords!=='undefined'&&moveRecords){
     // Mirror reviewAnalyzeAll()'s coverage check: 0..moveRecords.length inclusive.
@@ -1664,11 +2548,13 @@ function openStatsPage(){
       // Guard against double-trigger: if a batch is already running for this
       // purpose, just show a toast and return.
       if(typeof window!=='undefined'){
-        if(window._pendingOpenStats){
+        if(window._pendingOpenStats&&(typeof _reviewAnalyzeAllActive==='undefined'||_reviewAnalyzeAllActive)){
+          // round-97 (BUG-02): only gate while a batch is ACTUALLY running.
+          //   A stale flag left behind by a terminated batch must not block 📊.
           // Already pending — user clicked 📊 again while batch is running.
           // Show progress toast and bail out (don't open stats yet).
           try{
-            const _cached=_reviewEvalCache.size;
+            const _cached=_reviewAnalyzedCount();
             const _total=_lastStep+1;
             // v1.2.1 round-16: include the 'stats will open after analysis'
             //   hint so the user knows to wait instead of clicking 📊 again.
@@ -1709,7 +2595,7 @@ function openStatsPage(){
       if(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive){
         try{
           // v1.2.1 round-16: include the 'stats will open after analysis' hint.
-          showToast(T('analyzing_progress')+' ('+_reviewEvalCache.size+'/'+(_lastStep+1)+') \u2014 '+T('stats_will_open_after_analysis'));
+          showToast(T('analyzing_progress')+' ('+_reviewAnalyzedCount()+'/'+(_lastStep+1)+') \u2014 '+T('stats_will_open_after_analysis'));
         }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
         return; // existing batch will trigger openStatsPage on completion
       }
@@ -1778,7 +2664,10 @@ function openStatsPage(){
       // v1.0.2 PERF: use peek() — iterating over all moves, no need to refresh LRU.
       const c=_reviewEvalCache.peek(i+1);
       // Use !=null so mate:0 (checkmate-now) is distinct from mate:null (no mate).
-      evalData.push(c?{eval:c.eval||0,mate:c.mate!=null?c.mate:0,depth:c.depth||0,wdlW:c.wdlW!=null?c.wdlW:-1,wdlD:c.wdlD!=null?c.wdlD:-1,wdlL:c.wdlL!=null?c.wdlL:-1}:null);
+      // v1.2.4 round-124 (B7-02): a terminal entry (T06: kind:'terminal') must
+      //   stay terminal on the stats page — passing only eval/mate turned a
+      //   stalemate into an ordinary score and fabricated a cp swing.
+      evalData.push(c?{eval:c.eval||0,mate:c.mate!=null?c.mate:0,depth:c.depth||0,wdlW:c.wdlW!=null?c.wdlW:-1,wdlD:c.wdlD!=null?c.wdlD:-1,wdlL:c.wdlL!=null?c.wdlL:-1,kind:c.kind||null,result:c.result||null,mateConfirmed:c.mateConfirmed===true}:null);
     }
   }
   // v1.0.2 FIX: Also send the parsed move records (from/to/piece/captured/promotion/notation)
@@ -1806,7 +2695,12 @@ function openStatsPage(){
         piece:mr.piece?{type:mr.piece.type,color:mr.piece.color}:null,
         captured:mr.captured?{type:mr.captured.type,color:mr.captured.color}:null,
         promotion:mr.promotion||null,
-        notation:mr.notation||''
+        notation:mr.notation||'',
+        // v1.2.4 round-124 (B7-01): the castling identity must travel with the
+        //   record — N02 lets the player choose a plain Kg1 in Chess960 even
+        //   when the castling right is present, and coordinates alone cannot
+        //   tell the two apart on the stats page.
+        isCastling:!!mr.isCastling
       });
     }
   }
@@ -1840,9 +2734,11 @@ function openStatsPage(){
     }else{
       // Plain-object fallback (defensive — current code always uses Map)
       for(const k in _visualAnnotationsCache){
-        // v1.2.3 round-38 (SonarCloud S6653): use Object.hasOwn instead of
-        //   .hasOwnProperty (safer against shadowed hasOwnProperty, ES2022).
-        if(!Object.hasOwn(_visualAnnotationsCache,k))continue;
+        // v1.2.4 round-170 (WebView 84 baseline): Object.hasOwn needs Chrome
+        //   93+ and throws on the supported WebView 84-92 floor (same fix as
+        //   state-store.js round-46 PR53 CR#8). Use the ES3-safe, shadow-proof
+        //   Object.prototype.hasOwnProperty.call instead.
+        if(!Object.prototype.hasOwnProperty.call(_visualAnnotationsCache,k))continue;
         if(k==='_initial')continue;
         const v=_visualAnnotationsCache[k];
         if(!v||(!v.csl&&!v.cal))continue;
@@ -1877,68 +2773,57 @@ function openStatsPage(){
     payload=JSON.stringify({pgn:pgn,evals:evalData,moveRecords:moveData,playerColor:playerColor,lang:(typeof _lang!=='undefined'?_lang:'zh'),gameVariant:(gameVariant !== undefined?gameVariant:null),visualAnnotationsTruncated:true});
     // v1.2.3 round-54 (PR56 CR#4): a pgn/evals/moveRecords payload can still
     //   exceed the Binder cap after the annotations drop — startActivity would
-    //   throw TransactionTooLargeException in Java, the stats page never opens,
-    //   and the existing clipboard fallback never fires. Bail out here with the
-    //   clipboard fallback instead.
+    //   throw TransactionTooLargeException in Java and the stats page never opens.
+    //   round-179 A-04: there is no automatic clipboard fallback; tell the user
+    //   instead and leave copying as an explicit action.
     _payloadBytes=_parcelStringBytes(payload);
     if(_payloadBytes>_PARCEL_BUDGET_BYTES-_PARCEL_HEADROOM_BYTES){
-      console.warn('openStatsPage: payload still exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) after dropping annotations — falling back to clipboard');
-      safeCopyToClipboard(pgn,T('pgn_copied'));
+      console.warn('openStatsPage: payload still exceeds the Parcel budget ('+_payloadBytes+' UTF-16 marshalled bytes) after dropping annotations — not opening stats');
+      // v1.2.4 round-179 (A-04 / M-08): no AUTOMATIC clipboard write. The user
+      //   is told the stats page could not open; copying stays an explicit action.
+      showToast(T('stats_open_failed'),2600);
       return;
     }
   }
-  // v1.2.4 round-85 (PR #64 review): record the PGN selected for THIS
-  //   handoff (including the _cachedOriginalPGN fallback) so the
-  //   onStatsOpenFailed receipt can copy exactly what the user was about to
-  //   see instead of rebuilding from moveRecords (empty records + non-empty
-  //   cached PGN used to degenerate into a no_move_records dead end).
-  _statsHandoffPGN=pgn;
+  // v1.2.4 round-91 (P1-8): opening the stats page is a pure file/UI action.
   _bridgeCall(function(bridge){
     if(typeof bridge.openStatsPage==='function'){
       bridge.openStatsPage(payload);
     }else{
-      // Fallback: copy PGN to clipboard if stats page unavailable
-      safeCopyToClipboard(pgn,T('pgn_copied'));
+      // v1.2.4 round-179 (A-04 / M-08): bridge method missing — tell the user
+      //   instead of silently writing the PGN to the clipboard for them.
+      showToast(T('stats_open_failed'),2600);
     }
-  });
+  },undefined,false);
 }
 // v1.0.2 NEW FEATURE: Stats page callbacks
 function onStatsHTMLExported(success,fileName){
   if(success){
     showToast(T('stats_saved')+': '+fileName);
   }else{
-    showToast(T('settings_clipboard_fallback'));
+    showToast(T('stats_export_failed'));
   }
 }
-// v1.2.4 round-84 (R77 FUNC-02/BUG-04, P1): Java-side receipt for a FAILED
-//   stats-page handoff. StockfishNative.openStatsPage's startActivity can
-//   still throw after the JS-side byte budget passes (TransactionTooLarge-
-//   Exception on devices with tighter async-transaction limits, ActivityNot-
-//   FoundException, security-policy changes) — previously the failure only
-//   produced a Java-side Toast, leaving the JS side with no signal to run
-//   its clipboard fallback, so the user lost the stats data entirely.
-//   Java now invokes onStatsOpenFailed() via postJsCallback in that catch
-//   block; this handler runs the same clipboard fallback as the JS-side
-//   over-budget branch.
-// v1.2.4 round-85 (PR #64 review): the fallback now reuses the PGN that was
-//   ALREADY selected for THIS handoff (_statsHandoffPGN, including the
-//   _cachedOriginalPGN fallback openStatsPage used) via safeCopyToClipboard.
-//   copyMoveHistory/copyReviewPGN rebuild from moveRecords — with empty
-//   moveRecords but a non-empty cached PGN they showed no_move_records and
-//   copied NOTHING. The rebuild paths remain only as last-resort branches
-//   for a receipt that somehow arrives without a JS handoff.
-// v1.2.4 round-85 review-2 (SonarCloud S3504, PR #64): `let` (was `var`) —
-//   single-file binding, assigned and read only inside ai-bridge.js.
-let _statsHandoffPGN=null;
+// MainActivity owns the SAF result boundary.  Keep its receipt machine-only:
+// provider details, URI strings and exception text must never reach the UI.
+// Unknown/legacy values collapse to the generic picker error rather than being
+// rendered as a translation key or raw native message.
+function onFilePickerError(reason){
+  const code=reason==='engine_unavailable'?'engine_unavailable_bridge':
+    reason==='no_data'?'file_picker_no_data':'file_picker_unavailable';
+  showToast(T(code));
+}
+// v1.2.4 round-84 (R77 FUNC-02/BUG-04): Java-side receipt for a FAILED
+//   stats-page handoff (startActivity threw after the JS-side budget passed,
+//   or the Activity was finishing/destroyed). Java invokes onStatsOpenFailed()
+//   via postJsCallback so the web layer informs the user.
+// v1.2.4 round-179 (A-04 / M-08): the receipt only informs — it must NOT
+//   auto-write the game into the clipboard (privacy + surprise-copy). The
+//   explicit copy controls (copyMoveHistory / copyReviewPGN) remain available.
 function onStatsOpenFailed(){
-  console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side — falling back to clipboard copy');
+  console.warn('onStatsOpenFailed: stats-page handoff failed on the Java side');
   try{
     if(typeof showToast==='function')showToast(T('stats_open_failed'),2600);
-    const _fallbackPGN=(_statsHandoffPGN!=null&&_statsHandoffPGN.length>0)?_statsHandoffPGN:null;
-    if(_fallbackPGN!=null){
-      safeCopyToClipboard(_fallbackPGN,T('pgn_copied'));
-    }else if(typeof copyMoveHistory==='function')copyMoveHistory();
-    else if(typeof copyReviewPGN==='function')copyReviewPGN();
   }catch(e){console.error('onStatsOpenFailed fallback error:',e);}
 }
 // v1.2.4 round-84 (R77 BUG-04/UP0-ROB-05) → round-85 (PR #64 review):
@@ -1967,7 +2852,6 @@ function _parcelStringBytes(s){
 //   feedback the moment the dialog closes instead of silence.
 function onPermissionResult(granted,kind){
   const _k=String(kind||'');
-  console.log('[AIBridge] onPermissionResult: kind='+_k+' granted='+!!granted);
   try{
     if(_k==='notification'){
       showToast(granted?T('notification_permission_granted'):T('notification_permission_denied'));
@@ -1992,13 +2876,32 @@ function copyReviewPGN(){
   if(!moveRecords||!moveRecords.length){showToast(T('no_move_records'));return}
   copyMoveHistory();
 }
-function _fallbackCopy(text,successMsg){const ta=document.createElement('textarea');ta.value=text;ta.style.cssText='position:fixed;left:-9999px;top:-9999px';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');if(successMsg)showToast(successMsg)}catch(e){showToast(T('copy_failed'))}finally{ta.remove()}}
+function _fallbackCopy(text,successMsg){
+  const ta=document.createElement('textarea');
+  ta.value=text;ta.style.cssText='position:fixed;left:-9999px;top:-9999px';
+  document.body.appendChild(ta);ta.select();
+  let copied=false;
+  try{copied=document.execCommand('copy')===true;}catch(e){copied=false;}
+  finally{ta.remove();}
+  if(copied){if(successMsg)showToast(successMsg);}
+  // v1.2.4 round-159 (N37): no successMsg = best-effort copy after the file was already
+  //   written/exported; a failure must not overwrite that receipt with "copy failed".
+  else if(successMsg)showToast(T('copy_failed'));
+  return copied;
+}
 // Unified clipboard helper — handles WebView compatibility (secure context, user gesture)
+// v1.2.4 round-154 (N29–N31): resolves the REAL copy result (true/false, never a
+//   rejection) — the no-SAF export path may only report its receipt after it settles.
 function safeCopyToClipboard(text,successMsg){
-  const fb=function(){_fallbackCopy(text,successMsg)};
+  const fb=function(){
+    try{return Promise.resolve(_fallbackCopy(text,successMsg)===true);}
+    catch(e){console.warn('[AIBridge]',e?.message?e.message:e);return Promise.resolve(false);}
+  };
   if(navigator.clipboard&&window.isSecureContext&&typeof navigator.clipboard.writeText==='function'){
-    navigator.clipboard.writeText(text).then(function(){if(successMsg)showToast(successMsg)}).catch(fb);
-  }else{fb()}
+    // A synchronous throw from writeText becomes a rejection here, so no try/catch is needed.
+    return Promise.resolve().then(function(){return navigator.clipboard.writeText(text);}).then(function(){if(successMsg)showToast(successMsg);return true;},fb);
+  }
+  return fb();
 }
 // HTML-escape helper: prevents XSS when inserting dynamic text into HTML/onclick attributes
 // v1.0.2 PERF (first-principles): single-pass regex with callback instead of
@@ -2100,6 +3003,81 @@ function _formatVariation(variation, moveNum, isAfterWhiteMove, state){
  * @param {boolean} firstMoveIsWhite - True if the first SAN move is white's
  * @returns {string} PGN RAV formatted text (e.g., "1...e5 2.Nf3 Nc6")
  */
+/**
+ * v1.2.4 round-86 (work package B): the SINGLE normalisation + de-duplication
+ * point for PGN variations.
+ *
+ * Why this exists: four different writers push into `mr.variations`
+ *   W1  _checkPVDivergenceSANs   (ai-bridge.js)  group='multipv'  key: san
+ *   W2  _attachDivergentPV        (ai-bridge.js)  group='multipv'  key: group+san
+ *   W3  importPGN relocation      (tablebase.js)  group='pgn'     key: (none)
+ *   W4  importPGN sweep            (tablebase.js)  (post-pass)    key: group+san
+ * while BOTH consumers -- the PGN exporter (pgn-standard.js composePGN) and
+ * the on-screen renderer (_formatVariationGroups) -- emit one RAV per array
+ * entry with no filtering of their own.  With three different producer keys,
+ * the SAME route could reach the PGN twice: W2's guard demanded
+ * `group==='multipv'`, so a `group:'pgn'` entry holding the same SAN did not
+ * stop it.  Reachable through the ordinary product flow (save the game to the
+ * PGN cache -> reload it -> keep playing -> the engine re-derives the same
+ * route).
+ *
+ * The invariant is therefore expressed at the OUTPUT boundary: for a given
+ * move record, the emitted RAV sequence contains no two equivalent routes.
+ * The producer-side guards are an optimisation (they avoid useless writes),
+ * not the guarantee.
+ *
+ * The key is the FINAL RAV TEXT (including the "N..." prefix and move
+ * numbers) -- i.e. exactly what the reader sees -- so that an entry imported
+ * as `group:'pgn'` and one derived by the engine as `group:'multipv'` collapse
+ * into one when they denote the same line.
+ *
+ * @param {Object|Array} mrOrVars  a move record, or the bare variations array
+ *                                  (the display path passes an array).
+ * @param {Object} ctx  {vmnFallback:number, fiwFallback:boolean}
+ *   The two fallbacks MUST be copied verbatim from the call site's existing
+ *   expressions -- this function deliberately performs no "owner is white ->
+ *   invert" inference of its own.
+ * @returns {Array<{san:string, src:Object}>} first occurrence kept, duplicates
+ *   dropped.
+ */
+// v1.2.4 round-87 (T-13): the IDENTITY of a variation line is its final RAV
+//   TEXT. `group` is a provenance marker, not part of the identity: a route
+//   imported as 'pgn' and the same route derived by the engine as 'multipv'
+//   denote the SAME alternative line.
+//   The key computation lives in ONE helper so that the write boundary (the
+//   producers) and the output boundary (_normalizedVariations) agree --
+//   round-86 de-duplicated only at the output boundary, so a producer still
+//   stored both copies and the duplicate survived until serialization.
+//   The prefix rule is unchanged: null check, NOT `||` -- a legitimate 0 must
+//   not fall back to vmn.
+const _VARIATION_SKIP_GROUPS=new Set(['analysis','ponder']);
+
+function _variationKey(v, vmnFallback, fiwFallback){
+  if(!v?.san)return '';
+  const vmn=(v.varMoveNum!=null)?v.varMoveNum:vmnFallback;
+  const fiw=(v.firstMoveIsWhite!=null)?v.firstMoveIsWhite:fiwFallback;
+  const prefix=v.prefixEllipsis?(((v.prefixEllipsisNum!=null)?v.prefixEllipsisNum:vmn)+'... '):'';
+  const rav=prefix+_formatSANAsRAV(v.san,vmn,fiw);
+  if(!rav)return '';
+  return rav.replace(/\s+/g,' ').trim();
+}
+
+function _normalizedVariations(mrOrVars, ctx){
+  const vars=Array.isArray(mrOrVars)?mrOrVars:(mrOrVars?.variations||[]);
+  const out=[],seen=new Set();
+  const vmnFallback=ctx.vmnFallback, fiwFallback=ctx.fiwFallback;
+  for(const v of vars){
+    if(!v?.san)continue;
+    if(_VARIATION_SKIP_GROUPS.has(v.group))continue;
+    const rav=_variationKey(v,vmnFallback,fiwFallback);
+    if(!rav)continue;
+    if(seen.has(rav))continue;
+    seen.add(rav);
+    out.push({san:rav,src:v});
+  }
+  return out;
+}
+
 function _formatSANAsRAV(sanString, moveNum, firstMoveIsWhite){
   if(!sanString)return '';
   const moves=sanString.trim().split(/\s+/);
@@ -2147,42 +3125,32 @@ function _formatSANAsRAV(sanString, moveNum, firstMoveIsWhite){
  */
 function _formatVariationGroups(variations, moveNum, isAfterWhiteMove){
   if(!variations||!variations.length)return '';
-  // Collect all displayable variations in their original array order.
-  const displayLines=[];
-  for(const v of variations){
-    // Skip analysis and ponder groups entirely
-    if(v.group==='analysis'||v.group==='ponder')continue;
-    if(!v.san)continue;
-    displayLines.push({
-      san:v.san,
-      varMoveNum:v.varMoveNum,
-      firstMoveIsWhite:v.firstMoveIsWhite,
-      prefixEllipsis:!!v.prefixEllipsis,
-      prefixEllipsisNum:v.prefixEllipsisNum||0
-    });
-  }
-  if(!displayLines.length)return '';
   // Fallback: if varMoveNum is not stored on the variation, compute it from the
   // global isAfterWhiteMove (backward compatibility with existing move records).
   const defaultVarMoveNum = isAfterWhiteMove ? moveNum : moveNum + 1;
-  function getVarMoveNum(v){ return (v.varMoveNum!=null) ? v.varMoveNum : defaultVarMoveNum; }
-  // Fallback firstMoveIsWhite for legacy records
-  function getFirstMoveIsWhite(v){ return (v.firstMoveIsWhite!=null) ? v.firstMoveIsWhite : !isAfterWhiteMove; }
+  // v1.2.4 round-86 (work package B): the display path now goes through the
+  //   SAME normalisation + de-duplication function as the PGN export path, so
+  //   the 🌿 lines and the exported RAVs can no longer diverge (previously the
+  //   two paths formatted the prefix and the side independently).
+  //   The two fallbacks are copied VERBATIM from the pre-round-86 code:
+  //     vmn  -> defaultVarMoveNum
+  //     fiw  -> !isAfterWhiteMove
+  //   (NOTE: the parameter is named isAfterWhiteMove but callers pass
+  //    `i%2===0`, i.e. "owner is white" -- a pre-existing naming drift that is
+  //    deliberately NOT changed here, so that the rendered output is
+  //    byte-identical to before.)
+  const norm=_normalizedVariations(variations,{
+    vmnFallback:defaultVarMoveNum,
+    fiwFallback:!isAfterWhiteMove
+  });
+  if(!norm.length)return '';
   let h='';
   // Render ALL lines with unified 🌿 format, using SEQUENTIAL line numbers
   // (1, 2, 3, ...) based on array position. This guarantees unique labels.
-  for(let i=0;i<displayLines.length;i++){
-    const line=displayLines[i];
+  for(let i=0;i<norm.length;i++){
+    const line=norm[i];
     const lineNum=i+1;
-    const rav=_formatSANAsRAV(line.san, getVarMoveNum(line), getFirstMoveIsWhite(line));
-    if(rav){
-      // v1.0.2: If prefixEllipsis is set (Type B variation after Black's move),
-      // prepend "N..." before the RAV text to indicate the branch point.
-      // N is the owning move's number (prefixEllipsisNum), and the variation
-      // content starts at N+1 for White's move.
-      const prefix = line.prefixEllipsis ? (line.prefixEllipsisNum+'... ') : '';
-      h+='<div class="mvar"><span style="color:#7eb8da;font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(prefix+rav)+'</span></div>';
-    }
+    h+='<div class="mvar" role="option" aria-disabled="true" aria-selected="false" tabindex="-1"><span style="color:var(--blue,#7eb8da);font-size:.6rem;font-weight:600">🌿 '+T('line_label')+' '+lineNum+'</span> <span style="font-size:.75rem">'+_esc(line.san)+'</span></div>';
   }
   return h;
 }
@@ -2284,6 +3252,12 @@ function _uciToSAN(uci, state){
     return { san: _uciToSimple(uci), postState: state };
   if(!state.board[fromRow]) return { san: _uciToSimple(uci), postState: state };
   const piece=state.board[fromRow][fromCol];
+  // v1.2.4 round-92 (CodeRabbit 03:36, Major): remember the castling side
+  //   when the Chess960 "king captures own rook" destination is rewritten.
+  //   round-91 made _castleSide() authoritative on the EXPLICIT flag in
+  //   960, so a flag-less rewrite here left the rook in place while the
+  //   king moved to g1/c1 -- board state diverged from the rules.
+  let _uciCastle=null;
   // v1.0.7 PHASE 4: UCI_Chess960 "king-captures-rook" castling format.
   // When UCI_Chess960=true, Stockfish sends castling as the king moving to
   // the ROOK's source square (e.g. "e1h1" for kingside with rook on h1).
@@ -2297,9 +3271,11 @@ function _uciToSAN(uci, state){
       if(toCol>fromCol){
         // Kingside castling — king ends on col 6 (g1/g8)
         toCol=6;
+        _uciCastle='kingside';
       }else if(toCol<fromCol){
         // Queenside castling — king ends on col 2 (c1/c8)
         toCol=2;
+        _uciCastle='queenside';
       }
     }
   }
@@ -2324,6 +3300,10 @@ function _uciToSAN(uci, state){
   const promo=uci.length>4?uci[4].toLowerCase():null;
   const promotion=promo?{q:'queen',r:'rook',b:'bishop',n:'knight'}[promo]:null;
   const mv={from:{row:fromRow,col:fromCol},to:{row:toRow,col:toCol},piece,promotion};
+  // v1.2.4 round-92: attach the flag to mv.to, mirroring uciToCoords()
+  //   (PHASE 71). _castleSide() reads mv.to.castle as its PRIMARY signal;
+  //   the Chess960 destination-column fallback was removed in round-91.
+  if(_uciCastle)mv.to.castle=_uciCastle;
   const postState=makeMv(state,mv);
   const san=moveAlg(state,mv,postState);
   return { san, postState };
@@ -2371,6 +3351,15 @@ function _convertPVtoSAN(pvString, state){
 // The cache is cleared at the start of each _processDeferredVariations()
 // call (per-search scope) to bound memory usage.
 let _pvCache=new Map();
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPvCache(v){_pvCache=v;}
 const _PV_CACHE_MAX=200; // Bound: ~8 PV lines × ~25 moves = 200 entries max
 
 // Convert a PV to SAN using the prefix cache. `stateHash` is the hash of
@@ -2675,7 +3664,8 @@ function onEngineRestarting(){
   if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-restarting');
   if(isAIThinking){isAIThinking=false;_aiBarInfo='';}
   if(isHintLoading){isHintLoading=false;_hintBarInfo='';}
-  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;}
+  // v1.2.4 round-87 (T-14, IN-06): the pending marker dies with the engine.
+  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;_reviewEvalPending=false;}
   // v1.2.3 round-58b: the in-flight manual eval is dead with the old engine —
   //   disarm its watchdog so it can neither fire a spurious reset nor poison
   //   the in-flight dedup signal while the restart is in flight.
@@ -2709,6 +3699,11 @@ function onEngineRestarting(){
 function onEngineReady(){
   // v1.1.2 Phase 70: removed debug console.log (production cleanup)
   _engineReady=true;
+  // v1.2.4 round-162 (D): hydrate the native strength before any eval/AI dispatch.
+  // (Returning false keeps engineSettingsData null — never a fabricated 2800/4.)
+  try{if(typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  if(typeof window!=='undefined'&&window._engineUnavailable===true){try{window._engineUnavailable=false;}catch(e){}}
+  try{if(typeof render==='function')render();}catch(e){}
   // v1.2.4 round-84 (R77 BUG-01/P0): a ready engine is a new epoch — any
   //   request dispatched to the pre-crash engine instance is void.
   if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('engine-ready');
@@ -2734,7 +3729,7 @@ function onEngineReady(){
   // _evalLoading stuck=true would prevent re-requesting eval.
   if(isAIThinking){isAIThinking=false;_aiBarInfo='';}
   if(isHintLoading){isHintLoading=false;_hintBarInfo='';}
-  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;}
+  if(_evalLoading){_evalLoading=false;_sfEvalReady=false;_reviewEvalPending=false;}
   // v1.2.3 round-58b: disarm the manual-eval watchdog on engine-ready too —
   //   the resume path below re-requests the eval through the normal dispatch
   //   pipeline, which arms a FRESH watchdog; a stale one must not linger.
@@ -2745,6 +3740,9 @@ function onEngineReady(){
   // path where onEngineRestarting → onEngineReady fires). Ensures the next
   // doAIMove() starts with a fresh retry budget.
   _aiRetryCount=0;
+  // v1.2.4 round-162 (G): cancel a pending error-status delayed hide; success text below.
+  if(typeof window!=='undefined'&&window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);window._loadingErrorHideTimer=null;}
+  if(typeof window!=='undefined'&&window._engineUnavailable===true){window._engineUnavailable=false;}
   _updateLoadingStatus(T('engine_ready'),100);
   // Sync language preference to SharedPreferences for notification i18n
   try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.saveLangPref)AndroidBridge.saveLangPref(_lang);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
@@ -2786,13 +3784,39 @@ function onEngineReady(){
   render();
 }
 
+// v1.2.4 round-176 (B-17): the invalid-bestmove retry branches return before the
+//   normal ponder/MultiPV cleanup; clear the previous search's display state before
+//   retrying so a late onPonderProgress cannot repopulate the bar.
+function _clearBestMovePonderState(){
+  _ponderGen++;
+  _ponderMoveSAN='';
+  _ponderBarInfo='';
+  _pendingPonderMoveUCI=null;
+  _multiPVLines=[];
+  try{if(typeof _updateAIThinkDisplay==='function')_updateAIThinkDisplay();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  try{if(typeof _clearMultiPVDisplayCache==='function')_clearMultiPVDisplayCache();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+}
 // Callback: Best move received from engine (AI move)
-function onBestMove(uciMove){
+function onBestMove(uciMove,requestId){
   // v1.1.2 Phase 67: removed leftover console.log (Phase 66 cleanup miss; mirrors onHintMove).
   // v1.1.0 Phase 54: Update heartbeat timestamp — onBestMove is proof-of-life
   // from a healthy engine. Without this, long AI thinks (>120s) falsely
   // trigger engine restart via the heartbeat monitor.
   _lastEngineCallbackTime=performance.now();
+  // v1.2.4 round-154 (B35): a bestmove held by Java across a superseded request still
+  //   matches the ack-synced _currentAiRequestId below. Java names the request it belongs
+  //   to, so drop a move that is not the latest dispatch. A non-number/0 id (old bridge
+  //   without the second argument, ponder resume) keeps the plain ack guard.
+  if(typeof requestId==='number'&&requestId>0&&requestId!==_aiMoveRequestId){
+    console.warn('Discarding bestmove for superseded request',requestId);
+    return;
+  }
+  // v1.2.4 round-158 (N31/N32): 0 is the id Java stamps on a ponder search resumed by
+  //   ponderhit. Any doAIMove()/invalidation after that ponder started already superseded it.
+  if(requestId===0&&_aiMoveRequestId!==_ponderRequestId){
+    console.warn('Discarding superseded zero-id bestmove');
+    return;
+  }
   // v1.0.3-p9 audit fix: check staleness BEFORE clearing the safety timer.
   // If a stale bestmove arrives, the real bestmove is still pending and the
   // safety timer must remain active to catch a potential timeout.
@@ -2817,6 +3841,7 @@ function onBestMove(uciMove){
         if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
         isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
         console.warn('onBestMove: engine returned',uciMove,'at terminal position',_terminalStatus,'— game over applied');
+        _clearBestMovePonderState(); // round-176 (B-17)
         render();
         return;
       }
@@ -2825,6 +3850,7 @@ function onBestMove(uciMove){
     // retry behavior: leave isAIThinking=true and safety timer armed so the
     // auto-retry fires. After 3 retries doAIMove() will surface ai_timeout.
     console.error('onBestMove: engine returned empty bestmove (non-terminal):',uciMove);
+    _clearBestMovePonderState(); // round-176 (B-17)
     render();
     return;
   }
@@ -2839,6 +3865,7 @@ function onBestMove(uciMove){
     //   mismatch). Retry immediately instead; doAIMove() re-arms its own
     //   timer (clearing the stale one) and _aiRetryCount caps attempts at 3.
     isAIThinking=false;_aiBarInfo='';
+    _clearBestMovePonderState(); // round-176 (B-17)
     render();
     setTimeout(()=>{if(!gameOver&&!reviewMode&&!setupMode&&gameState.currentTurn!==playerColor)doAIMove();},0);
     return;
@@ -2848,6 +3875,7 @@ function onBestMove(uciMove){
     // v1.2.1 round-11 (review P3 fix): same reset as above.
     // v1.2.3 round-18 (bug fix): same immediate-retry fix as above.
     isAIThinking=false;_aiBarInfo='';
+    _clearBestMovePonderState(); // round-176 (B-17)
     render();
     setTimeout(()=>{if(!gameOver&&!reviewMode&&!setupMode&&gameState.currentTurn!==playerColor)doAIMove();},0);
     return;
@@ -2856,7 +3884,7 @@ function onBestMove(uciMove){
   if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
   // v1.0.8 PHASE 22 supplement: AI-think-end sound (轻微答声) — engine found a move
   try{if(typeof playSound==='function')playSound('aiThinkEnd');}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
-  isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
+  isAIThinking=false;_aiBarInfo='';
 
   // CRITICAL FIX: Always clear ponder display state at the start of onBestMove.
   // Increment _ponderGen to invalidate any in-flight onPonderProgress() callbacks
@@ -2932,7 +3960,15 @@ function onBestMove(uciMove){
 
   // v1.2.1: uciMove / coords / piece 已在函数入口验证（line 2242-2257），
   //   此处保留 coords 解析以提取 from/to/promotion 字段供 executeMove 使用。
-  const coords=uciToCoords(uciMove);
+  // v1.2.4 round-108 (7.1): that second parse is GONE — _bmCoords was computed
+  //   at the top of this same function and nothing between the two call sites
+  //   mutates gameState (only logging, the _aiSafetyTimerId cleanup, ponder-state
+  //   cleanup and a getLastPonderMove() JNI read), so the two results were always
+  //   identical. uciToCoords reads gameState.board to rewrite Chess960
+  //   "king-takes-own-rook" castling, so this was a real second computation, not
+  //   just a re-parse. Re-adding any move-applying statement between the two
+  //   sites would require re-evaluating this.
+  const coords=_bmCoords;
   const from=coords.from, to=coords.to;
   // v1.2.3 round-18 (bug fix): discard the bestmove if the game has already
   //   ended (timeout forfeit / resignation) while the engine was thinking.
@@ -2943,11 +3979,27 @@ function onBestMove(uciMove){
   //   move, variation processing, and ponder.
   if(typeof gameOver!=='undefined'&&gameOver){
     _pendingBestMoveInfo=null;
+    if(_pbmiTimerId){clearTimeout(_pbmiTimerId);_pbmiTimerId=null;} // round-176 (B-17)
     console.warn('onBestMove: discarding bestmove — game already over:',uciMove);
     render();
     return;
   }
-  executeMove(from,to,coords.promotion);
+  const _aiMoveApplied=executeMove(from,to,coords.promotion);
+  // v1.2.4 round-181 (A1/A2): executeMove now returns boolean. A rejected move must
+  //   not start ponder or report success; clean up this bestmove and retry through the
+  //   existing retry budget (doAIMove -> _aiRetryCount cap 3 -> ai_timeout).
+  if(_aiMoveApplied===false){
+    isAIThinking=false;_aiBarInfo='';
+    _pendingBestMoveInfo=null;
+    if(_pbmiTimerId){clearTimeout(_pbmiTimerId);_pbmiTimerId=null;}
+    if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+    _lastPonderMoveFromEngine=null;
+    _clearBestMovePonderState();
+    render();
+    setTimeout(()=>{if(!gameOver&&!reviewMode&&!setupMode&&gameState.currentTurn!==playerColor)doAIMove();},0);
+    return;
+  }
+  _aiRetryCount=0;
 
   // After AI moves, start Ponder if enabled and we have a ponder move
   // This allows the engine to continue analyzing while the player thinks
@@ -3001,6 +4053,9 @@ function onBestMove(uciMove){
             // it's from the current ponder session, not a stale callback.
             _ponderGen++;
             _ponderStartGen=_ponderGen;
+            // v1.2.4 round-158 (N31/N32): this ponder's search is only still current while no
+            //   newer AI request has been dispatched — that is what the zero-id guard checks.
+            _ponderRequestId=_aiMoveRequestId;
             _pendingPonderMoveUCI=ponderMove;
           }
         }
@@ -3016,6 +4071,13 @@ function onHintMove(uciMove){
   // v1.1.2 Phase 67: removed leftover console.log (Phase 66 cleanup miss).
   // v1.1.0 Phase 54: Update heartbeat timestamp — onHintMove is proof-of-life.
   _lastEngineCallbackTime=performance.now();
+  // v1.2.4 round-166 (B16): a late hint after game over must not land on the board.
+  if(typeof gameOver!=='undefined'&&gameOver){
+    isHintLoading=false;_hintBarInfo='';
+    if(typeof setHintText==='function')setHintText('');else hintText='';
+    render();
+    return;
+  }
   // v1.0.8 PHASE 49: discard stale hint callbacks. If isHintLoading is already
   //   false by the time onHintMove fires, the user has moved (executeMove /
   //   doAIMove) or switched modes (setup/review/new game) since the hint was
@@ -3246,15 +4308,15 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
       //   null check.
       const _bgTotal=(typeof reviewStates!=='undefined'&&reviewStates?.length)?reviewStates.length:0;
       if(_bgTotal>0){
-        // v1.2.3 round-54 (PR56 CR#9): display the CURRENT batch's completed
-        //   count (_reviewAnalyzeStep+1), not _reviewEvalCache.size — the cache
-        //   is persisted across games (round-44 G11), so its size inflated the
-        //   notification progress for later batches (CodeRabbit). Clamp to the
-        //   current game length in case a hijack left the step ahead.
-        //   _reviewAnalyzeStep is declared in THIS module (line ~388), so a
-        //   direct undefined comparison suffices (S7741; the typeof guard was
-        //   copy-paste residue from the cross-module reviewStates guard).
-        const _bgDone=(_reviewAnalyzeStep!==undefined&&_reviewAnalyzeStep>=0)?Math.min(_reviewAnalyzeStep+1,_bgTotal):0;
+        // v1.2.3 round-54 (PR56 CR#9) switched this to _reviewAnalyzeStep+1 to
+        //   stop _reviewEvalCache.size from being inflated by cross-game cache,
+        //   but it only fixed ONE side: ui.js:5812 kept using .size, so the two
+        //   displays diverged permanently (and _reviewAnalyzeStep+1 is a POSITION,
+        //   not a completed count — long-press prioritisation rewrites it).
+        // v1.2.4 round-101 (A方案): both sides now use _reviewAnalyzedCount() —
+        //   the number of steps in 0.._bgTotal-1 that actually hold a cache entry.
+        //   Cross-game residue is removed at the source by _reviewEvalCacheBindGame().
+        const _bgDone=Math.min(_reviewAnalyzedCount(),_bgTotal);
         _updateEngineNotification(T('analyzing_progress')+' ('+_bgDone+'/'+_bgTotal+')');
       }else{
         _updateEngineNotification(T('analyzing_ellipsis'));
@@ -3267,23 +4329,14 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
   // a separate callback (onPonderProgress) from the Java side.
   // SAFETY: Ensure stale ponder info is never displayed during active AI/hint search
   if(isAIThinking||isHintLoading){if(_ponderMoveSAN||_ponderBarInfo){_ponderGen++;_ponderMoveSAN='';_ponderBarInfo='';_pendingPonderMoveUCI=null;_updateAIThinkDisplay();}}
-  // Track primary PV line for MultiPV display when MultiPV is enabled
-  // FIX: Use cached _cachedMultiPV instead of calling getEngineSettings() on every progress tick.
-  // The JNI call + JSON.parse was causing significant overhead at 10-50 ticks/second.
-  if(_cachedMultiPV>1){
-    const primaryLine={index:1,depth:depth,scoreCp:scoreCp,scoreMate:scoreMate,wdlW:wdlW,wdlD:wdlD,wdlL:wdlL,pv:''};
-    let found=false;
-    for(let i=0;i<_multiPVLines.length;i++){
-      if(_multiPVLines[i].index===1){_multiPVLines[i]=primaryLine;found=true;break;}
-    }
-    if(!found)_multiPVLines.push(primaryLine);
-    // v1.0.5 Rev56 PERF: only sort when a new line was appended (same
-    // optimization as onMultiPVProgress above).
-    if(!found){
-      _multiPVLines.sort(function(a,b){return a.index-b.index;});
-    }
-    _updateMultiPVDisplay();
-  }
+  // v1.2.4 round-94 (P1-32): the primary line is NO LONGER built here.
+  //   _multiPVResult holds the PREVIOUS completed search, so feeding
+  //   _multiPVResult[0].pv into the hint bar showed the score of THIS
+  //   position with the PV of the LAST position. Java now emits index 1
+  //   through onMultiPVProgress (StockfishNative multiPVIndex>=1), which
+  //   carries the CURRENT search's PV and owns the whole _multiPVLines
+  //   update. Keeping this block would overwrite that fresh line with a
+  //   stale one on every progress tick.
 }
 
 // Ponder progress is decoupled from move records (never appears as variation),
@@ -3387,6 +4440,7 @@ function _cacheStaleReviewEvalByFen(_cbFenNav,scoreCp,scoreMate,bgW,bgD,bgL,bgDe
           }else{_mEval=_mBlack?-scoreCp:scoreCp;_mMate=0;}
         }else{_mEval=_mBlack?-scoreCp:scoreCp;_mMate=0;}
         _reviewEvalCache.set(_d.step,{eval:_mEval,mate:_mMate,wdlW:_mW,wdlD:_mD,wdlL:_mL,depth:bgDepth,seldepth:bgSeldepth});
+        _markReviewBatchStepCompleted(_d.step);
         try{if(typeof _updateReviewAnalyzeBtn==='function')_updateReviewAnalyzeBtn();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
         try{if(typeof _refreshEvalTrendChart==='function')_refreshEvalTrendChart();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
         // v1.2.3 round-58b: refresh the move list's per-step eval annotations
@@ -3395,7 +4449,12 @@ function _cacheStaleReviewEvalByFen(_cbFenNav,scoreCp,scoreMate,bgW,bgD,bgL,bgDe
         try{if(typeof _refreshReviewMoveListEvals==='function')_refreshReviewMoveListEvals();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
         return true;
       }
-      break;
+      // v1.2.4 round-94 (P1-34): a repeated FEN can appear at several
+      //   steps. The old break discarded a COMPLETED engine result just
+      //   because the FIRST matching step was already cached, even when a
+      //   later matching step still needed it — exactly the opposite of
+      //   round-58b's "never throw away finished work" invariant.
+      continue;
     }
   }
   return false;
@@ -3409,6 +4468,27 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
   // normal-mode gen check (both gens equal in normal mode). Now we capture the
   // mode at request time and reject if the current mode doesn't match.
   if(_evalRequestReviewMode!==!!reviewMode){
+    // v1.2.4 round-100 (T-30): this discard branch must SETTLE the eval
+    //   bookkeeping like every other discard branch in this function (the
+    //   gen-mismatch rescue, the user-nav stale path and the normal path
+    //   all clear _evalLoading and disarm _evalSafetyTimerId). It used to
+    //   return without doing so.
+    //   The concrete failure: after exitReview() the review-mode request
+    //   is still the "current" mode whenever requestEngineEval() took one
+    //   of its early paths (engine not ready, setup mode, or the AI is to
+    //   move) — those paths do NOT re-capture _evalRequestReviewMode. The
+    //   late review callback then arrived here, returned, and left
+    //   _evalLoading latched true FOREVER: the eval bar stayed stuck on
+    //   "analyzing" and the engine heartbeat's `_evalRunning` exclusion
+    //   (ui.js) blocked the engine restart for the rest of the session.
+    _evalLoading=false;
+    if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
+    // Failure receipt: the discarded callback delivers no result, so the
+    //   eval displays are refreshed — the bar must not keep showing the
+    //   latched "analyzing" state. No BATCH receipt is sent: a batch only
+    //   runs in review mode, and a mode mismatch means this callback never
+    //   belonged to that batch (the batch keeps its own safety timer).
+    try{_updateAllEvalDisplays();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
     return; // Mode mismatch — stale callback from the other mode
   }
 
@@ -3485,10 +4565,16 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
       ?_sanitizeFenForEngine(generateFEN(reviewStates[_reviewAnalyzeStep].state)):null;
     if(!_bd||_bd.gen!==_evalRequestBatchGen||_bd.step!==_reviewAnalyzeStep||_bd.fen!==(_cbFen!==null?_cbFen:_expectedFen)){
       console.warn('[AIBridge] Stale batch eval callback dropped (step/gen/fen mismatch vs last dispatch)');
+      _settleDiscardedEngineEval(); // round-176 (B-02)
       return;
     }
     // Consume the dispatch record — one dispatch admits exactly one callback.
     _batchLastDispatched=null;
+    // v1.2.4 round-161 (N09): this step's result arrived, so the batch may count it as
+    //   done even if the eval cache later evicts the entry (games longer than
+    //   MAX_ENTRIES). Marked BEFORE the cache write: the recovery path below advances
+    //   the batch too, and a step that advanced must never be re-dispatched.
+    _markReviewBatchStepCompleted(_reviewAnalyzeStep);
     // v1.2.3 round-44 (T4): successful batch callback — the engine is alive
     //   and responding, so reset the consecutive-failure counter.
     _batchConsecutiveFail=0;
@@ -3553,6 +4639,7 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
     //   (shared with the G1 branch below) + now refreshes the move list too.
     _cacheStaleReviewEvalByFen(_cbFenNav,scoreCp,scoreMate,_bgWdlW,_bgWdlD,_bgWdlL,_bgDepth,_bgSeldepth);
     console.warn('[AIBridge] Stale eval callback dropped (fen mismatch vs last dispatched user-nav request)');
+    _settleDiscardedEngineEval(); // round-176 (B-02)
     return;
   }
 
@@ -3602,6 +4689,7 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
       return;
     }
     console.warn('[AIBridge] Stale eval callback dropped (gen '+_evalRequestGen+' !== last dispatched '+_evalLastDispatchedGen+')');
+    _settleDiscardedEngineEval(); // round-176 (B-02)
     return;
   }
 
@@ -3655,6 +4743,16 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
     return; // Don't update display (stale for current view)
   }
 
+  // v1.2.4 round-175 (P1-08): after _resetEvalState() the request identity no
+  //   longer matches the reset epoch. A callback from the pre-reset position must
+  //   never paint its score/depth/WDL onto the new position (normal mode skips the
+  //   re-dispatch in requestEngineEval when it becomes the AI's turn).
+  if(_evalRequestGen!==_evalStaleGen){
+    console.warn('[AIBridge] Stale eval callback dropped (request gen !== reset epoch)');
+    _evalLoading=false;
+    if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
+    return;
+  }
   // Normal (non-stale) user-nav callback — update display variables
   _evalLoading=false;
   if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
@@ -3700,11 +4798,23 @@ function onEngineEval(scoreCp,scoreMate,depth,wdlW,wdlD,wdlL,seldepth,reqFen){
 }
 
 // Callback: Engine error
+function _cfgStepperRow(opts){
+  const disMin=!!opts.disabled||opts.value<=opts.min;
+  const disMax=!!opts.disabled||opts.value>=opts.max;
+  const btn=function(id,delta,label,dis){
+    return '<button id="'+id+'" class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="'+opts.fn+'('+delta+')"'+(dis?' disabled aria-disabled="true"':'')+'>'+label+'</button>';
+  };
+  return '<div style="margin-bottom:'+(opts.mb||10)+'px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T(opts.labelKey)+'</span><div style="display:flex;align-items:center;gap:4px">'
+    +btn(opts.idBase+'Minus',opts.value-opts.step,'-',disMin)
+    +'<span style="min-width:'+(opts.valWidth||24)+'px;text-align:center;font-weight:700">'+opts.value+(opts.unit||'')+'</span>'
+    +btn(opts.idBase+'Plus',opts.value+opts.step,'+',disMax)
+    +'</div></div><div style="font-size:.7rem;color:var(--muted)">'+opts.descHtml+'</div></div>';
+}
 function renderEngineConfig(){
   if(!showEngineConfig)return '';
   const info=engineConfigData||{};
-  const settings=engineSettingsData||{};
-  let h='<div class="dov" role="dialog" aria-modal="true" aria-label="'+T('engine_config')+'" onclick="if(event.target===this){closeEngineConfig()}"><div class="dlg" style="max-width:520px"><h2>⚙️ '+T('engine_config')+'</h2>';
+  const settings=engineSettingsData;
+  let h='<div id="_engineConfigOverlay" class="dov" role="dialog" aria-modal="true" aria-label="'+T('engine_config')+'" onclick="if(event.target===this){closeEngineConfig()}"><div class="dlg" style="max-width:520px"><h2>⚙️ '+T('engine_config')+'</h2>';
   // Tabs
   h+='<div style="display:flex;gap:2px;margin-bottom:14px;border-bottom:1px solid var(--border);padding-bottom:8px">';
   h+='<button class="btn btn-compact'+(engineConfigTab==='engine'?' btn-a':'')+'" onclick="HapticManager.fire(\'TAB_SWITCH\');engineConfigTab=\'engine\';renderEngineConfigAndUpdate()" style="padding:8px 14px">'+(_lang==='zh'?T('import_settings_engine'):'Engine')+'</button>';
@@ -3716,8 +4826,11 @@ function renderEngineConfig(){
     h+='<div style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:10px;font-size:.8rem;line-height:1.6">';
     h+='<div><span style="color:var(--muted)">'+T('engine_name')+': </span><span style="font-weight:700">'+_esc(info.name||'Stockfish 19')+'</span><span style="color:var(--accent);font-size:.65rem;margin-left:6px">['+T('built_in')+']</span></div>';
     h+='<div><span style="color:var(--muted)">'+T('engine_author')+': </span><span>'+_esc(info.author||'--')+'</span></div>';
-    if(info.threads!=null)h+='<div><span style="color:var(--muted)">'+T('engine_threads')+': </span><span>'+info.threads+'</span></div>';
-    if(info.hash!=null)h+='<div><span style="color:var(--muted)">'+T('engine_hash')+': </span><span>'+info.hash+' MB</span></div>';
+    // v1.2.4 round-124 (B4): a value that was only DISPATCHED (no readyok yet) or
+    //   whose write failed must not read as "in effect" — the marker says which.
+    const _optState=function(st){return (st&&st!=='confirmed')?' <span style="color:#f59e0b;font-size:.7rem">('+T(st==='unconfirmed'?'engine_opt_unconfirmed':st==='failed'?'engine_opt_failed':'engine_opt_unknown')+')</span>':'';};
+    if(info.threads!=null)h+='<div><span style="color:var(--muted)">'+T('engine_threads')+': </span><span>'+info.threads+'</span>'+_optState(info.threadsState)+'</div>';
+    if(info.hash!=null)h+='<div><span style="color:var(--muted)">'+T('engine_hash')+': </span><span>'+info.hash+' MB</span>'+_optState(info.hashState)+'</div>';
     h+='</div></div>';
     // v1.0.8 PHASE 39: compact button row — no .btn class (min-height:40px wastes space)
     // v1.0.8 PHASE 50: added .btn-row class — opts out of the portrait grid transform
@@ -3726,42 +4839,63 @@ function renderEngineConfig(){
     h+='<div class="dlg-sec"><div class="btn-row" style="display:flex;gap:6px;flex-wrap:wrap">';
     h+='<button class="btn-compact" style="padding:4px 10px;font-size:.78rem;border-radius:4px;border:1px solid var(--border);cursor:pointer;background:var(--btn-bg);color:var(--text)" onclick="restartCurrentEngine()">'+T('engine_restart')+'</button>';
     h+='</div></div>';
+  }else if(!settings){
+    // v1.2.4 round-163 (B2): native settings unavailable — show a loading state instead
+    //   of a fabricated 2800-Elo/100%-strength panel, and offer no writable controls.
+    h+='<div class="dlg-sec"><div style="color:var(--muted);font-size:.8rem;text-align:center;padding:18px">'+_esc(T('loading_prefix')+'…')+'</div></div>';
   }else{
     // Settings tab
     const auto=!!settings.autoConfig;
     h+='<div class="dlg-sec"><h3>'+T('auto_config')+'</h3>';
-    h+='<div class="toggle" onclick="toggleAutoConfig()" style="margin-bottom:6px"><span>'+T('auto_config_hardware')+'</span><div class="toggle-sw'+(auto?' on':'')+'"></div></div>';
+    h+='<div class="toggle" role="switch" tabindex="0" aria-checked="'+(auto?'true':'false')+'" aria-label="'+T('auto_config_hardware')+'" data-a11y-key="toggle:engine_auto" onclick="toggleAutoConfig()" style="margin-bottom:6px"><span>'+T('auto_config_hardware')+'</span><div class="toggle-sw'+(auto?' on':'')+'"></div></div>';
     h+='<div style="font-size:.72rem;color:var(--muted);margin-bottom:10px">'+T('auto_config_desc')+'</div>';
     h+='</div>';
     if(!auto){
       // Manual settings
       h+='<div class="dlg-sec"><h3>'+T('manual_settings')+'</h3>';
-      // Threads
-      h+='<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('thinking_threads')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigThreads('+(settings.threads-1)+')">-</button><span style="min-width:24px;text-align:center;font-weight:700">'+(settings.threads||1)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigThreads('+(settings.threads+1)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('threads_rec')+'</div></div>';
-      // Hash
-      h+='<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('hash_mb')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigHash('+(settings.hash-16)+')">-</button><span style="min-width:32px;text-align:center;font-weight:700">'+(settings.hash||128)+' MB</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigHash('+(settings.hash+16)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('hash_rec')+'</div></div>';
-      // MultiPV
-      h+='<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('multipv_label')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMultiPV('+(settings.multiPV-1)+')">-</button><span style="min-width:24px;text-align:center;font-weight:700">'+(settings.multiPV||1)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMultiPV('+(settings.multiPV+1)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('multipv_desc')+'</div></div>';
-      // Move Overhead
-      h+='<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('move_overhead_label')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMoveOverhead('+(settings.moveOverhead-10)+')">-</button><span style="min-width:36px;text-align:center;font-weight:700">'+(settings.moveOverhead||60)+' ms</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigMoveOverhead('+(settings.moveOverhead+10)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('move_overhead_desc')+'</div></div>';
+      const _num=function(v,fb){const n=Number(v);return Number.isFinite(n)?Math.trunc(n):fb;};
+      const _sThreads=_num(settings.threads,1);
+      const _threadsMax=Math.max(1,_num(settings.threadsMax,64));
+      const _sHash=_num(settings.hash,128);
+      const _hashMax=Math.max(1,_num(settings.hashMaxMB,4096));
+      const _sMpv=_num(settings.multiPV,1);
+      const _sMo=(settings.moveOverhead!=null&&Number.isFinite(Number(settings.moveOverhead)))?Math.trunc(Number(settings.moveOverhead)):60;
+      const _sSkill=_num(settings.skillLevel,20);
+      const _skillLocked=!!settings.limitStrength;
+      h+=_cfgStepperRow({idBase:'cfgThreads',labelKey:'thinking_threads',value:_sThreads,min:1,max:_threadsMax,step:1,fn:'setConfigThreads',descHtml:T('threads_rec')});
+      h+=_cfgStepperRow({idBase:'cfgHash',labelKey:'hash_mb',value:_sHash,min:1,max:_hashMax,step:16,fn:'setConfigHash',valWidth:32,unit:' MB',descHtml:T('hash_rec')});
+      h+=_cfgStepperRow({idBase:'cfgMultiPV',labelKey:'multipv_label',value:_sMpv,min:1,max:8,step:1,fn:'setConfigMultiPV',descHtml:T('multipv_desc')});
+      h+=_cfgStepperRow({idBase:'cfgMoveOverhead',labelKey:'move_overhead_label',value:_sMo,min:0,max:1000,step:10,fn:'setConfigMoveOverhead',valWidth:36,unit:' ms',descHtml:T('move_overhead_desc')});
       h+='</div>';
     }
     // Ponder
-    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('ponder_hint')+'</span><div class="toggle" onclick="togglePonder()"><div class="toggle-sw'+(settings.ponder?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('ponder_desc')+'</div></div>';
+    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('ponder_hint')+'</span><div class="toggle" role="switch" tabindex="0" aria-checked="'+(settings.ponder?'true':'false')+'" aria-label="'+T('ponder_hint')+'" data-a11y-key="toggle:engine_ponder" onclick="togglePonder()"><div class="toggle-sw'+(settings.ponder?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('ponder_desc')+'</div></div>';
     // Show WDL
-    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('show_wdl_label')+'</span><div class="toggle" onclick="toggleShowWDL()"><div class="toggle-sw'+(settings.showWDL?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('show_wdl_desc')+'</div></div>';
+    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:.8rem">'+T('show_wdl_label')+'</span><div class="toggle" role="switch" tabindex="0" aria-checked="'+(settings.showWDL?'true':'false')+'" aria-label="'+T('show_wdl_label')+'" data-a11y-key="toggle:engine_wdl" onclick="toggleShowWDL()"><div class="toggle-sw'+(settings.showWDL?' on':'')+'"></div></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('show_wdl_desc')+'</div></div>';
     // Skill Level
-    // v1.0.6 GRAY-OUT UNIFICATION: Only the +/- stepper buttons are dimmed and
-    // disabled when limitStrength is on — the label "技能等级"/"Skill Level",
-    // the description "降低引擎技术水平…"/"Lower engine skill level…", and the
-    // red warning "限制Elo开启时，Skill Level由UCI_Elo自动决定" remain at full
-    // opacity. The red warning color matches the new-game dialog's gray-out
-    // explanation color (var(--red)) for consistency across both dialogs.
-    h+='<div class="dlg-sec"><div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:.8rem">'+T('skill_level_label')+'</span><div style="display:flex;align-items:center;gap:4px;opacity:'+(settings.limitStrength?'0.4':'1')+';pointer-events:'+(settings.limitStrength?'none':'auto')+'"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigSkillLevel('+(settings.skillLevel-1)+')">-</button><span style="min-width:24px;text-align:center;font-weight:700">'+(settings.skillLevel!=null?settings.skillLevel:20)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigSkillLevel('+(settings.skillLevel+1)+')">+</button></div></div><div style="font-size:.7rem;color:var(--muted)">'+T('skill_level_desc')+(settings.limitStrength?'<br><span style="color:var(--red)">'+T('skill_elo_note')+'</span>':'')+'</div></div></div>';
+    // v1.0.6 GRAY-OUT UNIFICATION / v1.2.4 round-181 (C05): when limitStrength
+    // is on the +/- controls carry the real disabled + aria-disabled attributes
+    // (and the global CSS dims them), instead of a pointer-events shell that
+    // left them keyboard-activatable.
+    {
+      const _sk=(Number.isFinite(Number(settings.skillLevel)))?Math.trunc(Number(settings.skillLevel)):20;
+      const _skLocked=!!settings.limitStrength;
+      const _skDesc=T('skill_level_desc')+(_skLocked?'<br><span style="color:var(--red)">'+T('skill_elo_note')+'</span>':'');
+      h+=_cfgStepperRow({idBase:'cfgSkill',labelKey:'skill_level_label',value:_sk,min:0,max:20,step:1,fn:'setConfigSkillLevel',disabled:_skLocked,descHtml:_skDesc});
+    }
     // Limit Elo
-    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:.8rem">'+T('limit_elo_label')+'</span><div class="toggle" onclick="toggleLimitElo()"><div class="toggle-sw'+(settings.limitStrength?' on':'')+'"></div></div></div>';
+    h+='<div class="dlg-sec"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:.8rem">'+T('limit_elo_label')+'</span><div class="toggle" role="switch" tabindex="0" aria-checked="'+(settings.limitStrength?'true':'false')+'" aria-label="'+T('limit_elo_label')+'" data-a11y-key="toggle:engine_limitelo" onclick="toggleLimitElo()"><div class="toggle-sw'+(settings.limitStrength?' on':'')+'"></div></div></div>';
     if(settings.limitStrength){
-      h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:.8rem">'+T('elo_target')+'</span><div style="display:flex;align-items:center;gap:4px"><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo-50)+')">-</button><span style="min-width:40px;text-align:center;font-weight:700">'+(settings.elo||2800)+'</span><button class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="setConfigElo('+(settings.elo+50)+')">+</button></div></div>';
+      // v1.2.4 round-128: the value is now a real number field, so a target can be typed
+      //   directly; it is clamped to the engine's declared UCI_Elo range on commit.
+      const _eloVal=Number.isFinite(Number(settings.elo))?Math.trunc(Number(settings.elo)):2800;
+      const _elBtn=function(id,delta,label,dis){return '<button id="'+id+'" class="btn" style="padding:2px 8px;min-height:28px;font-size:.9rem" onclick="_stepConfigElo('+delta+')"'+(dis?' disabled aria-disabled="true"':'')+'>'+label+'</button>';};
+      h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span style="font-size:.8rem">'+T('elo_target')+'</span><div style="display:flex;align-items:center;gap:4px">'
+        +_elBtn('cfgEloMinus',-50,'-',_eloVal<=_ELO_MIN)
+        +'<input id="cfgEloInput" type="number" min="'+_ELO_MIN+'" max="'+_ELO_MAX+'" step="10" value="'+_eloVal+'" aria-label="'+T('elo_target')+'" style="width:72px;min-height:28px;text-align:center;font-weight:700;font-size:.85rem;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text)" onchange="_commitEloInput(this)">'
+        +_elBtn('cfgEloPlus',50,'+',_eloVal>=_ELO_MAX)
+        +'</div></div>'
+        +'<div style="font-size:.7rem;color:var(--muted);margin-top:4px">'+T('elo_range_note')+'</div>';
     }
     h+='</div>';
     // v1.0.8 PHASE 39: compact button row — no .btn class (min-height:40px wastes space)
@@ -3778,6 +4912,7 @@ function renderEngineConfig(){
   return h;
 }
 function renderEngineConfigAndUpdate(){
+  const activeId=(typeof document!=='undefined'&&document.activeElement&&typeof document.activeElement.id==='string')?document.activeElement.id:'';
   const overlay=document.querySelector('.dov[role="dialog"]');
   if(overlay){
     const dlg=overlay.querySelector('.dlg');
@@ -3787,6 +4922,13 @@ function renderEngineConfigAndUpdate(){
       const temp=document.createElement('div');temp.innerHTML=h;
       const innerDlg=temp.querySelector('.dlg');
       if(innerDlg)dlg.innerHTML=innerDlg.innerHTML;
+      // v1.2.4 round-181 (C06): keep keyboard focus on the same control after a stepper re-render.
+      if(activeId&&typeof dlg.querySelector==='function'){
+        const same=dlg.querySelector('#'+activeId);
+        if(same&&!same.disabled&&typeof same.focus==='function'){
+          try{same.focus({preventScroll:true});}catch(e){try{same.focus();}catch(_e){}}
+        }
+      }
     }
   }
 }
@@ -3805,9 +4947,25 @@ function _bridgeJsonQuery(query,fallback){
     return fallback;
   }
 }
+// v1.2.4 round-169 (#9/#18/#19): native getEngineSettings() returns "{}" when the read fails.
+//   An empty/partial payload must never count as loaded settings (the panel would render
+//   writable placeholder defaults) nor as a confirmed MultiPV cap. Both read entry points
+//   (openEngineConfig and the onSettingsImported refresh) share this structural check.
+function _isValidEngineSettings(s){
+  return !!s&&typeof s==='object'&&!Array.isArray(s)
+    &&Number.isFinite(s.threads)&&Number.isFinite(s.hash)
+    &&Number.isFinite(s.moveOverhead)&&Number.isFinite(s.multiPV)
+    &&Number.isFinite(s.elo);
+}
 function openEngineConfig(){
+  // v1.2.4 round-153 (O11): a reopened panel invalidates the previous settings import's
+  //   delayed close (100/300 ms). It removed #_engineConfigOverlay by id, so a panel the
+  //   player reopened inside that window was closed under them.
+  _bumpSettingsImportGen();
   showEngineConfig=true;
   engineConfigData=null;
+  const _prevEngineSettings=engineSettingsData;
+  if(_prevEngineSettings)_rememberVerifiedStrength(_prevEngineSettings.limitStrength,_prevEngineSettings.elo);
   engineSettingsData=null;
   // No engine scanning/import — only built-in engine info
   if(typeof AndroidBridge!=='undefined'){
@@ -3815,13 +4973,30 @@ function openEngineConfig(){
     //   we fall back to the built-in engine metadata; the exception is logged
     //   (not silently swallowed) so bridge failures remain diagnosable.
     engineConfigData=_bridgeJsonQuery(()=>AndroidBridge.getEngineInfo(),{name:'Stockfish 19',author:'T. Romstad, M. Costalba, J. Kiiski, G. Linscott'});
-    engineSettingsData=_bridgeJsonQuery(()=>AndroidBridge.getEngineSettings(),null);
+    const _freshSettings=_bridgeJsonQuery(()=>AndroidBridge.getEngineSettings(),null);
+    if(_isValidEngineSettings(_freshSettings)){
+      engineSettingsData=_freshSettings;
+      _rememberVerifiedStrength(_freshSettings.limitStrength,_freshSettings.elo);
+    }
   }
+  // v1.2.4 round-164: if the refresh failed, keep the panel in its loading state but do NOT
+  //   leave _strengthHydrated stale without a verified strength. With a cached pair the
+  //   getter above still drives dispatch; without one mark strength unknown so the next
+  //   dispatch cannot overwrite native settings with aiLevel.
   if(!engineSettingsData){
-    engineSettingsData={threads:2,hash:128,moveOverhead:60,multiPV:1,ponder:false,showWDL:true,skillLevel:20,limitStrength:false,elo:2800,autoConfig:true};
+    if(_verifiedStrength)_strengthHydrated=true;
+    else _resetStrengthHydrated();
   }
+  // v1.2.4 round-163 (B2): never fabricate a 2800-Elo / 100%-strength settings object
+  //   when the native read failed. Keep engineSettingsData null; the settings tab renders
+  //   a loading state and mutators refuse to write a fake Elo back to native.
   // FIX: Cache multiPV setting to avoid per-tick JNI calls in onEngineProgress
-  _cachedMultiPV=engineSettingsData.multiPV||1;
+  // v1.2.4 round-167 (K24): a read that yielded no valid MultiPV (a failed native read returns
+  //   "{}") must keep the previously synced cap instead of clobbering it to the default 1.
+  if(engineSettingsData){
+    const _freshMpv=Number(engineSettingsData.multiPV);
+    if(Number.isFinite(_freshMpv)&&_freshMpv>0)_cachedMultiPV=_freshMpv;
+  }
   render();
 }
 function closeEngineConfig(){showEngineConfig=false;render();}
@@ -3912,8 +5087,8 @@ function _showFileBrowser(){
       div.id='_fileBrowserOverlay';
       div.innerHTML=h;
       document.body.appendChild(div);
-    }catch(e){showToast(T('file_browse_failed')+': '+e.message);}
-  });
+    }catch(e){showToast(T('file_browse_failed'));}
+  },null,false);
 }
 // FIX: Navigate to a subdirectory, pushing current path onto history stack
 function _fileBrowserGoTo(path){
@@ -3975,19 +5150,16 @@ function _fileBrowserSelect(filePath){
   // FIX: Use requireEngine=false — file reading doesn't need engine
   _bridgeCall(function(bridge){
     const content=bridge.readTextFile(filePath);
-    // v1.2.3 round-46 (PR53 CR#21): on Android 6-9 the first read may return
-    //   the {"error":"permission_pending"} sentinel (the permission dialog is
-    //   async and Java cannot block on it). Recognize the sentinel and prompt
-    //   a retry instead of feeding the JSON marker into importSettings.
-    if(content&&content.indexOf('"permission_pending"')!==-1){
-      showToast(T('settings_permission_pending'));
-    }else if(content&&content.indexOf('"too_large"')!==-1){
+    // v1.2.4 round-152 (D17): removed permission_pending branch — FileIoHelper
+    //   round-87 no longer returns this sentinel (T-29). too_large remains.
+    if(content&&content.indexOf('"too_large"')!==-1){
       // round-56: readTextFile 1 MiB 上限哨兵 —— 设置文件正常仅 KB 级，
       //   超限说明用户选中了错误的大文件，提示其重新选择。
       showToast(T('settings_file_too_large'));
     }else if(content){
       // importSettings() is async on the Java side — onSettingsImported
       // callback will fire the success/failure toast.
+      _settingsImportPanelGen=_settingsImportGen;
       bridge.importSettings(content);
     }else{
       // round-54 (PR56 CR#12): read rejected by the sandbox (round-49) or
@@ -4043,57 +5215,260 @@ function restartCurrentEngine(){
     }
   },2500);
 }
-function setConfigThreads(v){v=Math.max(1,Math.min(64,Number.parseInt(v)||1));if(engineSettingsData){engineSettingsData.threads=v;}_bridgeCall(function(bridge){bridge.setEngineThreads(v);});renderEngineConfigAndUpdate();}
-function setConfigHash(v){v=Math.max(1,Math.min(4096,Number.parseInt(v)||64));if(engineSettingsData){engineSettingsData.hash=v;}_bridgeCall(function(bridge){bridge.setEngineHash(v);});renderEngineConfigAndUpdate();}
-function setConfigMultiPV(v){
-  v=Math.max(1,Math.min(8,Number.parseInt(v)||1));
-  if(engineSettingsData)engineSettingsData.multiPV=v;
-  _cachedMultiPV=v;
-  // v1.0.5 Rev56 BUG FIX: When MultiPV is toggled OFF (set to 1) mid-search,
-  // the stale secondary PV lines (index 2..N) from the previous MultiPV
-  // search would persist in _multiPVLines and continue to be displayed via
-  // _updateMultiPVDisplay. They were only cleared on the NEXT onBestMove,
-  // which could be seconds away. Now we clear immediately when MultiPV is
-  // disabled, so the display reverts to single-line mode instantly.
-  if(v<=1){
-    _multiPVLines=[];
-    _clearMultiPVDisplayCache();
-    // Trigger a display refresh so the stale secondary lines disappear now
-    // rather than on the next progress tick (which won't come if MultiPV
-    // is off — onEngineProgress only calls _updateMultiPVDisplay when
-    // _cachedMultiPV>1).
-    _hintBarInfo='';
-    if(typeof _updateAIThinkDisplay==='function')_updateAIThinkDisplay();
+// v1.2.4 round-94 (P1-13): the 10 setters below are PURE PERSISTENCE —
+//   Java's setters always write SharedPreferences before the isEngineReady()
+//   check. Gating them on a ready engine silently DISCARDED every change made
+//   while the engine was starting/restarting; the panel showed the new value
+//   while prefs kept the old one, so it reverted on the next launch.
+//   requireEngine=false restores the Java contract.
+function _formatSettingClamped(labelKey,toastKey,value,min,max){
+  const key=toastKey&&T(toastKey)!==toastKey?toastKey:'setting_clamped';
+  let msg=T(key);
+  if(labelKey)msg=msg.replace('{label}',T(labelKey));
+  return msg.replace('{min}',String(min)).replace('{max}',String(max)).replace('{value}',String(value));
+}
+function _clampIntSetting(raw,fallback,min,max){
+  let n;
+  if(typeof raw==='number')n=raw;
+  else if(typeof raw==='string'&&raw.trim()!=='')n=Number(raw);
+  else n=NaN;
+  if(!Number.isFinite(n))n=fallback;
+  n=Math.trunc(n);
+  const clamped=n<min||n>max;
+  n=Math.max(min,Math.min(max,n));
+  return {value:n,clamped:clamped};
+}
+function _reloadEngineSettingsFromNative(){
+  let fresh=null;
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge&&typeof AndroidBridge.getEngineSettings==='function'){
+      const raw=AndroidBridge.getEngineSettings();
+      const parsed=raw?JSON.parse(raw):null;
+      if(_isValidEngineSettings(parsed))fresh=parsed;
+    }
+  }catch(e){console.warn('[Engine]',e&&e.message?e.message:e);}
+  if(fresh){
+    engineSettingsData=fresh;
+    if(typeof _rememberVerifiedStrength==='function')_rememberVerifiedStrength(fresh.limitStrength,fresh.elo);
   }
-  _bridgeCall(function(bridge){bridge.setEngineMultiPV(v);});
   renderEngineConfigAndUpdate();
 }
-function setConfigMoveOverhead(v){v=Math.max(0,Math.min(5000,Number.parseInt(v)||30));if(engineSettingsData){engineSettingsData.moveOverhead=v;}_bridgeCall(function(bridge){bridge.setEngineMoveOverhead(v);});renderEngineConfigAndUpdate();}
+function _applyIntSetting(opts){
+  if(!engineSettingsData)engineSettingsData={};
+  const _oldRaw=Number(engineSettingsData[opts.key]);
+  const oldVal=Number.isFinite(_oldRaw)?_oldRaw:undefined;
+  const parsed=_clampIntSetting(opts.raw,opts.fallback,opts.min,opts.max);
+  const v=parsed.value;
+  let applied=null;
+  try{
+    applied=_bridgeCall(function(bridge){
+      if(typeof opts.call==='function')return opts.call(bridge,v);
+      return bridge[opts.bridge](v);
+    },null,false);
+  }catch(e){applied=null;}
+  if(typeof applied==='number'){
+    if(applied<0){
+      showToast(T('setting_save_failed'));
+      if(oldVal!==undefined)engineSettingsData[opts.key]=oldVal;
+      _reloadEngineSettingsFromNative();
+      return false;
+    }
+    const finalVal=applied;
+    const changed=(oldVal===undefined)||finalVal!==oldVal;
+    engineSettingsData[opts.key]=finalVal;
+    if(typeof opts.after==='function')opts.after(finalVal,oldVal);
+    if(changed&&(parsed.clamped||applied!==v)){
+      showToast(_formatSettingClamped(opts.labelKey,opts.toastKey,finalVal,opts.min,opts.max));
+    }
+    if(changed&&opts.render!==false)renderEngineConfigAndUpdate();
+    return changed;
+  }
+  // Preview or a legacy bridge returning void: keep the locally clamped value.
+  const finalVal=v;
+  const changed=(oldVal===undefined)||finalVal!==oldVal;
+  engineSettingsData[opts.key]=finalVal;
+  if(typeof opts.after==='function')opts.after(finalVal,oldVal);
+  if(changed&&parsed.clamped){
+    showToast(_formatSettingClamped(opts.labelKey,opts.toastKey,finalVal,opts.min,opts.max));
+  }
+  if(changed&&opts.render!==false)renderEngineConfigAndUpdate();
+  return changed;
+}
+function setConfigThreads(v){
+  const max=Number.isFinite(Number(engineSettingsData&&engineSettingsData.threadsMax))?Math.max(1,Math.trunc(Number(engineSettingsData.threadsMax))):64;
+  _applyIntSetting({key:'threads',labelKey:'thinking_threads',raw:v,fallback:1,min:1,max:max,bridge:'setEngineThreads'});
+}
+function setConfigHash(v){
+  const max=Number.isFinite(Number(engineSettingsData&&engineSettingsData.hashMaxMB))?Math.max(1,Math.trunc(Number(engineSettingsData.hashMaxMB))):4096;
+  _applyIntSetting({key:'hash',labelKey:'hash_mb',raw:v,fallback:64,min:1,max:max,bridge:'setEngineHash'});
+}
+// v1.2.4 round-112 (F-05b): drop the MultiPV lines that are above the
+// current MultiPV setting. Applied to BOTH the in-progress lines
+// (_multiPVLines) and the final result (_multiPVResult), so a downgrade
+// never leaves phantom lines behind. Entries without an index are kept
+// (they cannot be attributed to a MultiPV slot).
+function _pruneMultiPVLines(lines,maxIndex){
+  if(!lines||!Array.isArray(lines))return lines;
+  return lines.filter(function(pv){return !(pv&&typeof pv.index==='number'&&pv.index>maxIndex);});
+}
+function setConfigMultiPV(v){
+  const _oldMultiPV=_cachedMultiPV;
+  _applyIntSetting({
+    key:'multiPV',labelKey:'multipv_label',raw:v,fallback:1,min:1,max:8,bridge:'setEngineMultiPV',
+    after:function(finalVal){
+      _cachedMultiPV=finalVal;
+      _multiPVCapSynced=true;
+      // v1.0.5 Rev56 / round-112 (F-05b): prune stale secondary lines on every downgrade.
+      if(finalVal<_oldMultiPV){
+        if(finalVal<=1){
+          _multiPVLines=[];
+        }else{
+          _multiPVLines=_pruneMultiPVLines(_multiPVLines,finalVal);
+        }
+        _multiPVResult=_pruneMultiPVLines(_multiPVResult,finalVal);
+        _clearMultiPVDisplayCache();
+        _hintBarInfo='';
+        if(typeof _updateAIThinkDisplay==='function')_updateAIThinkDisplay();
+      }
+    }
+  });
+}
+function setConfigMoveOverhead(v){
+  // v1.2.4 round-96 (BUG-04) / round-181 (D02): 0 is legal; invalid falls back to 30.
+  _applyIntSetting({key:'moveOverhead',labelKey:'move_overhead_label',raw:v,fallback:30,min:0,max:1000,bridge:'setEngineMoveOverhead'});
+}
 function togglePonder(){
   const newVal=!engineSettingsData||!engineSettingsData.ponder;
   if(engineSettingsData)engineSettingsData.ponder=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setEnginePonder(newVal);});renderEngineConfigAndUpdate();
+  _bridgeCall(function(bridge){bridge.setEnginePonder(newVal);},null,false);renderEngineConfigAndUpdate();
 }
 function toggleShowWDL(){
   const newVal=!engineSettingsData||!engineSettingsData.showWDL;
   if(engineSettingsData)engineSettingsData.showWDL=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setEngineShowWDL(newVal);});renderEngineConfigAndUpdate();
+  _bridgeCall(function(bridge){bridge.setEngineShowWDL(newVal);},null,false);renderEngineConfigAndUpdate();
 }
-function setConfigSkillLevel(v){v=Math.max(0,Math.min(20,Number.parseInt(v)||20));if(engineSettingsData){engineSettingsData.skillLevel=v;}_bridgeCall(function(bridge){bridge.setEngineSkillLevel(v);});renderEngineConfigAndUpdate();}
+function setConfigSkillLevel(v){
+  // v1.2.4 round-96 (BUG-03) / round-181 (D02): 0 is the weakest legal level.
+  _applyIntSetting({key:'skillLevel',labelKey:'skill_level_label',raw:v,fallback:20,min:0,max:20,bridge:'setEngineSkillLevel'});
+}
 function toggleLimitElo(){
-  const newVal=!engineSettingsData||!engineSettingsData.limitStrength;
-  if(engineSettingsData)engineSettingsData.limitStrength=newVal;
+  if(!engineSettingsData)return;
+  const oldVal=!!engineSettingsData.limitStrength;
+  const newVal=!oldVal;
+  engineSettingsData.limitStrength=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setEngineLimitElo(newVal,engineSettingsData?engineSettingsData.elo:2800);});renderEngineConfigAndUpdate();
+  const applied=_bridgeCall(function(bridge){return bridge.setEngineLimitElo(newVal,engineSettingsData?engineSettingsData.elo:2800);},null,false);
+  if(typeof applied==='number'&&applied<0){
+    engineSettingsData.limitStrength=oldVal;
+    showToast(T('setting_save_failed'));
+    _reloadEngineSettingsFromNative();
+    return;
+  }
+  renderEngineConfigAndUpdate();
 }
-function setConfigElo(v){v=Math.max(500,Math.min(3500,Number.parseInt(v)||2800));if(engineSettingsData){engineSettingsData.elo=v;}_bridgeCall(function(bridge){bridge.setEngineLimitElo(engineSettingsData?engineSettingsData.limitStrength:false,v);});renderEngineConfigAndUpdate();}
+// v1.2.4 round-128: Stockfish declares
+//   `option name UCI_Elo type spin default 1320 min 1320 max 3190` — below 1320 every
+//   value plays identically and above 3190 the engine caps itself, so the page offers
+//   exactly that range (see docs/wiki/Engine-Integration.md).
+const _ELO_MIN=1320,_ELO_MAX=3190;
+function _commitEloInput(el){
+  if(!engineSettingsData)return;
+  const cur=(Number.isFinite(Number(engineSettingsData.elo)))?Math.trunc(Number(engineSettingsData.elo)):2800;
+  const raw=(el&&el.value!=null)?String(el.value).trim():'';
+  if(raw===''){
+    showToast(T('elo_invalid'));
+    if(el){el.value=String(cur);try{el.focus();}catch(e){}}
+    _applyConfigElo(cur,true);
+    return;
+  }
+  const _n=(el&&typeof el.valueAsNumber==='number')?el.valueAsNumber:Number.NaN;
+  if(!Number.isFinite(_n)||!Number.isInteger(_n)){
+    showToast(T('elo_invalid'));
+    if(el){el.value=String(cur);try{el.focus();}catch(e){}}
+    return;
+  }
+  const inputVal=Math.trunc(_n);
+  if(inputVal<_ELO_MIN||inputVal>_ELO_MAX){
+    const clamped=Math.max(_ELO_MIN,Math.min(_ELO_MAX,inputVal));
+    showToast(_formatSettingClamped(null,'elo_clamped',clamped,_ELO_MIN,_ELO_MAX));
+    if(el)el.value=String(clamped);
+    _applyConfigElo(clamped,true);
+    return;
+  }
+  if(el)el.value=String(inputVal);
+  // v1.2.4 round-136: NO re-render here — a blur caused by the close button's mousedown must not
+  //   replace the button under the pointer (the click would be lost and the panel would not close).
+  _applyConfigElo(inputVal,true);
+}
+function _applyConfigElo(v,skipRender){
+  if(!engineSettingsData)return false;
+  return _applyIntSetting({
+    key:'elo',labelKey:'elo_target',toastKey:'elo_clamped',raw:v,fallback:2800,min:_ELO_MIN,max:_ELO_MAX,
+    render:!skipRender,
+    call:function(bridge,val){return bridge.setEngineLimitElo(!!engineSettingsData.limitStrength,val);}
+  });
+}
+function setConfigElo(v){_applyConfigElo(v,false);}
+// v1.2.4 round-137b: the +/- buttons must read the value that was JUST committed — the input no
+//   longer re-renders the panel on blur (round-136), so a render-time literal wrote the stale value.
+function _stepConfigElo(delta){
+  if(!engineSettingsData)return;
+  const _cur=(Number.isFinite(Number(engineSettingsData.elo)))?Number(engineSettingsData.elo):2800;
+  setConfigElo(_cur+delta);
+}
 function toggleAutoConfig(){
   const newVal=!engineSettingsData||!engineSettingsData.autoConfig;
+  // v1.2.4 round-94 (P1-11): enabling autoConfig recomputes the LIVE
+  //   Threads/Hash from hardware detection. Ask first; BACK = Cancel
+  //   (the negative choice, so autoConfig stays off).
+  if(newVal&&typeof _showAutoConfigConfirm==='function'){
+    _showAutoConfigConfirm(function(){_applyToggleAutoConfig(newVal);});
+    return;
+  }
+  _applyToggleAutoConfig(newVal);
+}
+// v1.2.4 round-156 (N12/N13): the manual toggle only recomputes Threads/Hash — the
+//   "Imported;" wording belongs to the settings-import flow. Additive runtime key,
+//   same pattern as _registerRecoveryI18n in ui.js.
+(function _registerAutoConfigManualI18n(){
+  if(typeof _i18n==='undefined'||!_i18n)return;
+  if(!_i18n.autoconfig_recomputed_manual)_i18n.autoconfig_recomputed_manual={
+    zh:'自动配置已重新计算线程/哈希',en:'Auto config recomputed Threads/Hash'};
+})();
+function _applyToggleAutoConfig(newVal){
   if(engineSettingsData)engineSettingsData.autoConfig=newVal;
   HapticManager.fire(newVal?'TOGGLE_ON':'TOGGLE_OFF');
-  _bridgeCall(function(bridge){bridge.setAutoConfig(newVal);});renderEngineConfigAndUpdate();
+  _bridgeCall(function(bridge){bridge.setAutoConfig(newVal);},null,false);
+  renderEngineConfigAndUpdate();
+  // v1.2.4 round-136: the detection runs on a background thread — announce the recomputation when
+  //   its result arrives (onEngineInfo), not before it was even requested.
+  // v1.2.4 round-152 (F07): clear pending when turning OFF, so a late onEngineInfo
+  //   after the user disabled auto-config does not pop a stale toast.
+  if(typeof window!=='undefined')window._autoConfigToastPending=!!newVal;
+}
+// v1.2.4 round-159 (N36) → round-160 (N15): each SAF settings export attempt owns its own
+//   clipboard result. Java announces a per-request id before any receipt (null = launch
+//   refused) and echoes it on the receipt, so a late receipt reports ITS export only.
+let _settingsExportAwaitingStart=[];
+const _settingsExportAttempts={};
+let _settingsExportAttemptLast=null;
+// v1.2.4 round-162 (N10/N15/N20): the picker was dismissed or the record was dropped —
+//   release the page-side attempt bound to THIS request id (no toast; a settings export
+//   has no pending UI). Older APKs never send it, so the map simply keeps its entry.
+function onSettingsExportCancelled(requestId){
+  if(typeof requestId!=='string')return;
+  const a=_settingsExportAttempts[requestId]||null;
+  if(a){
+    delete _settingsExportAttempts[requestId];
+    const _i=_settingsExportAwaitingStart.indexOf(a);
+    if(_i>=0)_settingsExportAwaitingStart.splice(_i,1);
+  }
+}
+function onSettingsExportStarted(requestId){
+  const a=_settingsExportAwaitingStart.shift();
+  if(a&&requestId!=null)_settingsExportAttempts[requestId]=a;
 }
 function exportEngineSettings(){
   _bridgeCall(function(bridge){
@@ -4102,8 +5477,16 @@ function exportEngineSettings(){
       if(!txt){showToast(T('settings_clipboard_fallback'));return}
       // Primary: SAF file picker (ACTION_CREATE_DOCUMENT) — no permissions needed
       if(typeof bridge.openExportFilePicker==='function'){
-        bridge.openExportFilePicker(txt);
-        safeCopyToClipboard(txt);
+        const attempt={copied:null,copyPromise:null};
+        _settingsExportAttemptLast=attempt;
+        _settingsExportAwaitingStart.push(attempt);
+        try{bridge.openExportFilePicker(txt);}
+        catch(e){_settingsExportAwaitingStart.pop();throw e;}
+        // v1.2.4 round-161 (N15): keep the copy Promise on the attempt. A picker-launch
+        //   failure can report BEFORE writeText() settles; the failure receipt then reads
+        //   copied===null and claims "copy failed" although the clipboard succeeds a moment
+        //   later. The receipt waits for this Promise before choosing the hint.
+        attempt.copyPromise=safeCopyToClipboard(txt).then(function(copied){attempt.copied=copied===true;},function(){attempt.copied=false;});
         return;
       }
       // Fallback: try bridge-provided path first, then hardcoded path
@@ -4125,35 +5508,72 @@ function exportEngineSettings(){
       }
       if(saved&&savedPath){
         showToast(T('settings_exported')+': '+savedPath);
-        safeCopyToClipboard(txt);
+        safeCopyToClipboard(txt).catch(function(e){console.warn('[AIBridge]',e);});
       }else{
-        safeCopyToClipboard(txt,T('settings_clipboard_fallback'));
+        safeCopyToClipboard(txt,T('settings_clipboard_fallback')).catch(function(e){console.warn('[AIBridge]',e);});
       }
     }catch(e){showToast(T('settings_clipboard_fallback')+': '+e.message);}
   },null,false);
 }
 // SAF export result callback — called from Java after user picks a file location
-function onSettingsExported(success,fileName){
+function onSettingsExported(success,fileName,requestId){
+  let a=null;
+  if(typeof requestId==='string'){
+    a=_settingsExportAttempts[requestId]||null;
+    delete _settingsExportAttempts[requestId];
+  }else if(requestId===undefined){
+    a=_settingsExportAttemptLast;
+  }
   if(success){
     showToast(T('settings_exported')+': '+fileName);
   }else{
-    showToast(T('settings_clipboard_fallback'));
+    // v1.2.4 round-160 (N15): only a strictly true copy result may claim the clipboard fallback.
+    // v1.2.4 round-161 (N15): the copy may still be in flight when a picker-launch failure
+    //   reports — wait for the attempt's own Promise before choosing the hint. A successful
+    //   export still shows its receipt immediately.
+    const _copyHint=function(){
+      showToast(T(a&&a.copied===true?'settings_clipboard_fallback':'copy_failed'));
+    };
+    if(a&&a.copyPromise&&typeof a.copyPromise.then==='function'){
+      a.copyPromise.then(_copyHint,_copyHint);
+    }else{
+      _copyHint();
+    }
   }
 }
 // v1.2.3 round-49 (BUG-19): SAF IMPORT-cancel callback — called from Java
 //   (MainActivity.onActivityResult) when the user cancels the settings/PGN
-//   import picker. Symmetric counterpart to the export-cancel notification
-//   (onExportCancelled, fired by SafPickerHelper.cancelPendingExport).
+//   import picker. It USED to have an export-side counterpart comment claiming
+//   "onExportCancelled, fired by SafPickerHelper.cancelPendingExport" — but no
+//   onExportCancelled function exists anywhere in the bundle (the only other hit
+//   was that comment), so SafPickerHelper's receipt was a permanent no-op behind
+//   its typeof guard. v1.2.4 round-108 (C-14) removed the Java-side receipt and
+//   corrected this comment: there is no export-cancel notification any more, and
+//   the symmetry is only in the import direction. See SafPickerHelper.
 //   GLOBAL-SCOPE RULE: name must stay globally unique in the inlined bundle
 //   (grep-verified unique at introduction). Log-only by design: neither
 //   import chain sets a pending/"importing" flag before opening the picker
 //   (importEngineSettings → bridge.openSystemFilePicker; importPGNFile →
 //   AndroidBridge.openPGNFilePicker), so there is no state to clear here.
 //   which: 'settings' | 'pgn'.
-function onImportCancelled(which){
-  console.log('[AIBridge] import picker cancelled ('+(which||'unknown')+')');
+function onImportCancelled(which,requestId){
+  // v1.2.4 round-124 (B7-06): the PGN receipt carries the id of the pick that
+  //   was cancelled, so an earlier read that is still running is not discarded.
+  if(which==='pgn'&&typeof onPGNImportCancelled==='function'){
+    try{onPGNImportCancelled(requestId);}catch(e){console.warn('[AIBridge] cancel receipt failed:',e&&e.message?e.message:e);}
+  }
+}
+// v1.2.4 round-155 (N50/N51): identity of the settings read currently in flight, and the
+//   late-read failure receipt that the page consumes only for that identity.
+function onSettingsImportReadStarted(gen){
+  _settingsImportReadGen=gen;
+}
+function onSettingsImportReadFailed(gen,message){
+  if(gen!==_settingsImportReadGen)return;
+  if(typeof showToast==='function')showToast(message);
 }
 function importEngineSettings(){
+  _settingsImportPanelGen=_settingsImportGen;
   _bridgeCall(function(bridge){
     // Primary: SAF file picker (ACTION_OPEN_DOCUMENT) — no permissions needed
     if(typeof bridge.openSystemFilePicker==='function'){
@@ -4166,7 +5586,8 @@ function importEngineSettings(){
 }
 // JS callbacks from Java
 function onEngineInfo(info){
-  try{engineConfigData=JSON.parse(info);
+  try{engineConfigData=(typeof info==='string')?JSON.parse(info):info;
+    if(typeof window!=='undefined'&&window._autoConfigToastPending){window._autoConfigToastPending=false;try{showToast(T('autoconfig_recomputed_manual'));}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
     // v1.0.3 FIX: Only update the config dialog if showEngineConfig is still true.
     // After settings import, onSettingsImported sets showEngineConfig=false and
     // removes the dialog overlay. But onEngineInfo may fire BEFORE onSettingsImported
@@ -4186,8 +5607,27 @@ function onEngineSwitched(result){
 }
 function onSettingsImported(result){
   try{
-    const r=JSON.parse(result);
+    // v1.2.4 round-94 (P1-14 / I3): Java posts an OBJECT literal
+    //   (onSettingsImported({"success":true,...})), not a JSON string.
+    //   JSON.parse(object) throws SyntaxError ("[object Object]"), and the
+    //   old catch swallowed it and showed "settings_import_done" — so a
+    //   FAILED import was reported to the user as SUCCESS. Accept both
+    //   conventions (same fix already used at onMultiPVResult below).
+    const r=(typeof result==='string')?JSON.parse(result):result;
+    if(!r||typeof r!=='object')throw new Error('bad import payload');
+    // v1.2.4 round-163 (C3-4): capture the pre-import committed Elo and any uncommitted
+    //   input draft BEFORE the success branch re-hydrates and re-renders the panel.
+    const _eloBeforeImport=(engineSettingsData&&engineSettingsData.elo!==undefined&&engineSettingsData.elo!==null)
+      ?String(engineSettingsData.elo):null;
+    const _aeBeforeImport=(typeof document!=='undefined')?document.activeElement:null;
+    const _eloNodeBeforeImport=(typeof document!=='undefined'&&typeof document.getElementById==='function')
+      ?document.getElementById('cfgEloInput'):null;
+    const _eloDraftBeforeImport=(_eloNodeBeforeImport&&_eloNodeBeforeImport.value!==undefined)
+      ?String(_eloNodeBeforeImport.value)
+      :((_aeBeforeImport&&_aeBeforeImport.id==='cfgEloInput')?String(_aeBeforeImport.value):null);
     if(r.success){
+      // v1.2.4 round-162 (D): a settings import reprofiles the engine — re-hydrate strength.
+      try{if(typeof _resetStrengthHydrated==='function')_resetStrengthHydrated();if(typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
       const baseMsg=T('settings_imported');
       let suffix='';
       if(r.message){
@@ -4200,76 +5640,195 @@ function onSettingsImported(result){
       //   bare count never reveals. Guarded: the rejection/exception paths
       //   keep the legacy {success,message} shape without the array.
       if(Array.isArray(r.keys)){
-        const _clampedKeys=r.keys.filter(function(k){return k?.clamped&&k?.key;}).map(function(k){return k.key;});
+        const _clampedKeys=r.keys.filter(function(k){return k?.clamped&&k?.key;}).map(function(k){
+          const _raw=(typeof k.raw==='number'||typeof k.raw==='string')?k.raw:null;
+          const _av=(typeof k.applied==='number'&&Number.isFinite(k.applied))?k.applied
+            :((typeof k.appliedValue==='number'&&Number.isFinite(k.appliedValue))?k.appliedValue:null);
+          return (_raw!==null&&_av!==null)?(k.key+' '+_raw+' → '+_av):k.key;
+        });
         if(_clampedKeys.length){
           suffix+=' [clamped: '+_clampedKeys.slice(0,6).join(', ')+(_clampedKeys.length>6?'…':'')+']';
         }
-        try{console.log('[AIBridge] settings import per-key:',r.keys.map(function(k){return (k?.key||'?')+(k?.clamped?'(clamped)':'');}).join(', '));}catch(error_){}
+        // v1.2.4 round-152 (F06): surface deferred keys (applied:false with deferred value).
+        const _deferredKeys=r.keys.filter(function(k){return k?.applied===false&&k?.key&&k?.deferred;}).map(function(k){return k.key+':'+k.deferred;});
+        if(_deferredKeys.length){
+          suffix+=' ['+T('deferred')+': '+_deferredKeys.slice(0,6).join(', ')+(_deferredKeys.length>6?'…':'')+']';
+        }
       }
       showToast(baseMsg+suffix);
-      // v1.0.3: Close the config dialog aggressively and immediately.
-      // Set state, remove dialog from DOM directly, then render.
-      showEngineConfig=false;
-      // Force-remove any open dialog overlay from the DOM
-      const dov=document.querySelector('.dov[role="dialog"]');
-      if(dov){dov.remove();}
       // Also remove any file-browser overlay that might still be open
       const fb=document.getElementById('_fileBrowserOverlay');
       if(fb){fb.remove();}
-      // Refresh cached data
-      if(typeof AndroidBridge!=='undefined'){
-        try{const info=AndroidBridge.getEngineInfo();if(info)engineConfigData=JSON.parse(info);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
-        try{const s=AndroidBridge.getEngineSettings();if(s)engineSettingsData=JSON.parse(s);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
-      }
-      if(engineSettingsData){
-        _cachedMultiPV=engineSettingsData.multiPV||1;
-      }
-      // Call renderInternal directly to bypass any throttle
-      if(typeof renderInternal==='function'){
-        renderInternal();
-      }else{
-        render();
-      }
-      // v1.0.3: Safety net — force close again after 100ms AND 300ms to handle
-      //   late-arriving onEngineInfo callbacks that might re-render the dialog.
-      // v1.2.3 round-30 (robustness): use a generation token so a NEW
-      //   onSettingsImported call (or any user action that opens another
-      //   dialog) invalidates the pending safety-net closures — otherwise
-      //   they would clobber a dialog the user just opened within 300ms.
-      // v1.2.3 round-31 (PR52 SonarCloud S8786): replace `|0` bitwise coercion
-      //   with Math.trunc for SonarCloud rule compliance. _settingsImportGen
-      //   is always a non-negative integer (declared `=0` at line 420 and
-      //   only incremented by 1 here), so the two are semantically equivalent
-      //   in this codebase — but Math.trunc has no 32-bit truncation risk and
-      //   is the SonarCloud-recommended idiom.
-      _settingsImportGen=Math.trunc(_settingsImportGen)+1;
-      const myGen=_settingsImportGen;
-      setTimeout(function(){
-        if(myGen!==_settingsImportGen)return;
+      // v1.2.4 round-155 (N23/N24): only close the panel this import belongs to. Reopening
+      //   the settings panel bumps _settingsImportGen, so a receipt that lands afterwards
+      //   must still refresh the settings but leave the new panel open.
+      if(_settingsImportGen===_settingsImportPanelGen){
+        // v1.0.3: Close the config dialog aggressively and immediately.
+        // Set state, remove dialog from DOM directly, then render.
         showEngineConfig=false;
-        var dov2=document.querySelector('.dov[role="dialog"]');
-        if(dov2){dov2.remove();}
-        render();
-      },100);
-      setTimeout(function(){
-        if(myGen!==_settingsImportGen)return;
-        showEngineConfig=false;
-        var dov3=document.querySelector('.dov[role="dialog"]');
-        if(dov3){dov3.remove();}
-      },300);
+        // v1.2.4 round-139g: remove ONLY the engine-settings overlay. The old
+        //   querySelector('.dov[role="dialog"]') took the FIRST dialog on the page, so a
+        //   setup-start confirm box opened during the import was closed while its pending
+        //   flag stayed set — the player could neither confirm nor leave.
+        const dov=document.getElementById('_engineConfigOverlay');
+        if(dov){dov.remove();}
+        // v1.0.3: Safety net — force close again after 100ms AND 300ms to handle
+        //   late-arriving onEngineInfo callbacks that might re-render the dialog.
+        // v1.2.3 round-30 (robustness): use a generation token so a NEW
+        //   onSettingsImported call (or any user action that opens another
+        //   dialog) invalidates the pending safety-net closures — otherwise
+        //   they would clobber a dialog the user just opened within 300ms.
+        // v1.2.3 round-31 (PR52 SonarCloud S8786): replace `|0` bitwise coercion
+        //   with Math.trunc for SonarCloud rule compliance. _settingsImportGen
+        //   is always a non-negative integer (declared `=0` at line 420 and
+        //   only incremented by 1 here), so the two are semantically equivalent
+        //   in this codebase — but Math.trunc has no 32-bit truncation risk and
+        //   is the SonarCloud-recommended idiom.
+        const myGen=_bumpSettingsImportGen();
+        // v1.2.4 round-95 (C3) used to capture the node owned by THIS import; round-139h looks the
+        //   engine overlay up AT FIRE TIME by id instead — capturing the first
+        //   .dov[role="dialog"] here (after the immediate removal) grabbed whatever dialog the
+        //   player had opened during the import and deleted it 100/300 ms later.
+        const _dropOwn=function(){
+          const d=document.getElementById('_engineConfigOverlay');
+          if(d)d.remove();
+        };
+        setTimeout(function(){
+          if(myGen!==_settingsImportGen)return;
+          showEngineConfig=false;
+          _dropOwn();
+          render();
+        },100);
+        setTimeout(function(){
+          if(myGen!==_settingsImportGen)return;
+          showEngineConfig=false;
+          _dropOwn();
+        },300);
+      }
     }else{
-      showToast(T('settings_import_fail')+': '+(r.message||'unknown'));
+      // v1.2.4 round-94 (P1-14): surface the REAL rejection reason and
+      //   offer a detail dialog; never claim success on a failed import.
+      // v1.2.4 round-152 (F06): list applied:false keys so the user knows which
+      //   settings were not written.
+      let _rej='';
+      if(Array.isArray(r.keys)){
+        const _rejKeys=r.keys.filter(function(k){return k?.applied===false&&k?.key;}).map(function(k){return k.key;});
+        if(_rejKeys.length)_rej=' ['+_rejKeys.slice(0,6).join(', ')+(_rejKeys.length>6?'…':'')+']';
+      }
+      const msg=T('settings_import_fail')+': '+(r.message||'unknown')+_rej;
+      showToast(msg);
+      if(typeof _showImportFailureDetail==='function'){
+        try{_showImportFailureDetail(msg);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+      }
     }
-  }catch(e){showToast(T('settings_import_done'));}
+    // v1.2.4 round-139h: refresh the cached engine info/settings and repaint in BOTH branches —
+    //   a partial import still changed the preferences and the panel renders from that cache.
+    // v1.2.4 round-161 (N16): record the PRE-import committed Elo first. The import replaces
+    //   engineSettingsData below, so afterwards there is no way to tell "the user edited the
+    //   field" from "the user merely focused it" — and restoring the old value in the latter
+    //   case wrote the OLD Elo back over the imported one.
+    if(typeof AndroidBridge!=='undefined'){
+      try{const info=AndroidBridge.getEngineInfo();if(info)engineConfigData=JSON.parse(info);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+      // v1.2.4 round-169 (#9/#18/#19): "{}" is the native read-failure placeholder. Keep the
+      //   settings in their unloaded state instead of adopting it as a loaded payload.
+      let _freshSettings=null;
+      try{
+        const s=(typeof AndroidBridge.getEngineSettings==='function')?AndroidBridge.getEngineSettings():null;
+        const _parsed=s?JSON.parse(s):null;
+        if(_isValidEngineSettings(_parsed))_freshSettings=_parsed;
+      }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+      engineSettingsData=_freshSettings;
+    }
+    if(engineSettingsData){
+      const _oldMultiPV=_cachedMultiPV;
+      // v1.2.4 round-167 (K24): same rule as openEngineConfig — only a valid MultiPV moves the cap.
+      // v1.2.4 round-169 (#9/#18/#19): only a valid MultiPV may also confirm the cap as synced;
+      //   a read without one keeps the previously confirmed cap and synced flag untouched.
+      const _impMpv=Number(engineSettingsData.multiPV);
+      if(Number.isFinite(_impMpv)&&_impMpv>0){
+        _cachedMultiPV=_impMpv;
+        _multiPVCapSynced=true;
+        // v1.2.4 round-158 (N33): an imported LOWER cap must drop the phantom lines above it,
+        //   exactly as setConfigMultiPV() does for a UI downgrade.
+        // v1.2.4 round-159 (N38/N39): a cap of 1 means MultiPV is OFF — setConfigMultiPV() drops
+        //   EVERY in-progress line there, and the info bar renders _multiPVLines with no cap filter.
+        if(_cachedMultiPV<_oldMultiPV){
+          _multiPVLines=_cachedMultiPV<=1?[]:_pruneMultiPVLines(_multiPVLines,_cachedMultiPV);
+          _multiPVResult=_pruneMultiPVLines(_multiPVResult,_cachedMultiPV);
+          _clearMultiPVDisplayCache();
+        }
+      }
+    }
+    // v1.2.4 round-158 (N34/N35): an uncommitted Elo draft lives only in the input node, so the
+    //   repaint must not discard it (or its focus) when the panel was reopened mid-import.
+    const _eloDraft=_eloDraftBeforeImport;
+    if(typeof renderInternal==='function'){
+      renderInternal();
+    }else{
+      render();
+    }
+    if(_eloDraft!==null&&typeof document!=='undefined'){
+      const _eloNode=document.getElementById('cfgEloInput');
+      if(_eloNode){
+        // v1.2.4 round-161 (N16): only an input whose value DIFFERS from the pre-import
+        //   committed Elo is an actual edit. A value equal to it means the user only focused
+        //   the field: the repaint already shows the imported value, so restoring the old
+        //   draft (and arming a blur commit) would write the OLD Elo back over the import.
+        const _edited=(_eloBeforeImport===null)||(_eloDraft!==_eloBeforeImport);
+        if(_edited){
+          _eloNode.value=_eloDraft;
+          // v1.2.4 round-160 (N16): a programmatic write sets no dirty flag, so the restored draft
+          //   never fired onchange — commit it when the edit ends (blur), not on the import receipt.
+          _eloNode.addEventListener('blur',function(){_commitEloInput(_eloNode);},{once:true});
+        }
+        // v1.2.4 round-169 (#20): only restore focus when the Elo field held it before the import —
+        //   a plain settings refresh must not steal focus from whatever the user is using.
+        if(_aeBeforeImport&&_aeBeforeImport.id==='cfgEloInput'){try{_eloNode.focus();}catch(e){}}
+      }
+    }
+  }catch(e){
+    console.error('onSettingsImported payload error:',e);
+    // v1.2.4 round-94: a parse/payload error is a FAILURE, not a success.
+    showToast(T('settings_import_failed'));
+  }
 }
 
 // MultiPV progress callback — receives secondary PV lines during search
 // Used to display alternative engine suggestions in real-time
 let _multiPVLines=[]; // Stores current MultiPV analysis lines
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setMultiPVLines(v){_multiPVLines=v;}
 let _multiPVResult=null; // Stores the final MultiPV result from last search
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setMultiPVResult(v){_multiPVResult=v;}
 function onMultiPVProgress(pvInfo){
   try{
     const info=typeof pvInfo==='string'?JSON.parse(pvInfo):pvInfo;
+    // v1.2.4 round-117 (R117-04): a late callback from a search that started
+    //   with a LARGER MultiPV must not re-enter the store after a downgrade. The
+    //   lightweight hint path already filtered this (see _updateMultiPVDisplay),
+    //   but the store and the full render (ui.js _multiPVInfoBarHtml) did not, so
+    //   an index above the current cap could be displayed again. Entries without
+    //   an index stay unattributable and are kept, exactly as the display filter
+    //   does.
+    // v1.2.4 round-120 (R120-01): only enforce the cap once it reflects the
+    //   persisted setting; before the first sync the engine's own index is
+    //   authoritative (see _multiPVCapSynced).
+    if(_multiPVCapSynced&&info.index!=null&&(info.index<1||info.index>_cachedMultiPV))return;
     // Update or add the PV line for this index
     const idx=info.index||0;
     let found=false;
@@ -4292,9 +5851,26 @@ function onMultiPVProgress(pvInfo){
 }
 
 // MultiPV result callback — receives final PV data when bestmove arrives
-function onMultiPVResult(result){
+function onMultiPVResult(result,requestId){
   try{
-    const data=typeof result==='string'?JSON.parse(result):result;
+    // v1.2.4 round-154 (B35): the PV of a superseded request must not overwrite the
+    //   current search's variation or reach _processDeferredVariations().
+    if(typeof requestId==='number'&&requestId>0&&requestId!==_aiMoveRequestId){
+      console.warn('Discarding MultiPV result for superseded request',requestId);
+      return;
+    }
+    // v1.2.4 round-158 (N31/N32): same zero-id rule as onBestMove. An ABSENT id (hint / eval
+    //   state) stays legitimate; an explicit 0 belongs to a ponder resume.
+    if(requestId===0&&_aiMoveRequestId!==_ponderRequestId){
+      console.warn('Discarding MultiPV result for superseded zero-id request');
+      return;
+    }
+    let data=typeof result==='string'?JSON.parse(result):result;
+    // v1.2.4 round-131: a receipt assembled BEFORE the cap was lowered must not carry more
+    //   lines than the cap — but only once the cap is actually synced.
+    if(_multiPVCapSynced&&Array.isArray(data)&&_cachedMultiPV>0&&data.length>_cachedMultiPV){
+      data=data.slice(0,_cachedMultiPV);
+    }
     _multiPVResult=data;
     // Store the primary PV as the move's variation
     if(data?.length>0){
@@ -4532,16 +6108,34 @@ function _checkPVDivergenceSANs(){
           // be attached multiple times if multiple pending PVs diverged at
           // the same move with the same SAN remainder — causing duplicate
           // 🌿 line entries.
+          // v1.2.4 round-87 (T-13, W3): de-duplicate by the SAME key the
+          //   output boundary uses (the final RAV text), not by the raw SAN.
+          //   A line imported as 'pgn' and the same line derived by the
+          //   engine as 'multipv' are the same line and must not both be
+          //   stored -- round-86 only removed the duplicate at serialization,
+          //   so the copy was still carried in the move record.
+          const isWhite=(divergeIdx%2===0);
+          // Fallbacks for entries that carry no explicit move number: the
+          // divergence move's own number and side. Declared BEFORE the
+          // de-duplication loop below — a `const` used before its
+          // declaration is a temporal-dead-zone ReferenceError.
+          // v1.2.4 round-100 (T-42): the 'typeof _importedStartMoveNum'
+          //   guard was a copy-paste residue — the binding is declared in
+          //   THIS file (ai-bridge.js:383), so the guard could never be
+          //   false. Direct comparison (behaviour-equivalent).
+          const moveNumFallback=Math.floor(divergeIdx/2)+((_importedStartMoveNum>0)?_importedStartMoveNum:1);
+          const isWhiteFallback=isWhite;
+          const newKey=_variationKey({san:remainingSAN},moveNumFallback,isWhiteFallback);
           let alreadyExists=false;
           for(const ex of targetMr.variations){
-            if(ex.san===remainingSAN){alreadyExists=true;break;}
+            if(_variationKey(ex,moveNumFallback,isWhiteFallback)===newKey){alreadyExists=true;break;}
           }
           if(!alreadyExists){
-            const isWhite=(divergeIdx%2===0);
             // v1.2.3 round-18 (bug fix): apply _importedStartMoveNum offset
             //   (same as round-13 fix in tablebase.js) so MultiPV variations
             //   on FEN-started games display the correct move number.
-            const _mpvMvStartOffset=(typeof _importedStartMoveNum!=='undefined'&&_importedStartMoveNum>0)?_importedStartMoveNum:1;
+            // v1.2.4 round-100 (T-42): same-file residue — see above.
+          const _mpvMvStartOffset=(_importedStartMoveNum>0)?_importedStartMoveNum:1;
             const moveNum=Math.floor(divergeIdx/2)+_mpvMvStartOffset;
             targetMr.variations.push({
               group:'multipv',
@@ -4579,11 +6173,29 @@ function _checkPVDivergenceSANs(){
 // If no divergence yet, keep cached (don't display).
 let _pendingEnginePVs=[];
 
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPendingEnginePVs(v){_pendingEnginePVs=v;}
+
 // v1.0.2: _pendingEngineSANs stores engine variations in SAN format (already
 // converted from UCI). These are the mainline + MultiPV predictions that should
 // NOT be displayed immediately — they're cached until divergence.
 // Each entry: {san, fromMoveIdx, firstMoveIsWhite, varMoveNum, matchedUpTo}
 let _pendingEngineSANs=[];
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setPendingEngineSANs(v){_pendingEngineSANs=v;}
 
 // Called from onBestMove (via _processDeferredVariations) to register a new
 // PV for divergence tracking. The PV starts from the position BEFORE the
@@ -4652,9 +6264,9 @@ function _checkPVDivergence(){
         continue;
       }
       if(mrUci===pvMove){
-        // Still matching — advance
+        // Still matching — advance (round-98 Sonar #50: the trailing
+        //   `continue` was a no-op at the end of the loop body).
         pending.matchedUpTo=k;
-        continue;
       }else{
         // Divergence! The actual move (mrUci) differs from PV move (pvMove).
         // The divergence point is at moveRecords[mrIdx].
@@ -4755,9 +6367,18 @@ function _attachDivergentPV(divergeAtIdx,pvRemainder,pending){
   // Attach to the move record. If the record already has variations, append.
   if(!mr.variations)mr.variations=[];
   // Avoid duplicates — check if an identical engine variation already exists.
+  // v1.2.4 round-86 (work package B): the group requirement is dropped.
+  //   `group` is a provenance marker, not part of the line's identity: a
+  //   route imported as 'pgn' and the same route derived by the engine as
+  //   'multipv' denote the SAME alternative line and must not both be
+  //   emitted. The authoritative de-duplication is at the output boundary
+  //   (_normalizedVariations); this producer-side guard is an optimisation.
+  // v1.2.4 round-87 (T-13, W3): same key as the output boundary -- see the
+  //   MultiPV divergence producer above.
+  const newKey=_variationKey(varEntry,varEntry.varMoveNum,varEntry.firstMoveIsWhite);
   let exists=false;
   for(const v of mr.variations){
-    if(v.group==='multipv'&&v.san===varEntry.san){exists=true;break;}
+    if(_variationKey(v,varEntry.varMoveNum,varEntry.firstMoveIsWhite)===newKey){exists=true;break;}
   }
   if(!exists){
     mr.variations.push(varEntry);
@@ -4776,6 +6397,13 @@ function _attachDivergentPV(divergeAtIdx,pvRemainder,pending){
 // The signature is `(pv, scoreCp, scoreMate, index)` — if all four match the
 // cached values, the line's display text is reused verbatim.
 let _multiPVDisplayCache = {}; // {index: {sig, text}}
+// v1.2.4 round-112 (F-05b): the SET of displayed lines is part of the
+//   display-cache key. When lines are REMOVED (MultiPV downgraded 8 -> 4)
+//   the surviving lines keep their signatures, so the per-line cache alone
+//   reports "nothing changed" and the stale text (still containing the
+//   removed lines) stays on screen. This signature detects that change and
+//   forces a dirty refresh even when no single line changed.
+let _multiPVDisplayIndexSig = '';
 function _updateMultiPVDisplay(){
   if(_multiPVLines.length<1)return; // Show even single line when MultiPV enabled
   // v1.0.5 Round-6 Rev62 (2026.6.27) PERF: early-exit when !isHintLoading.
@@ -4789,12 +6417,25 @@ function _updateMultiPVDisplay(){
   // Build hint text with all PV lines
   let hintParts=[];
   let cacheDirty=false;
+  // v1.2.4 round-112 (F-05b): keep only the lines that belong to the CURRENT
+  //   MultiPV setting. The old literal upper bound (50) let the phantom
+  //   lines of a larger MultiPV setting through; the real limit is
+  //   _cachedMultiPV (1..8).
+  const _shownLines=[];
   for(const pv of _multiPVLines){
     // v1.0.8 PHASE 49: filter out-of-range MultiPV indices defensively.
     //   pv.index comes from the engine's "info ... multipv N" line; a parser
     //   hiccup or a stale line from a previous (larger) MultiPV setting could
     //   yield an index > _cachedMultiPV, which would render a phantom line.
-    if(pv.index!=null&&(pv.index<1||pv.index>50))continue;
+    if(pv.index!=null&&(pv.index<1||pv.index>_cachedMultiPV))continue;
+    _shownLines.push(pv);
+  }
+  // The displayed line set changed (lines added OR removed) -> the cached
+  //   text of the bar is stale even if every surviving line kept its
+  //   signature.
+  const _idxSig=_shownLines.map(pv=>pv.index).join(',');
+  if(_idxSig!==_multiPVDisplayIndexSig){cacheDirty=true;_multiPVDisplayIndexSig=_idxSig;}
+  for(const pv of _shownLines){
     // v1.0.5 Rev56: skip lines with no PV content — they contribute nothing
     // to the display except an empty score string, and would trigger a
     // wasteful _convertPVtoSAN('') call.
@@ -4835,7 +6476,19 @@ function _updateMultiPVDisplay(){
     let pvPreview='';
     if(hasPV){
       try{
-        const _conv=_convertPVtoSAN(pv.pv,gameState);
+        // v1.2.4 round-108 (P-01): prefix-cached conversion. _convertPVtoSAN
+        //   runs makeMv per PV ply, and each makeMv cloneS()s the whole state
+        //   including a posCount Map copy — so displaying the FIRST FOUR SAN
+        //   moves was paying for the entire 10+ ply PV. _convertPVtoSANCached
+        //   (defined for exactly this, with a comment noting "8 MultiPV lines of
+        //   10+ moves each = 80+ redundant state clones") was already used by
+        //   _processDeferredVariations but never wired into this display path;
+        //   the sig-string cache above only avoids recomputing when nothing
+        //   changed, which never holds while the engine is deepening.
+        //   Safe by construction: the cache key starts with the start-position
+        //   hash, so a miss after executeMove advances the position falls back to
+        //   the uncached result rather than returning a wrong one.
+        const _conv=_convertPVtoSANCached(pv.pv,gameState,gameState.hash||0);
         pvPreview=_conv.sanMoves.split(/\s+/).slice(0,4).join(' ');
       }catch(e){
         pvPreview=pv.pv.split(/\s+/).slice(0,4).join(' ');
@@ -4863,10 +6516,22 @@ function _updateMultiPVDisplay(){
 // (false cache hit).
 function _clearMultiPVDisplayCache(){
   _multiPVDisplayCache = {};
+  // v1.2.4 round-112 (F-05b): the index signature must be reset as well, so
+  //   the next render is treated as a changed line set (dirty refresh).
+  _multiPVDisplayIndexSig = '';
 }
 
 // Store the last engine variation (PV) for move records
 let _lastEngineVariation=null;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setLastEngineVariation(v){_lastEngineVariation=v;}
 // Store the ponder move from engine's bestmove output
 let _lastPonderMoveFromEngine=null;
 // Ponder move in SAN notation for display (opponent's predicted reply)
@@ -4880,6 +6545,7 @@ let _ponderMoveSAN='';
 // creating a mix of new and stale data. Fix: track a generation counter.
 let _ponderGen=0;       // Incremented on every ponder state change
 let _ponderStartGen=-1; // The _ponderGen value when the current ponder session started
+let _ponderRequestId=-1; // round-158 (N31/N32): the _aiMoveRequestId when this ponder search started
 // Deferred variation processing — onBestMove() saves state here,
 // onMultiPVResult() processes variations with the CURRENT PV data.
 // ROOT CAUSE: onBestMove() is called BEFORE onMultiPVResult(), so
@@ -4894,9 +6560,16 @@ let _pbmiTimerId=null;
 // Updates engineSettingsData so the config panel always matches reality.
 // Render after difficulty change
 function onGameDifficultyChanged(limitStrength,elo){
-  if(!engineSettingsData)return;
-  engineSettingsData.limitStrength=!!limitStrength;
-  if(elo>0)engineSettingsData.elo=Number.parseInt(elo)||2800;
+  // v1.2.4 round-154 (B14/N33): the Java receipt confirms the selection even on a cold
+  //   start, where engineSettingsData is still null. Clearing AFTER the early return left
+  //   the pending level pinned for the whole game, so a later custom Elo was ignored.
+  if(typeof setPendingDifficultyLevel==='function')setPendingDifficultyLevel(null);
+  // v1.2.4 round-162 (D): a Java receipt carrying a valid pair proves the strength is known.
+  if(!(typeof limitStrength==='boolean'&&typeof elo==='number'&&Number.isFinite(elo)&&elo>0))return;
+  // v1.2.4 round-167 (K25): only a fully read settings object may be updated — an empty {}
+  //   here made the panel look loaded/writable while native settings were still unread.
+  _rememberVerifiedStrength(limitStrength,elo);
+  if(engineSettingsData){engineSettingsData.limitStrength=limitStrength;engineSettingsData.elo=Math.round(elo);}
   // If config panel is open, refresh its display
   if(document.querySelector('.dov[role="dialog"]'))renderEngineConfigAndUpdate();
   // Re-render toolbar to reflect updated difficulty level immediately
@@ -4904,18 +6577,25 @@ function onGameDifficultyChanged(limitStrength,elo){
 }
 
 function onEngineError(msg){
-  console.error('Engine error:',msg);
+  // R-20: native code sends a machine code only. Unknown or legacy free-form
+  // input is deliberately collapsed to the generic error instead of being
+  // rendered (and potentially disclosing paths or engine diagnostics).
+  const _knownEngineErrorCodes=new Set([
+    'engine_init_failed','engine_start_failed','engine_restart_failed',
+    'engine_busy','engine_not_ready','shutdown_in_progress',
+    'engine_file_missing','engine_init_timeout','engine_init_interrupted',
+    'engine_recovery_failed'
+  ]);
+  const _errorCode=(typeof msg==='string'&&_knownEngineErrorCodes.has(msg))?msg:'engine_error';
+  const _errorText=T(_errorCode);
+  console.error('Engine error:',_errorCode);
   // CRITICAL FIX: Mark engine as NOT ready — prevents JS from continuously
   // calling AndroidBridge methods on a dead engine process, which would
   // trigger infinite "Engine not ready" error loops from the Java side.
   _engineReady=false;
-  // v1.0.1: Reflect the error state in the persistent notification bar.
-  // Truncate very long messages so the notification stays on one line.
-  // The full message is still shown in the in-app toast below.
-  try{
-    const _errShort=(msg&&typeof msg==='string')?msg.slice(0,80):String(msg);
-    _updateEngineNotification(T('engine_error')+': '+_errShort);
-  }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  // Reflect the localized, finite message in the persistent notification bar.
+  try{_updateEngineNotification(T('engine_error')+': '+_errorText);}
+  catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   // v1.0.8 PHASE 22: Reset animation flag to prevent permanent UI freeze.
   // If an engine error occurs DURING an animation, render() and sqClick()
   // would block forever since animationInProgress is only cleared by
@@ -4938,7 +6618,29 @@ function onEngineError(msg){
   //   a search against an engine that just errored (and poison the
   //   in-flight dedup signal in the meantime).
   if(_evalSafetyTimerId){clearTimeout(_evalSafetyTimerId);_evalSafetyTimerId=null;}
-  _hideLoadingOverlay();
+  // v1.2.4 round-162 (G): show the localized ERROR text as the loading terminal state
+  // (never "engine ready"), then fade out ~700 ms later. onEngineReady cancels the timer.
+  try{_updateLoadingStatus(_errorText,_loadingPct);}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  if(typeof window!=='undefined'){
+    if(window._loadingErrorHideTimer){clearTimeout(window._loadingErrorHideTimer);}
+    window._loadingErrorHideTimer=setTimeout(function(){window._loadingErrorHideTimer=null;_hideLoadingOverlay();},700);
+  }
+  // v1.2.4 round-162 (G/D7): a missing engine file is a DETERMINISTIC terminal state:
+  // no restart retry (it could never succeed — APK has no .so), AI entry points disabled,
+  // persistent notice on the board.
+  const _missingEngine=(_errorCode==='engine_file_missing');
+  if(_missingEngine){
+    // v1.2.4 round-163 (C3-3): a missing engine file is terminal — a previously queued
+    //   JS restart timer must not fire afterwards and overwrite this state with a retry.
+    try{
+      if(typeof window!=='undefined'&&window._engineErrorRestartTimer){
+        clearTimeout(window._engineErrorRestartTimer);
+        window._engineErrorRestartTimer=null;
+      }
+    }catch(e){}
+    try{if(typeof window!=='undefined')window._engineUnavailable=true;}catch(e){}
+    try{if(typeof render==='function')render();}catch(e){}
+  }
   if(showEngineConfig){renderEngineConfigAndUpdate();}
   // Clear loading fallback timers since engine responded (with error)
   if(_loadingFallbackTimerId){clearTimeout(_loadingFallbackTimerId);_loadingFallbackTimerId=null;}
@@ -4974,7 +6676,11 @@ function onEngineError(msg){
   window._engineErrorTimestamps=window._engineErrorTimestamps.filter(function(ts){return _nowErr-ts<300000;});
   window._engineErrorTimestamps.push(_nowErr);
   const _engineRestartCount=window._engineErrorTimestamps.length;
-  if(_engineRestartCount<=3){
+  // v1.2.4 round-162 (G/D7): engine_file_missing is deterministic — skip the JS-side
+  // restart retry block entirely (no toast, no restartEngine).
+  if(_missingEngine){
+    // leave _engineReady=false; render() above already greyed the AI entry points.
+  }else if(_engineRestartCount<=3){
     showToast(T('engine_error_restart')+' ('+_engineRestartCount+'/3)...');
     // v1.0.7 PHASE 19 (bug fix): Track this timer so onEngineReady can cancel it.
     // Without this, if the engine auto-recovers (Java recoverEngine → onEngineReady)
@@ -5021,6 +6727,10 @@ function onEngineError(msg){
 //   user-nav eval requests are blocked (serve from cache or show "analyzing")
 //   to avoid canceling the batch's in-flight engine call.
 function requestEngineEval(){
+  // v1.2.4 round-124 (B8-08): a pending setup start must not dispatch an evaluation
+  //   from ANY entry — onEngineReady()'s delayed callback reaches here too, and the
+  //   game only begins after the explicit time-control choice.
+  if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
   // v1.2.3 round-58b: engine-restart window (JS _engineReady false between
   //   onEngineRestarting/onEngineError and onEngineReady). reviewGoTo no
   //   longer pre-sets the analyzing state, so without this the bar would show
@@ -5032,6 +6742,10 @@ function requestEngineEval(){
        &&reviewStates&&reviewStep>=0&&reviewStep<reviewStates.length
        &&_reviewEvalCache.get(reviewStep)==null){
       _sfEvalReady=false;_evalLoading=true;
+      // v1.2.4 round-87 (T-14, IN-06): mark the request as PENDING (not
+      //   dispatched) so the heartbeat is still allowed to restart a wedged
+      //   engine -- see the flag's declaration.
+      _reviewEvalPending=true;
       _updateAllEvalDisplays();
     }
     return;
@@ -5089,6 +6803,10 @@ function requestEngineEval(){
   //   alive. Truthfulness of the in-flight signal: _evalSafetyTimerId is
   //   armed only between a manual dispatch and its callback/watchdog fire,
   //   and _evalLoading is cleared by every completion/error path.
+  //   v1.2.4 round-94 (P1-33): ui.js reviewGoTo's cache-hit branch must
+  //   NOT clear _evalLoading while another step's search is in flight —
+  //   doing so let a second engineEvalDeep(fen3) through, aborting the
+  //   healthy search and restarting it from depth 1.
   if(reviewMode&&_evalLoading&&_evalSafetyTimerId
      &&_evalLastDispatchedGen===_evalRequestGen
      &&typeof _evalLastDispatchedFen==='string'&&_evalLastDispatchedFen
@@ -5127,20 +6845,29 @@ function requestEngineEval(){
       const _isBlackTurn=_rs.currentTurn==='black';
       _sfEval=_isBlackTurn?99999:-99999;
       _sfMateDistance=0;_sfDepth=0;_sfSeldepth=0;
+      // v1.2.4 round-153 (O12): the light refresh reads these globals while the full
+      //   render reads the cache entry written below — keep both on the SAME step's WDL.
+      _sfWdlW=_isBlackTurn?1000:0;_sfWdlD=0;_sfWdlL=_isBlackTurn?0:1000;
       _sfEvalReady=true;_evalLoading=false;
       _invalidateInFlight();
       // v1.2.1: 修复 WDL 反转 bug —— 此前 wdlW/wdlL 与 checkmate 方不一致。
       //   当 _isBlackTurn=true（黑被将杀，白胜）时 wdlW 应为 1000、wdlL 应为 0；
       //   与 onEngineEval 路径的 White-POV 翻转逻辑（line 2677）保持一致。
-      _reviewEvalCache.set(reviewStep,{eval:_sfEval,mate:0,depth:0,seldepth:0,wdlW:_isBlackTurn?1000:0,wdlD:0,wdlL:_isBlackTurn?0:1000});
+      _reviewEvalCache.set(reviewStep,_terminalReviewEvalEntry(
+        _isBlackTurn?'1-0':'0-1',0,0,_isBlackTurn?1000:0,0,_isBlackTurn?0:1000,true));
       _updateAllEvalDisplays();
       return;
     }
     if(_termStatus==='draw_stalemate'||_termStatus==='draw_insufficient'||_termStatus==='draw_5fold'||_termStatus==='draw_75move'||_termStatus==='draw_50move'||_termStatus==='draw_repetition'){
       _sfEval=0;_sfMateDistance=0;_sfDepth=0;_sfSeldepth=0;
+      // v1.2.4 round-153 (O12): _resetEvalState() left the WDL at -1, but the terminal
+      //   entry cached below carries the draw's WDL — the light refresh must show it too.
+      // v1.2.4 round-154 (B15): a draw is 0/1000/0, not 333/334/333 — the latter rendered
+      //   as 33/33/33 on the WDL bar.
+      _sfWdlW=0;_sfWdlD=1000;_sfWdlL=0;
       _sfEvalReady=true;_evalLoading=false;
       _invalidateInFlight();
-      _reviewEvalCache.set(reviewStep,{eval:0,mate:0,depth:0,seldepth:0,wdlW:333,wdlD:334,wdlL:333});
+      _reviewEvalCache.set(reviewStep,_terminalReviewEvalEntry('1/2-1/2',0,0,0,1000,0));
       _updateAllEvalDisplays();
       return;
     }
@@ -5154,6 +6881,9 @@ function requestEngineEval(){
         _reviewEvalDebounceTimer=null;
         if(!reviewMode||reviewStep!==_reviewEvalRequestedStep)return; // stale
         _evalLoading=true;
+        // v1.2.4 round-87 (T-14, IN-06): the request is dispatched now, so it
+        //   is a RUNNING search and must keep blocking the heartbeat.
+        _reviewEvalPending=false;
         _updateAllEvalDisplays();
         try{
           if(typeof AndroidBridge.engineEvalDeep==='function'){AndroidBridge.engineEvalDeep(fen);}
@@ -5176,6 +6906,16 @@ function requestEngineEval(){
         //   every onEngineProgress tick) and auto-retrying on true silence.
         _armEvalSafetyTimer(true);
       },300);
+    }else{
+      // v1.2.4 round-87 (T-14, IN-06): the dispatch was SKIPPED (the bridge
+      //   says the engine is not ready), yet _resetEvalState() had already
+      //   latched _evalLoading=true. The flag then never cleared: the eval
+      //   bar showed "analyzing" forever AND the 120s engine heartbeat (the
+      //   condition includes `&&!_evalLoading`) was disabled -- so a wedged
+      //   engine could never be restarted. This mirrors the normal-mode
+      //   branch below (round-86 P0-25); the ready path is unchanged.
+      _evalLoading=false;_sfEvalReady=false;_reviewEvalPending=false;
+      _updateAllEvalDisplays();
     }
   }else{
     // v1.0.6: Sanitize the FEN before sending to the engine.
@@ -5195,6 +6935,15 @@ function requestEngineEval(){
       //   search is never cut at 30s of elapsed time). No auto-retry in
       //   normal mode (the post-move eval re-fires on the next state change).
       _armEvalSafetyTimer(false);
+    }else{
+      // v1.2.4 round-86 (P0-25): the dispatch was SKIPPED (engine not ready
+      //   or bridge method missing), yet _resetEvalState() had already
+      //   latched _evalLoading=true. The flag then never cleared: the eval
+      //   display showed "analyzing" forever AND the 120s engine heartbeat
+      //   (ui.js: the heartbeat condition includes `&&!_evalLoading`) was
+      //   disabled -- so a wedged engine could never be restarted.
+      _evalLoading=false;_sfEvalReady=false;
+      _updateEvalDisplay();
     }
   }
 }
@@ -5222,6 +6971,25 @@ function _terminateBatchAfterRepeatedFailures(reason){
   try{if(typeof _endEvalDeepBatchIfActive==='function')_endEvalDeepBatchIfActive();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   _endBatchWriteMode();
   try{if(typeof _updateReviewAnalyzeBtn==='function')_updateReviewAnalyzeBtn();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  // round-97 (BUG-02): the termination path reset the batch flags but left
+  //   window._pendingOpenStats / its safety timer / _evalLoading intact.
+  //   openStatsPage() then kept answering "analyzing (k/N)" for up to 10 min
+  //   AFTER the batch was already dead. Release all three here.
+  if(typeof window!=='undefined'){
+    window._pendingOpenStats=false;
+    if(window._pendingOpenStatsTimer){clearTimeout(window._pendingOpenStatsTimer);window._pendingOpenStatsTimer=null;}
+  }
+  _evalLoading=false;
+  // v1.2.4 round-150: a terminated batch used to drop a pending save silently — run it with
+  //   the partial evals instead of leaving it for a later batch to fire under the old name.
+  try{
+    const _ps=(typeof _pendingPGNCacheSave!=='undefined')?_pendingPGNCacheSave:null;
+    if(_ps&&typeof _triggerPendingPostBatchActions==='function'){
+      if(typeof setPendingPGNCacheSave==='function')setPendingPGNCacheSave(null);
+      _triggerPendingPostBatchActions(_ps,false);
+    }
+  }catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
+  try{if(typeof _updateAllEvalDisplays==='function')_updateAllEvalDisplays();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}
   // v1.2.3 round-57c: clearer termination toast — progress is kept and a tap
   //   on Analyze All resumes from the breakpoint (bare 'engine_unavailable'
   //   left users thinking everything was lost).
@@ -5253,6 +7021,7 @@ function _requestBatchEval(step){
     // v1.2.3 round-57c: a cache-hit skip completes the step instantly —
     //   re-arm the crash-loop wall clock.
     _batchLastStepCompletedAt=performance.now();
+    _markReviewBatchStepCompleted(step);
     // Advance to next step directly
     if(typeof _reviewAnalyzeAdvance==='function'){
       try{_reviewAnalyzeAdvance();}catch(e){console.error('Analyze-all advance (cached) failed:',e);}
@@ -5264,8 +7033,9 @@ function _requestBatchEval(step){
   const _termStatus=gameStatus(_rs);
   if(_termStatus==='checkmate'){
     const _isBlackTurn=_rs.currentTurn==='black';
-    const _eval=_isBlackTurn?99999:-99999;
-    _reviewEvalCache.set(step,{eval:_eval,mate:0,depth:0,seldepth:0,wdlW:_isBlackTurn?1000:0,wdlD:0,wdlL:_isBlackTurn?0:1000});
+    _reviewEvalCache.set(step,_terminalReviewEvalEntry(
+      _isBlackTurn?'1-0':'0-1',0,0,_isBlackTurn?1000:0,0,_isBlackTurn?0:1000,true));
+    _markReviewBatchStepCompleted(step);
     _batchLastStepCompletedAt=performance.now(); // v1.2.3 round-57c
     if(typeof _reviewAnalyzeAdvance==='function'){
       try{_reviewAnalyzeAdvance();}catch(e){console.error('Analyze-all advance (checkmate) failed:',e);}
@@ -5273,7 +7043,8 @@ function _requestBatchEval(step){
     return;
   }
   if(_termStatus==='draw_stalemate'||_termStatus==='draw_insufficient'||_termStatus==='draw_5fold'||_termStatus==='draw_75move'||_termStatus==='draw_50move'||_termStatus==='draw_repetition'){
-    _reviewEvalCache.set(step,{eval:0,mate:0,depth:0,seldepth:0,wdlW:333,wdlD:334,wdlL:333});
+    _reviewEvalCache.set(step,_terminalReviewEvalEntry('1/2-1/2',0,0,0,1000,0));
+    _markReviewBatchStepCompleted(step);
     _batchLastStepCompletedAt=performance.now(); // v1.2.3 round-57c
     if(typeof _reviewAnalyzeAdvance==='function'){
       try{_reviewAnalyzeAdvance();}catch(e){console.error('Analyze-all advance (draw) failed:',e);}
@@ -5355,7 +7126,6 @@ function _requestBatchEval(step){
     //   to resume the batch when the engine becomes ready, so we just
     //   leave the batch paused and let that callback pick it up.
     // v1.2.3 round-30 (robustness): removed the spinning-retry timer.
-    console.log('[AIBridge] Batch eval paused — engine not ready. Will resume on onEngineReady.');
     // v1.2.3 round-44 (T4): count the pause as a dispatch failure; at 3
     //   consecutive failures terminate the batch instead of ghost-looping on
     //   the 60s safety net (which also spammed a progress toast every 3 steps).
@@ -5401,8 +7171,31 @@ function _buildEvalHTML(e,opts){
     const lP=Math.round((_blackP?_sfWdlW:_sfWdlL)/total*100);
     wdlStr='<span style="font-size:.65rem;color:var(--muted);margin-left:4px">('+wP+'%W/'+dP+'%D/'+lP+'%L)</span>';}}
   s+=wdlStr;
+  // v1.2.4 round-160 (N08/N17): the imported Result tag comes from the review view-model and
+  //   must render on BOTH paths — the lightweight refresh rebuilds this same bar.
+  // v1.2.4 round-179 (B-02 / #8): escape the imported Result before it enters
+  //   innerHTML; the whitelist at import leaves only PGN result spellings, this
+  //   is the output-side belt for any other producer.
+  if(e.gameResult)s+='<span style="color:var(--muted)">'+_esc(e.gameResult)+'</span>';
   if(opts.delta)s+=opts.delta;
   return s;
+}
+// v1.2.4 round-116 (P2-27): progress ticks arrive several times per second and
+//   each one rebuilt the eval bar / review bar / AI bar DOM. Writing innerHTML
+//   with an identical string still tears down and re-creates the subtree (and
+//   resets any CSS transition / text selection inside it), so the value is
+//   compared first and the DOM is only touched when it actually changed.
+function _setHtmlIfChanged(el,html){
+  if(el.__r116Html===html)return false;
+  el.__r116Html=html;
+  el.innerHTML=html;
+  return true;
+}
+function _setTextIfChanged(el,text){
+  if(el.__r116Text===text)return false;
+  el.__r116Text=text;
+  el.textContent=text;
+  return true;
 }
 function _updateEvalDisplay(){
   const el=document.getElementById('eval-disp');
@@ -5419,12 +7212,12 @@ function _updateEvalDisplay(){
   // When AI is thinking: eval bar shows "即将分析" — engine search info
   // (depth/nodes/speed) is displayed ONLY in the AI bar, not the eval bar
   if(isAIThinking){
-    el.innerHTML='<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>';
+    _setHtmlIfChanged(el,'<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>');
     return;
   }
   const e=formatEval();
   // P4 SIMPLIFY: Use shared helper for consistent eval display formatting
-  el.innerHTML=_buildEvalHTML(e,{sf19:true});
+  _setHtmlIfChanged(el,_buildEvalHTML(e,{sf19:true}));
 }
 
 // Update review mode eval display (lightweight DOM update, no full render)
@@ -5434,13 +7227,13 @@ function _updateReviewEvalUI(){
   const el=document.getElementById('review-eval-bar');
   if(!el)return;
   const e=formatEval();
-  // Compute eval delta from previous step
-  // Cap delta when mate scores are involved to avoid displaying huge numbers like +999.9
+  // v1.2.4 round-113 (R-23): e.delta is derived from the current cache entry
+  // and its immediate predecessor. The batch-global _sfEval may belong to a
+  // different step and is deliberately absent from this calculation.
   let deltaStr='';
-  if(_sfEvalReady&&!_evalLoading&&reviewStep>0){
-    const prevEval=_reviewEvalCache.get(reviewStep-1);
-    if(prevEval!=null) deltaStr=' '+_formatEvalDelta(_sfEval,prevEval.eval);
-  }
+  // v1.2.4 round-136: e.delta comes from the CACHED pair of this step and its predecessor, so
+  //   neither the batch-global _sfEvalReady nor another step's _evalLoading may hide it.
+  if(reviewStep>0&&e.delta)deltaStr=' '+e.delta;
   // P4 SIMPLIFY: Use shared helper for consistent eval display formatting
   // v1.2.3 round-57: while an analyze-all batch search is in flight, ask
   //   _buildEvalHTML for the live nodes/nps ticker (batch never sets
@@ -5453,13 +7246,13 @@ function _updateReviewEvalUI(){
   const _manualLive=(!_batchLive&&_evalLoading
     &&typeof _reviewEvalRequestedStep!=='undefined'&&typeof reviewStep!=='undefined'
     &&_reviewEvalRequestedStep===reviewStep);
-  el.innerHTML=_buildEvalHTML(e,{delta:deltaStr,progress:_batchLive||_manualLive});
+  _setHtmlIfChanged(el,_buildEvalHTML(e,{delta:deltaStr,progress:_batchLive||_manualLive}));
 }
 // v1.2.3 round-29 (PR52 S3358): extract the "mate-or-eval" selection so callers
 //   don't write nested ternaries. Returns a numeric eval score (centipawns,
 //   White-POV): mate>0 → +90000, mate<0 → -90000, no mate → fallback eval.
-//   The ±90000 sentinel is what _formatEvalDelta and the trend-chart shading
-//   already use to detect mate transitions.
+//   The ±90000 sentinel is reserved for internal mate classification and
+//   trend-chart normalization; it is never displayed as an ordinary cp delta.
 // v1.2.3 round-31 (PR52 CodeRabbit): treat mate===0 as "no active mate" and
 //   return fallbackEval. The codebase stores mate:0 in several distinct
 //   scenarios — (a) onEngineEval fallback when scoreMate is null/NaN,
@@ -5474,49 +7267,152 @@ function _evalOrMate(mate,fallbackEval){
   if(!mate)return fallbackEval;
   return mate>0?90000:-90000;
 }
-// Format eval delta between two eval values (centipawns, White's perspective).
-// Consolidates mate-transition handling and threshold logic in one place.
-// v1.2.3 round-22: the displayed numeric delta is White-POV (consistent with
-//   the adjacent score, which is White-POV), but the good/bad COLOUR is now
-//   player-perspective. Previously the colour was White-POV (green whenever
-//   White improved), which told a black player "good" exactly when their
-//   position worsened — a perspective bug in the 优劣 report. The mate
-//   transitions were likewise coloured White-POV; they now colour green when
-//   the change favours the player (player forces mate / player escapes mate).
-function _formatEvalDelta(curEval,prevEval,fontSize){
-  if(curEval==null||prevEval==null)return '';
-  const _isM=Math.abs(curEval)>=90000,_wasM=Math.abs(prevEval)>=90000;
-  const fs=fontSize?'font-size:'+fontSize+';':'';
-  // Player-perspective sign: +1 for White, -1 for Black. curP/prevP > 0 means
-  //   the player is winning (forcing mate). typeof guard follows the round-11
-  //   cross-module defensive pattern (playerColor lives in ui.js).
-  const _sign=(typeof playerColor!=='undefined'&&playerColor==='black')?-1:1;
-  if(_isM||_wasM){
-    const curP=_sign*curEval,prevP=_sign*prevEval;
-    if(_isM&&!_wasM){
-      // Position became a forced mate — green for the mating side, red for the mated side.
-      const good=curP>0;
-      return '<span style="color:'+(good?'#27ae60':'#c0392b')+';'+fs+'">'+T('checkmate_arrow')+'</span>';
-    }
-    if(!_isM&&_wasM){
-      // Escaped a forced mate — green for the side that was being mated, red for the side that lost the mate.
-      const good=prevP<0;
-      return '<span style="color:'+(good?'#27ae60':'#c0392b')+';'+fs+'">'+T('escape_mate')+'</span>';
-    }
-    return '';
+// v1.2.4 round-113: one evaluation view-model for the full review renderer,
+// its lightweight DOM refresh, and every reviewed move row. Cache entries are
+// passed as COMPLETE objects so mate metadata is never lost at a call boundary.
+// Scores and numeric deltas are always White-POV; emoji/desc remain player-POV;
+// moverImprovement is internal quality-classification data only.
+function _reviewEvalKind(e){
+  if(!e)return'unknown';
+  if(e.kind==='terminal'||['1-0','0-1','1/2-1/2'].includes(e.result))return'terminal';
+  if(e.kind==='mate'||(Number.isFinite(e.mate)&&Math.trunc(e.mate)!==0))return'mate';
+  return'cp';
+}
+function _reviewEvalMateLabel(e){
+  if(!e||!Number.isFinite(e.eval))return null;
+  if(_reviewEvalKind(e)==='terminal'){
+    // v1.2.4 round-154 (N14): only a board-confirmed mate is a mate label; a decisive
+    //   result tag (resignation / timeout) is shown as the bare result text.
+    if(e.result==='1-0')return e.mateConfirmed===true?'#+':'1-0';
+    if(e.result==='0-1')return e.mateConfirmed===true?'#-':'0-1';
+    return'½–½';
   }
-  const d=curEval-prevEval,dp=(Math.abs(d)/100).toFixed(1);
-  // v1.2.3 round-23 (Q10 fix): derive the displayed sign from the PLAYER-
-  //   perspective delta (_sign*d), not from d itself. Previously the '+'
-  //   prefix was hardcoded, so a black player improving (d<0) saw "+-1.2"
-  //   (green plus negative). Now: the colour branch already decides
-  //   good/bad via _sign*d; we just prefix the absolute delta with the
-  //   correct sign so the displayed value matches the colour semantics.
-  //   White-POV dp stays as Math.abs(d)/100 so it matches the adjacent
-  //   score shown next to it (White-POV).
-  if(_sign*d>2)return '<span style="color:#27ae60;'+fs+'">+'+dp+'</span>';
-  if(_sign*d<-2)return '<span style="color:#c0392b;'+fs+'">\u2212'+dp+'</span>';
-  return '';
+  const md=Number.isFinite(e.mate)?Math.trunc(e.mate):0;
+  if(md!==0)return (md>0?'#+':'#-')+Math.abs(md);
+  // Legacy terminal entries are display-migrated without treating their
+  // sentinel as centipawns. New writes always carry kind/result explicitly.
+  if(Math.abs(e.eval)>=90000)return e.eval>0?'#+':'#-';
+  return null;
+}
+// v1.2.4 round-158 (N16/N17): the imported Result tag is a game attribute, so the review shows
+//   it beside the LAST move even when that move already carries an engine evaluation.
+function _reviewImportedResultLabel(step){
+  if(typeof moveRecords==='undefined'||!moveRecords||step!==moveRecords.length)return '';
+  const _e=(typeof _reviewEvalCache!=='undefined'&&_reviewEvalCache&&_reviewEvalCache.peek)?_reviewEvalCache.peek(step):null;
+  if(_e&&_reviewEvalKind(_e)==='terminal')return ''; // the score already shows the result
+  const _r=(_e&&_e.gameResult)||(typeof window!=='undefined'&&window._importedGameResult);
+  if(_r==='1/2-1/2')return '½–½';
+  return (_r==='1-0'||_r==='0-1')?_r:'';
+}
+function _reviewEvalWhiteValue(e){
+  if(!e||!Number.isFinite(e.eval))return null;
+  const kind=_reviewEvalKind(e);
+  if(kind==='terminal')return e.result==='1-0'?90000:e.result==='0-1'?-90000:0;
+  if(kind==='mate')return e.mate>0?90000:-90000;
+  return Math.trunc(e.eval);
+}
+function _buildReviewEvalViewModel(after,before,isMoverWhite){
+  if(!after||!Number.isFinite(after.eval))return null;
+  const evalCp=Math.trunc(after.eval);
+  const mateLabel=_reviewEvalMateLabel(after);
+  const whiteValue=_reviewEvalWhiteValue(after);
+  const playerSign=(typeof playerColor!=='undefined'&&playerColor==='black')?-1:1;
+  const playerEvalCp=playerSign*whiteValue;
+  let score;
+  if(mateLabel){score=mateLabel;}
+  else{
+    const raw=evalCp/100;
+    score=Math.abs(evalCp)===0?'0.0':(raw>0?'+':'')+raw.toFixed(1);
+  }
+  const vm={
+    evalCp:evalCp,playerEvalCp:playerEvalCp,score:score,
+    emoji:posEmoji(playerEvalCp),desc:posDesc(playerEvalCp),
+    deltaCp:null,moverImprovement:null,classificationDeltaCp:null,
+    deltaText:'',deltaKind:'',mateGood:null
+  };
+  if(!before||!Number.isFinite(before.eval))return vm;
+  const beforeCp=Math.trunc(before.eval);
+  const beforeMate=_reviewEvalMateLabel(before);
+  const beforeValue=_reviewEvalWhiteValue(before);
+  // v1.2.4 round-120 (R120-23): a terminal DRAW (stalemate, dead position,
+  //   agreement) yields the label '½–½', which is TRUTHY — so the mate branch
+  //   below claimed "→将杀 / →Mate" (the red mate arrow) for a STALEMATE.
+  //   Only a real mate may enter the mate branch; a draw terminal that did not
+  //   come out of a mate is reported as a terminal result with no delta.
+  const _afterIsDrawTerminal=(mateLabel==='½–½');
+  // v1.2.4 round-154 (N14): a decisive result the board did not confirm as mate keeps its
+  //   "1-0" / "0-1" score and never gets a mate arrow or a cp delta.
+  const _afterIsUnconfirmedResult=(_reviewEvalKind(after)==='terminal'&&after.mateConfirmed!==true&&!_afterIsDrawTerminal);
+  const _beforeIsMate=(beforeMate!==null&&beforeMate!=='½–½');
+  if(_afterIsUnconfirmedResult){
+    vm.deltaKind='terminal';
+    vm.deltaText='';
+    vm.mateGood=null;
+    return vm;
+  }
+  if(_afterIsDrawTerminal&&!_beforeIsMate){
+    vm.deltaKind='terminal';
+    vm.deltaText='';
+    vm.mateGood=null;
+    return vm;
+  }
+  if(mateLabel||beforeMate){
+    vm.deltaKind='mate';
+    // No cp delta is manufactured across evaluation domains. For a genuine
+    // mate→mate transition with the same winning side, retain the real UCI
+    // move-distance improvement: #+3→#+1 is +2 for White, while #-3→#-1 is
+    // -2 for White (and therefore +2 for a Black mover).
+    const afterKind=_reviewEvalKind(after),beforeKind=_reviewEvalKind(before);
+    if(afterKind==='mate'&&beforeKind==='mate'){
+      const a=Math.trunc(after.mate),b=Math.trunc(before.mate);
+      if((a>0&&b>0)||(a<0&&b<0)){
+        const whiteStepImprovement=a>0?Math.abs(b)-Math.abs(a):Math.abs(a)-Math.abs(b);
+        vm.mateStepDelta=whiteStepImprovement;
+        vm.moverImprovement=isMoverWhite?whiteStepImprovement:-whiteStepImprovement;
+        vm.mateGood=whiteStepImprovement===0?null:playerSign*whiteStepImprovement>0;
+      }else{
+        const whiteOutcomeImprovement=a>0?1:-1;
+        vm.mateGood=playerSign*whiteOutcomeImprovement>0;
+      }
+    }else{
+      const internal=whiteValue-beforeValue;
+      // v1.2.4 round-123 (R123-23): internal===0 → 同一方的终局与将杀是同一个分值
+      //   （白方 #+1 → 终局 1-0，两边都是 90000）：变化量为零时保持中性色，不能按
+      //   「没变好」染红（完成将杀会被显示成「局势恶化」）。非零变化沿用玩家视角配色。
+      vm.mateGood=internal===0?null:(playerSign*internal>0);
+    }
+    if(mateLabel&&!beforeMate)vm.deltaText=T('checkmate_arrow');
+    else if(!mateLabel&&beforeMate)vm.deltaText=T('escape_mate');
+    else vm.deltaText='('+beforeMate+'→'+mateLabel+')';
+    return vm;
+  }
+  // Integer-centipawn arithmetic prevents floating-point residue and -0.00.
+  const delta=evalCp-beforeCp;
+  const abs=(Math.abs(delta)/100).toFixed(2);
+  vm.deltaKind='cp';
+  vm.deltaCp=delta;
+  vm.classificationDeltaCp=delta;
+  vm.moverImprovement=isMoverWhite?delta:-delta;
+  vm.deltaText='('+(delta>0?'+':delta<0?'−':'')+abs+')';
+  return vm;
+}
+function _formatReviewEvalDelta(vm,fontSize){
+  if(!vm||!vm.deltaText)return '';
+  const fs=fontSize?'font-size:'+fontSize+';':'';
+  const playerSign=(typeof playerColor!=='undefined'&&playerColor==='black')?-1:1;
+  let color='var(--muted)';
+  if(vm.deltaKind==='cp'&&vm.deltaCp!==0){
+    // Number semantics never flip. Colour alone reports whether the change
+    // favours the player, preserving the established player-facing UX.
+    color=playerSign*vm.deltaCp>0?'#27ae60':'#c0392b';
+  }else if(vm.deltaKind==='mate'&&vm.mateGood!==null){
+    color=vm.mateGood?'#27ae60':'#c0392b';
+  }
+  return '<span style="color:'+color+';'+fs+'">'+vm.deltaText+'</span>';
+}
+// Compatibility wrapper: new callers supply full cache entries, not bare cp.
+function _formatEvalDelta(after,before,fontSize){
+  return _formatReviewEvalDelta(_buildReviewEvalViewModel(after,before,true),fontSize);
 }
 function _resetEvalState(){_sfMateDistance=0;_sfWdlW=-1;_sfWdlD=-1;_sfWdlL=-1;_sfDepth=0;_sfSeldepth=0;_sfEvalReady=false;_evalLoading=true;_evalStaleGen++;_lastProgressNodes=null;_lastProgressNps=null;_ponderGen++;_ponderBarInfo='';_ponderMoveSAN='';_pendingPonderMoveUCI=null;_updateAIThinkDisplay();}
 function _updateAllEvalDisplays(){_updateEvalDisplay();_updateReviewEvalUI();}
@@ -5534,6 +7430,15 @@ function _updateAllEvalDisplays(){_updateEvalDisplay();_updateReviewEvalUI();}
 //   through setHintBarInfo() below; older untouched assignment lines keep
 //   resolving to these same bindings.
 let _aiBarInfo='';
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setAiBarInfo(v){_aiBarInfo=v;}
 let _hintBarInfo='';
 let _ponderBarInfo='';
 function setHintBarInfo(v){_hintBarInfo=v;}
@@ -5550,13 +7455,13 @@ function _updateAIThinkDisplay(){
     // the placeholder doesn't). This avoids redundant duplicate display.
     const searchEl=document.getElementById('ai-search-info');
     if(searchEl){
-      const isPlaceholder=(_aiBarInfo===T('thinking')||_aiBarInfo===T('analyzing')||_aiBarInfo===T('analyzing_ellipsis'));
-      searchEl.textContent=isPlaceholder?'':(_aiBarInfo||'');
+      const isPlaceholder=(!_aiBarInfo||_aiBarInfo===T('thinking')||_aiBarInfo===T('analyzing')||_aiBarInfo===T('analyzing_ellipsis'));
+      _setTextIfChanged(searchEl,isPlaceholder?'':(_aiBarInfo||''));
     }
   }else{
     // Clear search info when not thinking
     const searchEl=document.getElementById('ai-search-info');
-    if(searchEl)searchEl.textContent='';
+    if(searchEl)_setTextIfChanged(searchEl,'');
   }
   // v1.2.3 round-41: when MultiPV lines are active, the hint bar's ⭐/📌
   //   line text is rendered from _multiPVLines in the same tick — do not
@@ -5564,7 +7469,7 @@ function _updateAIThinkDisplay(){
   if(isHintLoading&&!(_cachedMultiPV>1&&_multiPVLines.length>0)){
     _hintBarInfo=aiThinkInfo;
     const el=document.getElementById('hint-search-info');
-    if(el){el.textContent=_hintBarInfo||T('thinking');el.style.display='block';}
+    if(el){_setTextIfChanged(el,_hintBarInfo||T('thinking'));el.style.display='block';}
   }
   // Update ponder info in AI bar (line 3) — always stable small font right-aligned
   // Only display ponder info when BOTH ponder move (SAN) and ponder bar info exist.
@@ -5572,9 +7477,9 @@ function _updateAIThinkDisplay(){
   const ponderEl=document.getElementById('ai-ponder-info');
   if(ponderEl){
     if(!isAIThinking&&!isHintLoading&&!hintText&&_ponderMoveSAN&&_ponderBarInfo&&!gameOver&&!setupMode&&!reviewMode){
-      ponderEl.textContent='🔮 '+_ponderMoveSAN+' '+_ponderBarInfo;
+      _setTextIfChanged(ponderEl,'🔮 '+_ponderMoveSAN+' '+_ponderBarInfo);
     }else{
-      ponderEl.textContent='';
+      _setTextIfChanged(ponderEl,'');
     }
   }
 }
@@ -5589,7 +7494,7 @@ function _updateAIThinkDisplay(){
 // `export {...}` line via regex, so there was no production impact, but
 // the list was misleading. Verified each removal by grep — none of these
 // symbols are declared in ai-bridge.js.
-export {showToast,_bridgeCall,_showLoadingOverlay,_updateLoadingStatus,_hideLoadingOverlay,_attemptEngineInit,onInitProgress,onEngineReady,onBestMove,onHintMove,onEngineProgress,onPonderProgress,onEngineEval,onEngineInfo,onEngineSwitched,onSettingsImported,onSettingsExported,onImportCancelled,onPGNExported,onStatsHTMLExported,onStatsRequestReview,onGameDifficultyChanged,onEngineError,onMultiPVProgress,onMultiPVResult,copyMoveHistory,copyReviewPGN,exportPGNToFile,openStatsPage,renderEngineConfig,renderEngineConfigAndUpdate,openEngineConfig,closeEngineConfig,switchEngine,importExternalEngine,restartCurrentEngine,setConfigThreads,setConfigHash,setConfigMultiPV,setConfigMoveOverhead,togglePonder,toggleShowWDL,setConfigSkillLevel,toggleLimitElo,setConfigElo,toggleAutoConfig,exportEngineSettings,importEngineSettings,requestEngineEval,_requestBatchEval,_showPGNExportAnnotationDialog,_pgnExportDialogActive,_pgnExportDialogDismiss,_updateEvalDisplay,_updateReviewEvalUI,_resetEvalState,_updateAllEvalDisplays,_formatVariationGroups,_commentHasText,
+export {_applyToggleAutoConfig,showToast,onPGNExportStarted,onSettingsExportStarted,onSettingsImportReadStarted,onSettingsImportReadFailed,_bridgeCall,_showLoadingOverlay,_updateLoadingStatus,_hideLoadingOverlay,_attemptEngineInit,onInitProgress,onEngineReady,onBestMove,onHintMove,onEngineProgress,onPonderProgress,onEngineEval,onEngineInfo,onEngineSwitched,onSettingsImported,onSettingsExported,onSettingsExportCancelled,onImportCancelled,onPGNExported,onStatsHTMLExported,onFilePickerError,onStatsRequestReview,onGameDifficultyChanged,onEngineError,onMultiPVProgress,onMultiPVResult,copyMoveHistory,copyReviewPGN,exportPGNToFile,openStatsPage,renderEngineConfig,renderEngineConfigAndUpdate,openEngineConfig,closeEngineConfig,switchEngine,importExternalEngine,restartCurrentEngine,setConfigThreads,setConfigHash,setConfigMultiPV,setConfigMoveOverhead,togglePonder,toggleShowWDL,setConfigSkillLevel,toggleLimitElo,setConfigElo,toggleAutoConfig,exportEngineSettings,importEngineSettings,requestEngineEval,_requestBatchEval,_showPGNExportAnnotationDialog,_pgnExportDialogActive,_pgnExportDialogDismiss,_updateEvalDisplay,_updateReviewEvalUI,_resetEvalState,_updateAllEvalDisplays,_formatVariationGroups,_commentHasText,
 // v1.2.3 round-18: added generateFEN/uciToCoords/_esc — defined in this
 //   module and previously (incorrectly) exported from game-logic.js.
 generateFEN,uciToCoords,_esc};

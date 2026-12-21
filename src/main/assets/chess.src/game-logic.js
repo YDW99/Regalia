@@ -40,6 +40,66 @@
 
 // ===================== i18n SYSTEM =====================
 let _lang='zh';
+// v1.2.4 round-94 (P1-40): PURE VIEW flag. playerColor owns the human's
+//   side (AI turn detection, eval-bar perspective, PGN [White]/[Black]);
+//   boardFlipped owns ONLY the camera. They were the same variable, so
+//   tapping 🔃 silently switched sides and made the engine play for the
+//   human. Orientation = (playerColor==='black') XOR boardFlipped.
+let boardFlipped=false;
+// v1.2.4 round-182 (F3): runtime accessibility preference backing the visible
+//   high-contrast switch. True means the round-180 contrast tokens are active
+//   (data-a11y-contrast="on"); false opts into the pre-round-180 palette
+//   (data-a11y-contrast="off"). Shared across chess.html and stats.html via the
+//   Regalia_a11y_contrast preference key.
+let a11yContrastOn=true;
+// v1.2.4 round-98 (Sonar PR#68 failure #14, Reliability BLOCKER): see the
+//   round-93 note below. All chess.src modules share ONE <script>; route this
+//   cross-module write through a setter so per-file analysis sees only a call.
+function _flipBoardFlipped(){boardFlipped=!boardFlipped;}
+// R-25: declined claims are keyed by position AND claim reason. A decline of
+// the 50-move claim must not suppress a distinct threefold-repetition claim.
+let _drawClaimDeclinedHash='';
+// v1.2.4 round-136: a claim the player ACCEPTED is terminal for that position — the review
+//   replay re-derives gameStatus() and must not report it as still claimable.
+let _acceptedDrawClaim=null;
+// v1.2.4 round-137b: `count` is the repetition count of that position when the claim was accepted —
+//   the claim belongs to the occurrence that ENDED the game, not to every occurrence of it.
+// v1.2.4 round-149: `step` is the moveRecords length when the claim was accepted. Key+count
+//   alone cannot tell the occurrence that ended the game from an earlier one (a 50-move claim
+//   whose final position occurred before has the SAME key and the SAME count 1, and an unknown
+//   count falls back to the key alone), so the review must also match the step.
+function _setAcceptedDrawClaim(key,status,count,step){
+  _acceptedDrawClaim=(key==null||status==null)?null:{key:String(key),status:String(status),count:(Number.isInteger(count)?count:null),step:(Number.isInteger(step)?step:null)};
+}
+function _getAcceptedDrawClaim(){return _acceptedDrawClaim;}
+function _isDrawClaimDeclined(hash,reason){
+  const key=String(hash)+'|'+reason;
+  return _drawClaimDeclinedHash.split(';').includes(key);
+}
+// v1.2.4 round-93 (Sonar PR#68 failure #9, Reliability BLOCKER):
+//   build-chess.py concatenates every chess.src module into ONE <script>,
+//   but Sonar analyses each file in isolation. A bare write in ui.js to a
+//   name declared here was flagged as an "implicit global" and dragged the
+//   New Code Reliability Rating down to C (Quality Gate failed). Route ALL
+//   writes through this setter -- the single lexical binding is unchanged,
+//   and per-file analysis now sees only a function call.
+function _setDrawClaimDeclinedKey(v){
+  const key=String(v);
+  if(!key){_drawClaimDeclinedHash='';return;}
+  if(!_isDrawClaimDeclined(key.split('|')[0],key.split('|').slice(1).join('|'))){
+    _drawClaimDeclinedHash=_drawClaimDeclinedHash?_drawClaimDeclinedHash+';'+key:key;
+  }
+}
+// v1.2.4 round-123 (R123-11): the declined-claim records are scoped to the
+//   CURRENT claim opportunity. They used to accumulate for the whole game
+//   (';' appended, never cleared), so a position the player declined at its
+//   third occurrence could NEVER be claimed again -- not on its fourth
+//   occurrence, not in any later turn. Clearing them after a move is
+//   committed (and after undo/redo) lets the same position be claimed again
+//   in a later turn, while the prompt stays suppressed for the position that
+//   was just declined.
+//   Callers: ui-interactions.js executeMove / undoMove / redoMove.
+function clearDrawClaimDeclined(){_drawClaimDeclinedHash='';_acceptedDrawClaim=null;}
 /**
  * SECURITY FIX v1.0.5 (SonarCloud Hotspot #4):
  * Generate a cryptographically secure random integer in [0, max).
@@ -119,11 +179,10 @@ const _i18n={
 'opening_rec':{zh:'开局推荐',en:'Opening Rec.'},
 'move_history':{zh:'走法记录',en:'Move History'},
 'no_moves':{zh:'暂无走法记录',en:'No moves yet'},
-'enter_review_hint':{zh:'点击进入复盘界面（可使用 📚 缓存管理器或 🗃️ 导入 PGN）',en:'Click to enter review mode (use 📚 Cache Manager or 🗃️ to import PGN)'},
+'enter_review_hint':{zh:'点击进入复盘界面（可使用 📚 棋谱库或 🗃️ 导入 PGN）',en:'Click to enter review mode (use 📚 Game Library or 🗃️ to import PGN)'},
 'stats':{zh:'统计',en:'Stats'},
-'stats_title':{zh:'📊 统计数据',en:'📊 Statistics'},
 'stats_saved':{zh:'HTML统计文件已保存',en:'HTML stats file saved'},
-'stats_open_failed':{zh:'统计页打开失败，已将PGN复制到剪贴板',en:'Stats page failed to open — PGN copied to clipboard'},
+'stats_open_failed':{zh:'统计页打开失败',en:'Stats page failed to open'},
 'permission_granted_retry':{zh:'存储权限已授予，请重试刚才的操作',en:'Storage permission granted — please retry the action'},
 'permission_denied':{zh:'未授予存储权限',en:'Storage permission not granted'},
 'pgn_cache_renamed_without_tags':{zh:'已重命名，但标签未能迁移（新条目无标签）',en:'Renamed, but tags could not be migrated (entry has no tags)'},
@@ -158,6 +217,16 @@ const _i18n={
 'chess960_note':{zh:'Chess960 模式下不使用 ECO 开局库（无固定开局理论）。王车易位规则：王走至 g1/c1，车走至 f1/d1，与标准象棋终点相同。',en:'Chess960 mode disables ECO opening book (no fixed opening theory). Castling: King ends on g1/c1, Rook ends on f1/d1 — same final squares as standard chess.'},
 // Time Control UI strings
 'time_control_label':{zh:'计时赛设置',en:'Time Control'},
+// v1.2.4 round-124 (B10-06): visible label for the setup-start time-control selector.
+'time_control_type':{zh:'计时方式',en:'Time control'},
+  // v1.2.4 round-132: a decimal entry must be corrected, not silently truncated.
+  'time_control_invalid':{zh:'计时数值必须是整数，请修正后再开始',en:'Time values must be whole numbers — fix them before starting'},
+  // v1.2.4 round-164: field-specific range hints for setup-start time controls.
+  'time_control_base_range':{zh:'基础时间须为 1–600 分钟（整数）',en:'Base time must be a whole number from 1 to 600 minutes'},
+  'time_control_inc_range':{zh:'每步加秒须为 0–60 秒（整数）',en:'Increment must be a whole number from 0 to 60 seconds'},
+  'time_control_delay_range':{zh:'每步延迟须为 0–60 秒（整数）',en:'Delay must be a whole number from 0 to 60 seconds'},
+'spid_out_of_range':{zh:'Chess960 编号范围为 0–959，已调整为 {value}',en:'Chess960 ID must be 0–959; adjusted to {value}'},
+'spid_invalid':{zh:'Chess960 编号必须是 0–959 的整数',en:'Chess960 ID must be a whole number from 0 to 959'},
 'time_control_off':{zh:'不计时（日常对局）',en:'Untimed (casual)'},
 'time_control_sudden':{zh:'突然死亡制',en:'Sudden Death'},
 'time_control_fischer':{zh:'菲舍尔加秒制',en:'Fischer Increment'},
@@ -173,7 +242,8 @@ const _i18n={
 'all_categories':{zh:'所有分类',en:'All Categories'},
 'load_more':{zh:'加载更多',en:'Load More'},
 'ai_book':{zh:'AI开局库',en:'AI Opening Book'},
-'about_title':{zh:'关于 Regalia',en:'About Regalia'},
+'about_title':{zh:'ℹ️ 关于 Regalia',en:'ℹ️ About Regalia'},
+'about_title_aria':{zh:'关于 Regalia',en:'About Regalia'},
 // v1.2.3 P1 (Round 18 i18n-P1-1): short aria-label for the ℹ️ header button.
 'about':{zh:'关于',en:'About'},
 'about_app':{zh:'应用',en:'App'},
@@ -185,10 +255,14 @@ const _i18n={
 'import_fen':{zh:'导入FEN字符串',en:'Import FEN'},
 'import_label':{zh:'导入',en:'Import'},
 'cancel':{zh:'取消',en:'Cancel'},
+// v1.2.4 round-150 (R-19): the pending action after a PGN save is abandoned when the export
+//   dialog is not confirmed in time — the user must see that, not just the console.
+'pgn_save_followup_cancelled':{zh:'已取消后续操作',en:'Follow-up action cancelled'},
+// v1.2.4 round-154 (N59): a second "save then continue" is refused while the first export
+//   is still settling — the receipt carries no export id, so it could settle the wrong one.
+'pgn_save_busy':{zh:'上一次保存还在进行中，请稍候',en:'The previous save is still in progress — please wait'},
 'white_wins':{zh:'白方获胜',en:'White wins'},
 'black_wins':{zh:'黑方获胜',en:'Black wins'},
-'checkmate':{zh:'将杀',en:'Checkmate'},
-'draw':{zh:'和棋',en:'Draw'},
 'play_again':{zh:'再来一局',en:'Play Again'},
 'review':{zh:'复盘',en:'Review'},
 'variation_toggle':{zh:'💬 变例',en:'💬 Vars'},
@@ -199,6 +273,46 @@ const _i18n={
 'depth':{zh:'深度',en:'Depth'},
 'nodes':{zh:'节点',en:'Nodes'},
 'eval_label':{zh:'评估',en:'Eval'},
+// v1.2.4 round-86 (P0-39): draw-claim prompt (FIDE 9.2 / 9.3).
+'draw_claim_title':{zh:'可以申领和棋',en:'Draw Claim Available'},
+'draw_claim_msg_50move':{zh:'已达成 50 步规则。你可以申领和棋，或选择继续对局。',en:'The fifty-move rule has been reached. You may claim a draw, or continue playing.'},
+'draw_claim_msg_50move_premove':{zh:'你即将走出的着法会使 50 步规则成立。你可以现在申领和棋，或继续走棋。',en:'The move you are about to play completes the fifty-move rule. You may claim the draw now, or keep playing.'},
+'draw_claim_msg_repetition_premove':{zh:'你即将走出的着法完成后，同一局面将至少出现三次。你可以现在申领和棋，或继续走棋。',en:'After the move you are about to play, the same position will have occurred at least three times. You may claim the draw now, or keep playing.'},
+'draw_claim_msg_repetition':{zh:'已出现三次重复局面。你可以申领和棋，或选择继续对局。',en:'Threefold repetition has occurred. You may claim a draw, or continue playing.'},
+'draw_claim_accept':{zh:'接受和棋',en:'Claim Draw'},
+'draw_claim_continue':{zh:'继续对局',en:'Continue Playing'},
+'draw_agreement':{zh:'和棋（协议）',en:'Draw by Agreement'},
+// v1.2.4 round-86 (P0-27): multi-game PGN import notice.
+'pgn_multi_game_notice':{zh:'该 PGN 含多局，仅导入第 1 局',en:'This PGN contains multiple games — only the first was imported'},
+'pgn_imported_multi_game':{zh:'导入成功（该 PGN 含多局，仅导入第 1 局）',en:'Imported — this PGN contains multiple games, only the first was imported'},
+// v1.2.4 round-192 (V-01): variations omitted by the bounded RAV expansion.
+'pgn_imported_variations_omitted':{zh:'导入成功（变例过多或嵌套过深，已省略变例，仅保留主线）',en:'Imported — variations omitted (too many or too deeply nested); main line kept'},
+'pgn_file_read_stale':{zh:'已忽略较早选择的文件（对局已更新）',en:'Ignored an earlier file selection — the game has moved on.'},
+// v1.2.4 round-123 (R123-21 / R123-20): only ONE pending PGN file picker at a
+//   time, and the localized text for a failed PGN file read.
+'pgn_import_picker_busy':{zh:'已有文件选择器未完成，请先完成当前选择',en:'A file picker is already open; finish the current selection first'},
+'pgn_read_failed':{zh:'PGN 文件读取失败',en:'Failed to read PGN file'},
+'recovery_restored_setup':{zh:'已恢复未完成的摆棋局面，请检查后点「完成」',en:'Restored an unfinished setup position — review it, then tap Done.'},
+// v1.2.4 round-124 (B7/N03): explicit marker when the repetition history of a
+//   restored game could not be rebuilt — claims are disabled, never invented.
+'recovery_repetition_unknown':{zh:'无法重建重复局面历史：本次恢复的对局已禁用三次重复申领与五次重复自动判和。',en:'Repetition history could not be rebuilt: threefold claims and the automatic fivefold draw are disabled for this restored game.'},
+// v1.2.4 round-124 (N02): one target square can mean an ordinary king move
+//   AND the castling destination — the player chooses, nothing is picked silently.
+'castle_ambiguity_title':{zh:'这一步有两种走法',en:'This move has two meanings'},
+'castle_ambiguity_msg':{zh:'目标格既是合法的普通王步，也是易位的落点。请选择要走哪一种。',en:'The target square is both a legal ordinary king move and the castling destination. Choose which one to play.'},
+'castle_ambiguity_plain':{zh:'普通王步',en:'Ordinary king move'},
+'castle_ambiguity_castle':{zh:'易位',en:'Castle'},
+'dialog_close_first':{zh:'请先关闭当前弹窗',en:'Please close the current dialog first'},
+'castle_rook_hint':{zh:'可点击这辆车进行易位',en:'Tap this rook to castle'},
+// v1.2.4 round-124 (P14): a setup commit fixes the position only — the game
+//   starts after an explicit time-control choice (untimed by default).
+'setup_start_title':{zh:'🏹 开始对局',en:'🏹 Start the game'},
+'setup_start_msg':{zh:'摆棋已完成。请确认这一局的计时方式：默认不限时，不会沿用上一局的设置。',en:'The position is set. Choose this game time control: untimed by default — the previous setting is never inherited.'},
+'setup_start_begin':{zh:'↗️ 开始对局',en:'↗️ Start'},
+// v1.2.4 round-87 (T-11): SafPickerHelper.java asks for this key, but it was
+//   in NO i18n table -- the toast fell back to a raw English literal even in
+//   the Chinese UI.
+'pgn_truncated_notice':{zh:'PGN 文件过大，已按行数上限截断',en:'PGN file too large — truncated at the line limit'},
 // v1.0.4 Rev35: seldepth label for AI opponent bar (选深 / SelDepth).
 // The eval bar keeps the abbreviated "SD" for compactness.
 'seldepth_label':{zh:'选深',en:'SelDepth'},
@@ -212,6 +326,10 @@ const _i18n={
 'level_7':{zh:'SL档',en:'SL'},
 'level_8':{zh:'⚙️ 手动设置',en:'⚙️ Custom'},
 'engine_config':{zh:'引擎配置',en:'Engine Config'},
+// v1.2.4 round-87 (T-28): the engine settings could be rejected by the
+//   persistence layer and the user was told NOTHING -- the old value simply
+//   reappeared on the next launch.
+'engine_config_save_failed':{zh:'引擎设置保存失败',en:'Failed to save engine settings'},
 'threads':{zh:'线程数',en:'Threads'},
 'auto_config':{zh:'默认配置',en:'Default Config'},
 'pgn_copied':{zh:'PGN已复制到剪贴板',en:'PGN copied to clipboard'},
@@ -223,7 +341,6 @@ const _i18n={
 'pgn_export_include_annotations_msg':{zh:'是否在导出的PGN中包含特殊注释（视觉注解 [%csl]/[%cal]、评估注释 [%eval]、每5回合评估描述等）？',en:'Include special annotations in the exported PGN (visual annotations [%csl]/[%cal], eval tags [%eval], every-5-moves eval descriptions, etc.)?'},
 'pgn_export_include_annotations_yes':{zh:'是，包含特殊注释',en:'Yes, include special annotations'},
 'pgn_export_include_annotations_no':{zh:'否，不包含特殊注释',en:'No, exclude special annotations'},
-'fen_copied':{zh:'FEN已复制到剪贴板',en:'FEN copied to clipboard'},
 'settings_imported':{zh:'设置导入成功',en:'Settings imported'},
 'settings_import_fail':{zh:'导入失败',en:'Import failed'},
 'settings_import_done':{zh:'设置导入完成',en:'Settings import done'},
@@ -244,6 +361,11 @@ const _i18n={
 'about_stockfish':{zh:'引擎由 ',en:'Engine by '},
 'about_stockfish_desc':{zh:' 开源社区开发，采用',en:' community, licensed under'},
 'about_gplv3':{zh:'协议。',en:'license.'},
+// v1.2.4 round-124 (USR-01): engine provenance + rules reference on About.
+'about_stockfish_build':{zh:'本应用内置的引擎是 Stockfish 19（tag sf_19）官方发布的 arm64-v8a 预编译二进制，本项目未修改其字节；Regalia 不是 Stockfish 官方应用。',en:'The bundled engine is the official Stockfish 19 (tag sf_19) prebuilt arm64-v8a binary, used unmodified; Regalia is not an official Stockfish app.'},
+'about_rules_prefix':{zh:'规则依据：',en:'Rules reference: '},
+'about_rules_link':{zh:'FIDE Handbook《Laws of Chess》（2023-01-01 生效）',en:'FIDE Handbook "Laws of Chess" (in effect from 2023-01-01)'},
+'about_rules_url':{zh:'https://handbook.fide.com/chapter/E012023',en:'https://handbook.fide.com/chapter/E012023'},
 'about_disclaimer':{zh:'本软件按"原样"提供，不提供任何明示或暗示的保证。详见 AGPL v3 第15-16条。',en:'This software is provided "as is", without warranty. See AGPL v3 Sections 15-16.'},
 'about_ai':{zh:'本项目的部分代码由 AI 辅助生成，并已进行人工审查与 AGPL v3 / GPL v3 合规确认。',en:'Some code was AI-assisted and reviewed for AGPL v3 / GPL v3 compliance.'},
 'loading_ui':{zh:'正在加载界面...',en:'Loading UI...'},
@@ -254,8 +376,6 @@ const _i18n={
 'no_move_records':{zh:'暂无走法记录',en:'No move records'},
 'copy_failed':{zh:'复制失败，请手动复制',en:'Copy failed, please copy manually'},
 'file_browse_failed':{zh:'文件浏览失败',en:'File browse failed'},
-'settings_read_fail':{zh:'无法读取设置文件',en:'Cannot read settings file'},
-'settings_permission_pending':{zh:'需要存储权限，请在系统弹窗中授权后重试',en:'Storage permission required — grant it in the system dialog and retry'},
 // round-56: readTextFile 1 MiB 上限哨兵（FileIoHelper.MAX_READ_TEXT_BYTES）的提示
 'settings_file_too_large':{zh:'文件过大（超过 1 MB），请选择设置导出文件',en:'File too large (over 1 MB) — pick the settings export file'},
 'restarting_engine':{zh:'正在重启引擎...',en:'Restarting engine...'},
@@ -263,14 +383,30 @@ const _i18n={
 'restart_failed':{zh:'重启失败',en:'Restart failed'},
 'settings_exported':{zh:'设置已导出到',en:'Settings exported to'},
 'settings_clipboard_fallback':{zh:'设置已复制到剪贴板（文件写入失败）',en:'Settings copied to clipboard (file write failed)'},
+// v1.2.4 round-152 (F08): honest failure messages for PGN / stats export.
+'pgn_export_failed':{zh:'PGN导出失败',en:'PGN export failed'},
+'stats_export_failed':{zh:'统计页导出失败',en:'Stats export failed'},
 'built_in_only':{zh:'v1.0.3: 仅支持内置引擎',en:'v1.0.3: Built-in engine only'},
 'engine_error_restart':{zh:'引擎错误，正在重启',en:'Engine error, restarting'},
 'engine_error':{zh:'引擎错误',en:'Engine error'},
+'engine_start_failed':{zh:'引擎启动失败，请重新安装应用',en:'Engine start failed; please reinstall the app'},
+'engine_restart_failed':{zh:'引擎重启失败，请稍后重试',en:'Engine restart failed; please try again later'},
+'engine_busy':{zh:'引擎正忙，请稍后重试',en:'Engine is busy; please try again later'},
+'shutdown_in_progress':{zh:'引擎正在关闭，请稍后重试',en:'Engine is shutting down; please try again later'},
+'engine_file_missing':{zh:'未找到引擎文件，AI 功能不可用',en:'Engine file not found; AI features are unavailable'},
+'engine_init_timeout':{zh:'引擎初始化超时，请重试',en:'Engine initialization timed out; please retry'},
+'engine_init_interrupted':{zh:'引擎初始化被中断，请重试',en:'Engine initialization was interrupted; please retry'},
+'engine_recovery_failed':{zh:'引擎自动恢复失败，请手动重启',en:'Automatic engine recovery failed; please restart it manually'},
 'view_white':{zh:'视角: 白方(下方)',en:'View: White (bottom)'},
 'view_black':{zh:'视角: 黑方(下方)',en:'View: Black (bottom)'},
 'new_game_free':{zh:'新游戏: 自由开局',en:'New game: Free Play'},
 'sound_on':{zh:'音效已开启',en:'Sound on'},
 'sound_off':{zh:'音效已关闭',en:'Sound off'},
+'contrast':{zh:'高对比度',en:'High contrast'},
+'contrast_on':{zh:'高对比度已开启',en:'High contrast on'},
+'contrast_off':{zh:'高对比度已关闭',en:'High contrast off'},
+'contrast_state_on':{zh:'开',en:'On'},
+'contrast_state_off':{zh:'关',en:'Off'},
 'engine_not_ready':{zh:'引擎尚未就绪，请稍后再试',en:'Engine not ready, please try again later'},
 'analysis_timeout':{zh:'分析超时，已停止',en:'Analysis timeout, stopped'},
 'analyzing_all':{zh:'正在分析所有步骤...',en:'Analyzing all steps...'},
@@ -280,8 +416,14 @@ const _i18n={
 //   handleBackPress shows the dialog when nothing is open (the final
 //   level-by-level back level); 退出 calls AndroidBridge.exitApp().
 'exit_confirm_title':{zh:'退出 Regalia？',en:'Exit Regalia?'},
-'exit_confirm_msg':{zh:'当前对局与复盘进度已自动保存。确定要退出应用吗？',en:'Your game and review progress are saved automatically. Exit the app?'},
+// v1.2.4 round-161 (N13): the snapshot saves the live game and the cached analysis, NOT the
+//   review mode or the review step. The old wording promised "review progress", which the
+//   implementation cannot restore — say exactly what is saved.
+'exit_confirm_msg':{zh:'当前对局与已缓存的分析会尽力自动保存（保存失败时最新对局可能无法恢复）。确定要退出应用吗？',en:'Your game and cached analysis are saved automatically on a best-effort basis (if the save fails, the latest game may not be recoverable). Exit the app?'},
 'exit_confirm_yes':{zh:'退出',en:'Exit'},
+'exit_save_failed_title':{zh:'⚠️ 存档写入失败',en:'⚠️ Save failed'},
+'exit_save_failed_msg':{zh:'对局存档未能写入本地存储，现在退出可能无法恢复本局。仍要退出吗？',en:'The game snapshot could not be written to local storage. If you exit now, this game may not be recoverable. Exit anyway?'},
+'btn_exit_anyway':{zh:'仍要退出',en:'Exit anyway'},
 // v1.2.1 round-16: Clarify that 📊 in review mode opens the stats page
 //   automatically once the background batch analysis completes. Without this
 //   hint, users see only "正在分析..." and may not realize they need to wait
@@ -323,6 +465,18 @@ const _i18n={
 'fen_copy_prefix':{zh:'FEN已复制: ',en:'FEN copied: '},
 'no_valid_review':{zh:'无有效复盘局面',en:'No valid review position'},
 'board':{zh:'棋盘',en:'Board'},
+// v1.2.4 round-180 (A02/A04/A09): accessibility strings shared by the board
+//   grid aria-labels, the skip link and the ECO family selector. The spoken
+//   piece names live in PN_A11Y / PN_A11Y_EN below so the visible PN / PN_EN
+//   abbreviations (used in PGN / move lists) stay untouched.
+'a11y_board':{zh:'棋盘，8乘8',en:'Chess board, 8 by 8'},
+'a11y_empty':{zh:'空格',en:'empty'},
+'a11y_selected':{zh:'已选中',en:'selected'},
+'a11y_legal':{zh:'合法目标',en:'legal move'},
+'a11y_white':{zh:'白',en:'white'},
+'a11y_black':{zh:'黑',en:'black'},
+'a11y_skip':{zh:'跳到棋盘',en:'Skip to board'},
+'eco_family_label':{zh:'开局分类',en:'Opening family'},
 'chart_global':{zh:'↹全局',en:'↹Global'},
 'step_label':{zh:'第',en:'Step'},
 // v1.2.3 round-12 (SonarCloud Bug #1 fix): Descriptive aria-label for the
@@ -351,7 +505,7 @@ const _i18n={
 'play_color':{zh:'执棋颜色',en:'Play Color'},
 'white_first':{zh:'白方（先手）',en:'White (first)'},
 'black_second':{zh:'黑方（后手）',en:'Black (second)'},
-'start_game_pawn':{zh:'开始游戏 ♟',en:'Start Game ♟'},
+'start_game_pawn':{zh:'开始游戏 ♟️',en:'Start Game ♟️'},
 'piece':{zh:'棋子:',en:'Piece:'},
 'color':{zh:'颜色:',en:'Color:'},
 'turn_side':{zh:'走棋方:',en:'Turn:'},
@@ -384,22 +538,28 @@ const _i18n={
 'copy_review_pgn':{zh:'复制走法记录PGN',en:'Copy PGN'},
 'copy_review_fen':{zh:'复制当前复盘局面的FEN',en:'Copy FEN'},
 'return_game':{zh:'返回对局',en:'Return to Game'},
-'pgn_cache_manager':{zh:'📚 PGN缓存管理',en:'📚 PGN Cache Manager'},
-'pgn_cache_empty':{zh:'暂无缓存的PGN对局。点击下方"保存当前PGN到缓存"按钮以创建。',en:'No cached PGN games yet. Click "Save current PGN to cache" below to create one.'},
-'pgn_cache_name_prompt':{zh:'请输入缓存名称（如：经典对局1）：',en:'Enter cache name (e.g.: Classic Game 1):'},
+'continue_from_here':{zh:'从此处继续',en:'Continue from here'},
+'continue_from_here_hint':{zh:'以此局面继续对局（不可撤销）',en:'Continue the game from this position (irreversible)'},
+  // v1.2.4 round-164: exact-clock / replayable-base gates for "Continue from here".
+  'continue_clocks_unavailable':{zh:'此步缺少精确的棋钟快照，无法按计时方式从此处继续',en:'This step has no exact clock snapshot, so a timed continuation is not available'},
+  'continue_base_unavailable':{zh:'该存档缺少可重放的起始局面，无法从此处继续',en:'This saved game has no replayable starting position, so it cannot be continued from here'},
+'pgn_cache_manager':{zh:'📚 PGN 棋谱库',en:'📚 PGN Library'},
+'pgn_cache_empty':{zh:'暂无已保存的棋谱。点击下方"保存当前PGN到棋谱库"按钮以创建。',en:'No saved games yet. Click "Save current PGN to library" below to create one.'},
+'pgn_cache_read_failed':{zh:'棋谱列表读取失败，请关闭后重试。',en:'Could not read the game list. Close this dialog and try again.'},
+'pgn_cache_name_prompt':{zh:'请输入棋谱名称（如：经典对局1）：',en:'Enter game name (e.g.: Classic Game 1):'},
 'pgn_cache_save_default':{zh:'我的对局',en:'My Game'},
 'pgn_cache_name_too_long':{zh:'名称过长（最多60字符）',en:'Name too long (max 60 chars)'},
 'pgn_cache_name_invalid':{zh:'名称包含非法字符（/ \\ : * ? \" < > |）',en:'Name contains invalid chars (/ \\ : * ? \" < > |)'},
-'pgn_cache_save_current':{zh:'保存当前PGN到缓存',en:'Save current PGN to cache'},
+'pgn_cache_save_current':{zh:'保存当前PGN到棋谱库',en:'Save current PGN to library'},
 'pgn_cache_delete_sel':{zh:'删除选中',en:'Delete Selected'},
 'pgn_cache_close':{zh:'关闭',en:'Close'},
 'pgn_cache_select_all':{zh:'全选',en:'Select All'},
 'pgn_cache_select_none':{zh:'全不选',en:'Select None'},
-'pgn_cache_count':{zh:'个缓存',en:'cache(s)'},
-'pgn_cache_confirm_delete':{zh:'确定要删除选中的缓存吗？此操作不可撤销。',en:'Delete selected cache entries? This cannot be undone.'},
-'pgn_cache_saved':{zh:'已保存到缓存',en:'Saved to cache'},
+'pgn_cache_count':{zh:'个棋谱',en:'game(s)'},
+'pgn_cache_confirm_delete':{zh:'确定要删除选中的棋谱吗？此操作不可撤销。',en:'Delete selected games? This cannot be undone.'},
+'pgn_cache_saved':{zh:'已保存',en:'Saved'},
 'pgn_cache_deleted':{zh:'已删除',en:'deleted'},
-'pgn_cache_imported':{zh:'已导入PGN缓存',en:'PGN cache imported'},
+'pgn_cache_imported':{zh:'已导入棋谱',en:'Game imported'},
 'pgn_cache_save_failed':{zh:'保存失败',en:'Save failed'},
 // v1.1.2 Phase 67 Task 67.2: New i18n keys for incomplete-eval-coverage prompt
 'pgn_cache_partial_eval_title':{zh:'💾 部分步骤尚未评估',en:'💾 Some steps not yet analyzed'},
@@ -407,10 +567,10 @@ const _i18n={
 'pgn_cache_partial_eval_analyze_first':{zh:'先分析全部（推荐）',en:'Analyze All first (recommended)'},
 'pgn_cache_partial_eval_save_as_is':{zh:'仍要保存（注释将缺失）',en:'Save anyway (evals will be missing)'},
 'pgn_cache_analyze_then_save':{zh:'分析完成后将自动保存...',en:'Analysis will complete, then auto-save...'},
-'pgn_cache_import_failed':{zh:'导入失败：缓存不存在或为空',en:'Import failed: cache not found or empty'},
+'pgn_cache_import_failed':{zh:'导入失败：棋谱不存在或为空',en:'Import failed: game not found or empty'},
 // v1.0.4 Round-5 Rev20: Rename and Tag features
 'pgn_cache_rename':{zh:'重命名',en:'Rename'},
-'pgn_cache_rename_prompt':{zh:'请输入新的缓存名称：',en:'Enter new cache name:'},
+'pgn_cache_rename_prompt':{zh:'请输入新的棋谱名称：',en:'Enter new game name:'},
 'pgn_cache_renamed':{zh:'已重命名为',en:'Renamed to'},
 'pgn_cache_rename_failed':{zh:'重命名失败：名称已存在或无效',en:'Rename failed: name already exists or invalid'},
 'pgn_cache_tags':{zh:'标签',en:'Tags'},
@@ -418,7 +578,8 @@ const _i18n={
 'pgn_cache_tags_saved':{zh:'已保存标签',en:'Tags saved for'},
 'pgn_cache_tags_save_failed':{zh:'标签保存失败',en:'Failed to save tags'},
 // v1.0.4 Round-5 Rev21: Tag filter / search
-'pgn_cache_search_placeholder':{zh:'搜索名称或标签…',en:'Search name or tags…'},
+'pgn_cache_search_placeholder':{zh:'搜索名称…',en:'Search by name…'},
+'pgn_cache_retention_note':{zh:'已保存的棋谱会一直保留，除非你手动删除',en:'Saved games stay until you delete them'},
 'pgn_cache_search_clear':{zh:'清除筛选',en:'Clear filter'},
 'pgn_cache_filter_all':{zh:'全部',en:'All'},
 // v1.0.8 PHASE 39: tag-presence filter buttons
@@ -426,7 +587,10 @@ const _i18n={
 'pgn_cache_filter_no_tags':{zh:'无标签',en:'Untagged'},
 'pgn_cache_filter_by_tag':{zh:'点击按此标签筛选',en:'Click to filter by this tag'},
 'pgn_cache_filter_status':{zh:'筛选中：{count}/{total} 个匹配「{filter}」',en:'Filtering: {count}/{total} match "{filter}"'},
-'pgn_cache_filter_no_match':{zh:'没有匹配的缓存条目。请尝试其他关键词或清除筛选。',en:'No matching cache entries. Try a different keyword or clear the filter.'},
+'pgn_cache_tag_prefix':{zh:'标签：',en:'Tags: '},
+'strength_loading':{zh:'强度读取中',en:'Reading strength…'},
+'engine_unavailable_banner':{zh:'⚠️ 引擎文件缺失，AI 功能不可用',en:'⚠️ Engine file is missing; AI features are unavailable'},
+'pgn_cache_filter_no_match':{zh:'没有匹配的棋谱。请尝试其他关键词或清除筛选。',en:'No matching games. Try a different keyword or clear the filter.'},
 // v1.0.4 Rev24 NEW: Human player rename feature i18n keys
 'rename_player_hint':{zh:'点击重命名',en:'Click to rename'},
 'rename_player_prompt':{zh:'输入你的名字（留空重置为"你"）：',en:'Enter your name (empty to reset to "You"):'},
@@ -461,6 +625,13 @@ const _i18n={
 
 'limit_elo_label':{zh:'限制Elo等级',en:'Limit ELO'},
 'elo_target':{zh:'Elo目标',en:'ELO Target'},
+// v1.2.4 round-128: the range follows Stockfish's own declaration
+//   `option name UCI_Elo type spin default 1320 min 1320 max 3190`.
+'elo_range_note':{zh:'取值范围 1320–3190（Stockfish 官方 UCI_Elo 范围，默认 1320；低于 1320 引擎无法更弱，高于 3190 会被引擎封顶）',en:'Range 1320–3190 (Stockfish official UCI_Elo range, default 1320; below 1320 the engine cannot play weaker, above 3190 it caps itself)'},
+'setting_clamped':{zh:'{label} 范围为 {min}–{max}，已调整为 {value}',en:'{label} range is {min}–{max}; adjusted to {value}'},
+'setting_save_failed':{zh:'保存失败，已恢复原值',en:'Save failed; restored the previous value'},
+'elo_invalid':{zh:'Elo 必须是 1320–3190 之间的整数',en:'Elo must be a whole number from 1320 to 3190'},
+'elo_clamped':{zh:'Elo 范围为 1320–3190，已调整为 {value}',en:'Elo range is 1320–3190; adjusted to {value}'},
 'export_settings_btn':{zh:'📤 导出设置',en:'📤 Export'},
 'import_settings_btn':{zh:'📥 导入设置',en:'📥 Import'},
 'loading_title':{zh:'Regalia v1.2.4',en:'Regalia v1.2.4'},
@@ -471,11 +642,14 @@ const _i18n={
 'mistake':{zh:'错着',en:'Mistake'},
 'good':{zh:'正着',en:'Good'},
 'inaccuracy':{zh:'缓着',en:'Inaccuracy'},
-'book':{zh:'平常',en:'Mediocre'},
+'book':{zh:'平常',en:'Ordinary'},
 'winning':{zh:'你赢了',en:'You Won'},
 'losing':{zh:'你输了',en:'You Lost'},
 'draw_game':{zh:'和棋',en:'Draw'},
 'analyzing_ellipsis':{zh:'分析中',en:'Analyzing'},
+// v1.2.4 round-103 (T-14): "分析中" must mean a search really is running.
+//   Without this key a discarded eval callback left the bar frozen on 分析中.
+'eval_not_available':{zh:'评估不可用',en:'Eval unavailable'},
 'stalemate':{zh:'逼和！平局！',en:'Stalemate! Draw!'},
 'fifty_move_draw':{zh:'50步规则和棋！',en:'50-move rule draw!'},
 'seventy_five_move_draw':{zh:'75步规则和棋！',en:'75-move rule draw!'},
@@ -526,7 +700,6 @@ const _i18n={
 'loading_prefix':{zh:'加载中 ',en:'Loading '},
 'empty_dir':{zh:'空目录',en:'Empty directory'},
 'import_settings_title':{zh:'📥 导入设置',en:'📥 Import Settings'},
-'manual_path':{zh:'手动输入路径',en:'Manual path'},
 // round-54 (PR56 CR#12): the built-in browser is sandbox-scoped; public
 //   storage settings files are picked via SAF.
 'settings_saf_button':{zh:'📂 系统文件选择器',en:'📂 System file picker'},
@@ -564,6 +737,9 @@ const _i18n={
 'paste_pgn_opt':{zh:'粘贴PGN（对局记录）',en:'Paste PGN (game record)'},
 'select_pgn_file':{zh:'选择PGN文件',en:'Select PGN File'},
 'pgn_imported':{zh:'PGN导入成功',en:'PGN imported'},
+// v1.2.4 round-188 (F-13): a Chess960 position was inferred from its FEN
+// because the PGN omitted [Variant "Chess960"].
+'chess960_from_fen_notice':{zh:'检测到 Chess960 局面，已自动切换为 Chess960 模式',en:'Chess960 position detected — switched to Chess960 mode'},
 'pgn_invalid':{zh:'PGN格式无效',en:'Invalid PGN format'},
 // v1.0.8 PHASE 34: loading indicator for async PGN import
 'importing_pgn':{zh:'⏳ 正在导入PGN…',en:'⏳ Importing PGN…'},
@@ -575,9 +751,9 @@ const _i18n={
 'white_short':{zh:'⚪ 白方',en:'⚪ White'},
 // v1.0.4 Round-5 Rev27: Resign feature (DeepSeek review 2.1)
 'resign_btn':{zh:'🏳️ 认输',en:'🏳️ Resign'},
-'resign_confirm_title':{zh:'确认认输',en:'Confirm Resignation'},
+'resign_confirm_title':{zh:'🏳️ 确认认输',en:'🏳️ Confirm Resignation'},
 'resign_confirm_msg':{zh:'你确定要认输吗？这将结束当前对局，对方获胜。',en:'Are you sure you want to resign? This ends the current game; your opponent wins.'},
-'resign_yes':{zh:'确认认输',en:'Yes, Resign'},
+'resign_yes':{zh:'🗡️ 确认认输',en:'🗡️ Yes, Resign'},
 'resign_no':{zh:'取消',en:'Cancel'},
 // v1.2.3 round-48 (BUG-11): leading space added to the English values, same
 //   convention as 'wins_excl' (' wins!') — the concatenation sites
@@ -588,13 +764,15 @@ const _i18n={
 'timeout_win_suffix':{zh:'超时胜',en:' wins by timeout'},
 // v1.0.4 Round-5 Rev28: Stats page → main/review PGN import-back prompt
 'stats_import_back_no_pgn':{zh:'统计页面未导入新 PGN，无需同步。',en:'No new PGN imported on the stats page; nothing to sync.'},
+// v1.2.4 round-161 (N20): an old handoff dialog's retry cannot re-import over a newer request
+'stats_import_back_superseded':{zh:'该 PGN 已被更新的导入请求取代，未重试。',en:'That PGN was superseded by a newer import request — not retried.'},
 // v1.0.7 — Quick toolbar (below the board, above the player bar)
 'quick_toolbar':{zh:'快捷工具栏',en:'Quick Toolbar'},
 // v1.0.7 — Setup-mode castle-rights marker (🔁) and en-passant marker (⚡)
 'setup_castle_marker':{zh:'易位权',en:'Castle'},
-'setup_castle_marker_tip':{zh:'点击后，再点击格子添加/取消易位标记（仅对在初始行上的同色车生效）',en:'Tap, then tap a square to toggle the castle marker (only valid on same-color rooks on the initial rank)'},
+'setup_castle_marker_tip':{zh:'点击🔁后，再点击格子添加/取消易位标记（仅对在初始行上的同色车生效）',en:'Tap🔁, then tap a square to toggle the castle marker (only valid on same-color rooks on the initial rank)'},
 'setup_ep_marker':{zh:'可被吃过路兵',en:'En Passant'},
-'setup_ep_marker_tip':{zh:'点击后，再点击格子添加/取消过路兵标记（棋盘上最多 1 个，必须与走棋方不同色的兵同格，该兵位于第 4/5 行，且其左或右侧有相邻的异色兵可吃过路兵）',en:'Tap, then tap a square to toggle the en-passant marker (max 1 on board; must share the square with an opposite-color pawn on rank 4/5, with an adjacent enemy pawn that can capture it)'},
+'setup_ep_marker_tip':{zh:'点击⚡后，再点击格子添加/取消过路兵标记（棋盘上最多 1 个，必须与走棋方不同色的兵同格，该兵位于第 4/5 行，且其左或右侧有相邻的异色兵可吃过路兵）',en:'Tap⚡, then tap a square to toggle the en-passant marker (max 1 on board; must share the square with an opposite-color pawn on rank 4/5, with an adjacent enemy pawn that can capture it)'},
 'setup_castle_err_not_rook':{zh:'易位标记必须与同色车在同一格',en:'Castle marker must share the square with a same-color rook'},
 'setup_castle_err_wrong_rank':{zh:'易位标记所在的同色车必须在初始行（白方 a1–h1；黑方 a8–h8）',en:'Rook with castle marker must be on the initial rank (white: a1–h1; black: a8–h8)'},
 'setup_castle_err_wrong_side':{zh:'易位标记所在的车与同色王的相对位置不合法',en:'Rook with castle marker is on the wrong side of the same-color king'},
@@ -605,7 +783,134 @@ const _i18n={
 'setup_ep_err_blocked':{zh:'过路兵的跳过格或起始格被占用，该标记非法',en:'En-passant marker illegal: skipped or origin square is occupied'},
 'setup_ep_err_wrong_color':{zh:'过路兵标记所在的兵的颜色必须与走棋方不同',en:'Pawn with en-passant marker must be the opposite color of the side to move'},
 'setup_ep_err_no_capturer':{zh:'过路兵标记所在的兵的左或右侧必须有相邻的异色兵（可吃过路兵的兵）',en:'Pawn with en-passant marker must have an adjacent enemy pawn that can capture it'},
+// v1.2.4 round-94: bilingual feedback for the new dialogs / toasts.
+//   Every key carries zh + en; T() falls back to zh automatically.
+'settings_import_failed':{zh:'导入失败',en:'Import failed'},
+'settings_import_done_detail':{zh:'查看导入详情',en:'View import details'},
+'settings_saved_pending_engine':{zh:'设置已保存，引擎启动后生效',en:'Settings saved; applied when the engine starts'},
+'stats_html_exported':{zh:'已导出到：',en:'Exported to: '},
+'stats_html_export_failed':{zh:'HTML 导出失败',en:'HTML export failed'},
+'export_write_failed':{zh:'导出文件写入失败',en:'Export file could not be written'},
+'pgn_import_failed_restored':{zh:'导入失败，已恢复原对局',en:'Import failed; previous game restored'},
+// v1.2.4 round-100 (T-05): shown when the rollback itself FAILED — the
+//   previous game could NOT be restored. Distinct from the message above so
+//   the user is never told "restored" while looking at a hybrid board.
+'pgn_import_failed_not_restored':{zh:'导入失败，且未能恢复原对局',en:'Import failed; the previous game could NOT be restored'},
+// v1.2.4 round-100 (T-29): the engine "go" ack watchdog. The ack can be
+//   skipped by the Java side (compensateRacedStop abandons a queued go),
+//   so the request is treated as CANCELLED after the bounded timeout.
+'engine_go_ack_retry':{zh:'引擎未响应，正在重试…',en:'Engine did not respond; retrying…'},
+'engine_go_ack_cancelled':{zh:'引擎未响应，本次请求已取消',en:'Engine did not respond; the request was cancelled'},
+// v1.2.4 round-124 (B10-11): the `go` write failed, so no search was started.
+'engine_go_write_failed':{zh:'引擎写入失败，本次请求已取消',en:'Engine write failed; the request was cancelled'},
+  // v1.2.4 round-131: the retry path tells the user the turn is being retried.
+  'engine_go_write_retrying':{zh:'引擎写入失败，正在重试',en:'Engine write failed; retrying'},
+// v1.2.4 round-124 (B4): the reported Threads/Hash is not (yet) confirmed by the engine.
+'engine_opt_unconfirmed':{zh:'已下发未确认',en:'sent, not confirmed'},
+'engine_opt_failed':{zh:'写入失败，显示上次确认值',en:'write failed — last confirmed value'},
+'engine_opt_unknown':{zh:'未知',en:'unknown'},
+'stats_pgn_handoff_title':{zh:'🗃️ 导入内容未送达',en:'🗃️ Import not delivered'},
+'stats_pgn_handoff_msg':{zh:'统计页的 PGN 尚未送达主界面，是否重试？',en:'The PGN from the stats page did not reach the game. Retry?'},
+'bridge_unavailable_title':{zh:'⚠️ 引擎接口不可用',en:'⚠️ Engine bridge unavailable'},
+'bridge_unavailable_msg':{zh:'页面可浏览但功能不可用。是否重新连接引擎？',en:'The page is readable but not functional. Reconnect the engine?'},
+'flip_mode_title':{zh:'🔃 翻转方式',en:'🔃 Flip mode'},
+'flip_mode_msg':{zh:'仅翻转视角不会改变执子方；换边会让引擎替你走棋。',en:'View-only keeps your side; switching sides lets the engine move for you.'},
+'flip_view_only':{zh:'👁️ 仅翻转视角',en:'👁️ Flip view only'},
+'flip_switch_side':{zh:'↕️ 换边（引擎接手）',en:'↕️ Switch side (engine plays)'},
+'autoconfig_overwrite_title':{zh:'⚙️ 开启自动配置？',en:'⚙️ Enable auto config?'},
+'autoconfig_overwrite_msg':{zh:'开启后将用硬件检测值覆盖手动设置的线程数与哈希，是否继续？',en:'This replaces your manual Threads/Hash with detected values. Continue?'},
+'autoconfig_recomputed':{zh:'已导入；自动配置已重新计算线程/哈希',en:'Imported; auto config recomputed Threads/Hash'},
+'batch_terminated_no_progress':{zh:'分析已停止：长时间无进展',en:'Analysis stopped: no progress for a long time'},
+'permission_request_failed':{zh:'权限请求失败，请到系统设置中开启',en:'Permission request failed; enable it in system settings'},
+'engine_service_deferred':{zh:'回到前台后将恢复引擎保活',en:'Engine keep-alive will resume when back in foreground'},
+'deferred':{zh:'延迟生效',en:'Deferred'},
+'btn_retry':{zh:'重试',en:'Retry'},
+'btn_later':{zh:'稍后',en:'Later'},
+'btn_discard':{zh:'放弃',en:'Discard'},
+'btn_continue':{zh:'继续',en:'Continue'},
+'btn_cancel':{zh:'取消',en:'Cancel'},
+'import_failed_title':{zh:'设置导入失败',en:'Settings import failed'},
+// v1.2.4 round-100 (T-50 / T-52): bilingual notice for a REFUSED second
+//   export. The SAF export slot is keyed by a FIXED request code, so a
+//   second export of the same kind could overwrite the first one's pending
+//   content and the first file received the second export's data. The
+//   second launch is now rejected; this notice tells the user why.
+'export_already_in_progress':{zh:'导出正在进行中，请先完成当前导出',en:'An export is already in progress; finish it first'},
+'stats_export_in_progress':{zh:'导出正在进行中，请先完成当前导出',en:'An export is already in progress; finish it first'},
+// v1.2.4 round-112 (L-01): the two SAF picker strings used to be hardcoded English.
+'activity_unavailable':{zh:'当前界面不可用',en:'Activity unavailable'},
+'file_picker_unavailable':{zh:'文件选择器不可用',en:'File picker unavailable'},
+'file_picker_no_data':{zh:'文件选择器未返回有效数据，请重试',en:'The file picker returned no valid data; please retry'},
+// v1.2.4 round-112 (O-07): the explicit crash-recovery prompt. ui.js registers
+//   these idempotently at load time, so with the entries present that
+//   registration becomes a no-op.
+'recovery_prompt_title':{zh:'上次异常退出',en:'Previous session ended unexpectedly'},
+'recovery_prompt_msg':{zh:'检测到上次异常退出时保存的对局存档，是否恢复？（不恢复或超时将丢弃该存档）',en:'A snapshot of the game from the previous unexpected exit was found. Restore it? (Not restoring — or letting the prompt time out — discards the snapshot.)'},
+'recovery_prompt_title_exit':{zh:'上次退出时保存的对局',en:'Game saved at your last exit'},
+'recovery_prompt_msg_exit':{zh:'检测到上次正常退出时保存的对局存档，是否恢复？（主动选择不恢复会丢弃该存档；提示超时会保留，下次启动仍会询问）',en:'A snapshot of the game from your previous normal exit was found. Restore it? (Choosing not to restore discards it; letting the prompt time out keeps it for the next start.)'},
+'recovery_btn_restore':{zh:'恢复对局',en:'Restore game'},
+'recovery_btn_discard':{zh:'放弃并清除存档',en:'Discard and delete snapshot'},
+'recovery_restore_failed':{zh:'恢复失败，存档已丢弃',en:'Restore failed — the snapshot was discarded'},
 };
+// v1.2.4 round-182 (F3): visible high-contrast preference helpers.
+//   The preference is dual-written to localStorage and the SharedPreferences
+//   KV bridge so it survives a WebView storage wipe, and read bridge-first so
+//   a change made on stats.html is visible when the main page resumes.
+const A11Y_CONTRAST_STORAGE_KEY='Regalia_a11y_contrast';
+function _normalizeA11yContrastValue(v){return (v==='on'||v==='off')?v:null;}
+function _readA11yContrastPreference(){
+  let v=null;
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge&&typeof AndroidBridge.persistentGet==='function'){
+      v=_normalizeA11yContrastValue(AndroidBridge.persistentGet(A11Y_CONTRAST_STORAGE_KEY));
+    }
+  }catch(e){console.warn('[GameLogic] contrast persistentGet failed:',e?.message?e.message:e);}
+  if(v){
+    try{localStorage.setItem(A11Y_CONTRAST_STORAGE_KEY,v);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
+    return v==='on';
+  }
+  try{v=_normalizeA11yContrastValue(localStorage.getItem(A11Y_CONTRAST_STORAGE_KEY));}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
+  if(v)return v==='on';
+  return true;
+}
+function _applyA11yContrast(on){
+  a11yContrastOn=(on!==false);
+  try{
+    const de=document.documentElement;
+    if(de&&de.dataset)de.dataset.a11yContrast=a11yContrastOn?'on':'off';
+    else if(de&&typeof de.setAttribute==='function')de.setAttribute('data-a11y-contrast',a11yContrastOn?'on':'off');
+  }catch(e){console.warn('[GameLogic] contrast apply failed:',e?.message?e.message:e);}
+  return a11yContrastOn;
+}
+function _persistA11yContrastPreference(on){
+  const v=on?'on':'off';
+  try{localStorage.setItem(A11Y_CONTRAST_STORAGE_KEY,v);}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
+  try{
+    if(typeof AndroidBridge!=='undefined'&&AndroidBridge){
+      if(typeof AndroidBridge.persistentSetSync==='function'){
+        const ok=AndroidBridge.persistentSetSync(A11Y_CONTRAST_STORAGE_KEY,v);
+        if(ok===false&&typeof AndroidBridge.persistentSet==='function')AndroidBridge.persistentSet(A11Y_CONTRAST_STORAGE_KEY,v);
+      }else if(typeof AndroidBridge.persistentSet==='function'){
+        AndroidBridge.persistentSet(A11Y_CONTRAST_STORAGE_KEY,v);
+      }
+    }
+  }catch(e){console.warn('[GameLogic] contrast persist failed:',e?.message?e.message:e);}
+}
+function _syncA11yContrastFromStore(){
+  const on=_readA11yContrastPreference();
+  if(on===a11yContrastOn)return a11yContrastOn;
+  _applyA11yContrast(on);
+  try{if(typeof _refreshA11yContrastButton==='function')_refreshA11yContrastButton();}catch(e){console.warn('[GameLogic] contrast button refresh failed:',e?.message?e.message:e);}
+  return a11yContrastOn;
+}
+(function(){
+  _applyA11yContrast(_readA11yContrastPreference());
+  try{
+    window.addEventListener('storage',function(e){if(!e||e.key===A11Y_CONTRAST_STORAGE_KEY)_syncA11yContrastFromStore();});
+    document.addEventListener('visibilitychange',function(){if(!document.hidden)_syncA11yContrastFromStore();});
+    window.addEventListener('focus',function(){_syncA11yContrastFromStore();});
+  }catch(e){console.warn('[GameLogic] contrast sync listeners failed:',e?.message?e.message:e);}
+})();
 // Auto-detect language on startup
 (function(){
   try{const saved=localStorage.getItem('Regalia_lang');if(saved==='zh'||saved==='en'){_lang=saved;return;}}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
@@ -626,12 +931,16 @@ window.onerror=function(msg,url,line,col,error){
         column:col||0,
         stack:error?.stack?String(error.stack):'no stack',
         timestamp:new Date().toISOString(),
-        engineReady:typeof _engineReady!=='undefined'?_engineReady:undefined
+        // v1.2.4 round-158 (N36/N37): _engineReady is a `let` declared in a later module, so
+        //   before it is initialised even `typeof` throws (TDZ) and the real error is lost.
+        engineReady:(function(){try{return typeof _engineReady!=='undefined'?_engineReady:undefined;}catch(e){return undefined;}})()
     };
     console.error('=== Regalia JS Error ===',errInfo);
     // NON-DESTRUCTIVE: Show toast instead of replacing entire DOM
     // Previous implementation destroyed app.innerHTML which made the app unusable
-    showToast(T('js_error')+': '+String(msg).substring(0,80)+(line?' (line:'+line+')':''), 6000);
+    // v1.2.4 round-150: showToast touches bindings declared in LATER modules, so during early
+    //   evaluation this handler threw a TDZ ReferenceError itself and swallowed the real error.
+    try{showToast(T('js_error')+': '+String(msg).substring(0,80)+(line?' (line:'+line+')':''), 6000);}catch(e){console.error('[GameLogic] toast failed',e);}
     // For severe errors, log but don't destroy the UI
     return true; // Suppress default error handling
 };
@@ -666,7 +975,50 @@ const _KING_PIECE_STYLE={
   white:{color:'#E8E8F0',stroke:'rgba(30,15,0,.85)',shadow:'rgba(30,15,0,.55)',sym:'\u2654'},
   black:{color:'#1A1A2E',stroke:'rgba(255,230,150,.85)',shadow:'rgba(255,230,150,.55)',sym:'\u265A'}
 };
+// v1.2.4 round-162 (A1): single source of truth for the king glyph rendering.
+// Mirrors the board-piece CSS (.sq .pc.w / .sq .pc.bk) attribute-for-attribute:
+// same font stack, weight 400, text emoji presentation, stroke and glow.
+function _kingGlyphHTML(color,fontSizeRem,extraStyle){
+  // v1.2.4 round-180 (A08/C06): decorative glyph (aria-hidden) whose colours
+  //   follow the theme tokens --king-w-color / --king-b-* so the white king
+  //   stays readable on light surfaces and the black king gets a gold plaque
+  //   in dark mode (see index.html.tpl theme blocks).
+  const isB=color==='black';
+  const ps=_KING_PIECE_STYLE[isB?'black':'white'];
+  const box=isB?'background:var(--king-b-bg,transparent);padding:var(--king-b-pad,0);border-radius:var(--king-b-radius,0);':'';
+  return '<span aria-hidden="true" style="'+box+'font-size:'+fontSizeRem+'rem;font-weight:400;font-variant-emoji:text;-webkit-font-variant-emoji:text;color:'+(isB?'var(--king-b-color,#1A1A2E)':'var(--king-w-color,#E8E8F0)')+';-webkit-text-stroke:.3px '+ps.stroke+';text-shadow:0 0 .8px '+ps.shadow+';font-family:\'DejaVu Sans\',\'Noto Sans\',\'Segoe UI Symbol\',sans-serif;'+(extraStyle||'')+'">'+ps.sym+'\uFE0E</span>';
+}
 function pieceName(type){return _lang==='en'?(PN_EN[type]||type):(PN[type]||type);}
+// v1.2.4 round-180 (A02): spoken piece names for the board grid's aria-label.
+//   PN / PN_EN are abbreviations used by PGN notation and move lists; screen
+//   readers get the full piece word instead (王/后/车/象/马/兵, King/Queen/...).
+const PN_A11Y={king:'王',queen:'后',rook:'车',bishop:'象',knight:'马',pawn:'兵'};
+const PN_A11Y_EN={king:'King',queen:'Queen',rook:'Rook',bishop:'Bishop',knight:'Knight',pawn:'Pawn'};
+function a11yPieceName(type){return _lang==='en'?(PN_A11Y_EN[type]||type):(PN_A11Y[type]||type);}
+// v1.2.4 round-180 (A02) / round-181 (A03/A06): aria-label for one logical
+//   square (rr=0 is rank 8, cc=0 is file a). Format:
+//   "<col><row> <piece>[, selected][, legal move][, castling-rook hint]"
+//   or "<col><row> empty". Piece color words are localized too.
+function a11ySqLabel(rr,cc,p,isSel,isLegal,isCastleRook){
+  const sq=String.fromCharCode(97+cc)+(8-rr);
+  let t;
+  if(p){
+    const colorWord=T(p.color==='white'?'a11y_white':'a11y_black');
+    const pieceWord=a11yPieceName(p.type);
+    t=sq+' '+(_lang==='en'?pieceWord+' '+colorWord:colorWord+pieceWord);
+  }else{
+    t=sq+' '+T('a11y_empty');
+  }
+  if(isSel)t+=', '+T('a11y_selected');
+  if(isLegal)t+=', '+T('a11y_legal');
+  if(isCastleRook)t+=', '+T('castle_rook_hint');
+  return t;
+}
+// v1.2.4 round-180 (A02/B03): the single roving tab stop of the 8x8 board
+//   grid, keyed by logical square rr*8+cc. 0 = a8 (top-left, the first cell
+//   in DOM order) so the initial render has exactly one tabindex="0" cell.
+let _a11yCurKey=0;
+function a11yTabFor(rr,cc){return (rr*8+cc)===_a11yCurKey?0:-1;}
 function _principlesHTML(){
 const zh='<div class="tip-item"><b>中心控制</b>：尽早控制中心格(d4,d5,e4,e5)，这是棋盘各方向的交叉点。马在中心控制8格，在边角仅2-4格。控制中心能最大化子力效能，限制对手发展，迫其在局促边翼行棋</div><div class="tip-item"><b>快速出子</b>：尽快出动轻子（马、象）投入战斗，避免重复走同一子或过早出后。让全军协同作战，而非让个别棋子成为"孤狼"</div><div class="tip-item"><b>王的安全</b>：不要轻率推进王城兵（f,g,h兵），兵墙是王翼的坚固堡垒，推进会破坏兵链暴露致命斜线和开放线。尽早易位将王藏于兵盾之后</div><div class="tip-item"><b>兵链完整</b>：孤兵、叠兵和落后兵机动性受限且极易成为攻击靶子。维持相互保护的兵链是确保阵地稳固的关键，正如卡斯帕罗夫所言："兵的结构决定局面的长期优劣"</div><div class="tip-item"><b>空间优势</b>：用稳健的兵链向前推进挤压对手生存空间，使其子力互相干涉、协调困难，从而为你创造致命的战术漏洞</div><div class="tip-item"><b>通路兵</b>：制造并推进通路兵（尤其是连接通路兵），它是中残局的终极武器。通路兵能牵制对手大量子力防守，逼近底线升变将直接决定胜负</div><div class="tip-item"><b>子力协调</b>：单个棋子无论多强都无法独自赢棋。优秀的协调意味着子力间相互支援、合力攻击同一目标，并避免"孤狼综合征"</div><div class="tip-item"><b>开放线</b>：一旦出现开放线或半开放线，迅速用车（或双车重叠）占领，这是重子入侵敌方底线的最有效途径</div><div class="tip-item"><b>侧翼突破</b>：中心封闭时，沿兵链指向的侧翼发起兵突破打开战线。例如：白方兵链d4-e5指向王翼应在王翼突破；黑方d5-e6指向后翼应在后翼突破</div><div class="tip-item"><b>兑换原则</b>："优势时简化，劣势时复杂"。占优时主动兑换导入胜势残局；劣势时保留复杂以寻找战术反击（如长将、陷阱）的机会</div>';
 const en='<div class="tip-item"><b>Center Control</b>: Seize center squares (d4, d5, e4, e5) early — the crossroads of the board. A Knight in the center controls 8 squares vs. only 2-4 on the edge. Controlling the center maximizes piece efficiency, restricts the opponent, and forces them to play on cramped wings</div><div class="tip-item"><b>Piece Development</b>: Develop minor pieces (Knights, Bishops) quickly into battle; avoid moving the same piece twice or bringing the Queen out too early. Let your army fight as a team, not as lone wolves</div><div class="tip-item"><b>King Safety</b>: Do not push kingside pawns (f, g, h) prematurely — the pawn wall is the King\'s fortress. Pushing them breaks the pawn chain and exposes fatal diagonals and open files. Castle early to tuck the King behind the pawn shield</div><div class="tip-item"><b>Pawn Structure</b>: Isolated, doubled, and backward pawns have limited mobility and become easy targets. Maintain a mutually protective pawn chain to secure your position. As Kasparov noted: "Pawn structure determines the long-term character of the position"</div><div class="tip-item"><b>Space Advantage</b>: Advance your pawn chain to squeeze the opponent\'s space, causing their pieces to interfere with each other and creating fatal tactical vulnerabilities</div><div class="tip-item"><b>Passed Pawns</b>: Create and advance passed pawns (especially connected passed pawns) — the ultimate weapon in the middlegame and endgame. They tie down enemy pieces for defense, and promotion near the back rank decides the game</div><div class="tip-item"><b>Piece Coordination</b>: No single piece, however powerful, can win a game alone. Good coordination means pieces support each other and attack the same target — avoid the "lone wolf syndrome"</div><div class="tip-item"><b>Open Files</b>: Once an open or semi-open file appears, quickly occupy it with Rooks (or doubled Rooks) — the most effective path for heavy pieces to invade the opponent\'s back rank</div><div class="tip-item"><b>Flank Breakthrough</b>: When the center is locked, launch a pawn break on the flank where your pawn chain points. E.g., White pawns d4-e5 point kingside → break kingside; Black pawns d5-e6 point queenside → break queenside</div><div class="tip-item"><b>Exchange Principle</b>: "Simplify when ahead, complicate when behind." Actively trade pieces to reach a winning endgame when you have the advantage; keep the position complex to find tactical counterplay (perpetual check, traps) when behind</div>';
@@ -833,6 +1185,10 @@ let _skipReviewBodyScrollRestore=false;
 window.addEventListener('resize',()=>{
   clearTimeout(_resizeTimer);
   _resizeTimer=setTimeout(()=>{
+    // v1.2.4 round-146: a soft keyboard popup fires resize too, and a full render then
+    //   destroys the input the user is typing in. A real rotation still re-renders.
+    const _ae=(typeof document!=='undefined'&&document.activeElement)?document.activeElement:null;
+    if(!_isOrientationChange&&_ae&&(_ae.tagName==='INPUT'||_ae.tagName==='TEXTAREA'))return;
     const _oldCell=CELL;
     _recalcCellSize();
     if(CELL!==_oldCell||_isOrientationChange){
@@ -1398,6 +1754,12 @@ function animateMove(from,to,pieceSym,pieceType,isCapture,isCheck,pieceColor){
   if(isCapture){
     const _tgtPc=document.querySelector('.sq[data-r="'+to.row+'"][data-c="'+to.col+'"] .pc');
     if(_tgtPc)_tgtPc.style.opacity='0';
+    // v1.2.4 round-150: en passant captures a pawn that is NOT on the target square — it sat
+    //   on from.row/to.col and stayed visible until the next full render.
+    else if(from.col!==to.col){
+      const _epPc=document.querySelector('.sq[data-r="'+from.row+'"][data-c="'+to.col+'"] .pc');
+      if(_epPc)_epPc.style.opacity='0';
+    }
   }
 
   // Resolve .bwrap (cached). Fall back to querySelector if cache is stale.
@@ -1415,7 +1777,11 @@ function animateMove(from,to,pieceSym,pieceType,isCapture,isCheck,pieceColor){
   for(let i=0;i<oldAnims.length;i++)oldAnims[i].remove();
 
   const cs=CELL;
-  const _flip=playerColor==='black';
+  // v1.2.4 round-100 (T-42): the 'typeof boardFlipped' guard was a
+  //   copy-paste residue — boardFlipped is declared in THIS file
+  //   (game-logic.js:48), so the guard could never be false. Direct
+  //   comparison (behaviour-equivalent).
+  const _flip=(playerColor==='black')!==boardFlipped;
   const _fc=_flip?7-from.col:from.col, _fr=_flip?7-from.row:from.row;
   const _tc=_flip?7-to.col:to.col,    _tr=_flip?7-to.row:to.row;
   const dx=(_tc-_fc)*cs, dy=(_tr-_fr)*cs;
@@ -1568,7 +1934,9 @@ function _reattachActiveAnimations(){
   const bwrap=_cachedBwrap||(_cachedBwrap=document.querySelector('.bwrap'));
   if(!bwrap||!bwrap.parentNode){_cachedBwrap=null;return;}
   const cs=CELL;
-  const _flip=playerColor==='black';
+  // v1.2.4 round-100 (T-42): same-file residue — boardFlipped is
+  //   declared in THIS file (game-logic.js:48); direct comparison.
+  const _flip=(playerColor==='black')!==boardFlipped;
   for(const a of _activeAnimEls){
     // v1.0.8 PHASE 28 (bug fix): _fc/_fr must be computed OUTSIDE the if-block
     //   (they were const-scoped inside, causing ReferenceError in the snap-to-dest
@@ -1608,7 +1976,7 @@ function initBoard(){const b=Array.from({length:8},()=>Array(8).fill(null));cons
 function attacked(board,pos){const b=board,p=b[pos.row][pos.col];if(!p){return[];}const r=pos.row,c=pos.col,co=p.color,mv=[];if(p.type==='pawn'){const d=co==='white'?-1:1;for(const dc of[-1,1])if(inB(r+d,c+dc))mv.push({row:r+d,col:c+dc})}else {if(p.type==='knight'){for(const[dr,dc]of KNIGHT_OFFSETS)if(inB(r+dr,c+dc))mv.push({row:r+dr,col:c+dc})}else if(p.type==='king'){for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++)if((dr||dc)&&inB(r+dr,c+dc))mv.push({row:r+dr,col:c+dc})}else{const dirs=p.type==='rook'?DIR_ROOK:p.type==='bishop'?DIR_BISHOP:DIR_QUEEN;for(const[dr,dc]of dirs){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){mv.push({row:nr,col:nc});if(b[nr][nc]){break;}nr+=dr;nc+=dc}}}}return mv}
 function initState(){const s={board:initBoard(),currentTurn:'white',castlingRights:{whiteKingside:true,whiteQueenside:true,blackKingside:true,blackQueenside:true,
 // v1.2.3 round-20 (A-1): standard chess designates the corner rooks (h/a files)
-whiteKingsideRookFile:7,whiteQueensideRookFile:0,blackKingsideRookFile:7,blackQueensideRookFile:0},enPassantTarget:null,halfMoveClock:0,fullMoveNumber:1,moveHistory:[],posCount:new Map(),wk:{row:7,col:4},bk:{row:0,col:4},hash:0};syncHash(s);s.posCount.set(s.hash,1);return s}
+whiteKingsideRookFile:7,whiteQueensideRookFile:0,blackKingsideRookFile:7,blackQueensideRookFile:0},enPassantTarget:null,halfMoveClock:0,fullMoveNumber:1,moveHistory:[],posCount:new Map(),wk:{row:7,col:4},bk:{row:0,col:4},hash:0};syncHash(s);s.posCount.set(s.posKey,1);return s}
 // v1.0.7: validateSetupPosition now also validates the manual 🔁 castle markers
 // and the ⚡ en-passant marker carried on s.setupCastleMarks (a Set of "r*8+c"
 // keys) and s.setupEpMark ({row,col}|null). Both validations follow the
@@ -1819,8 +2187,10 @@ function computeVisibleCastleMarks(s){
   //   (via FEN import, PGN import, new game, etc.), this function would
   //   return the stale markers instead of deriving from castlingRights.
   //   Now we check setupMode explicitly, so stale markers are ignored.
-  if(typeof setupMode!=='undefined'&&setupMode&&s.setupCastleMarks&&s.setupCastleMarks instanceof Set&&s.setupCastleMarks.size>0){
-    return s.setupCastleMarks;
+  if(typeof setupMode!=='undefined'&&setupMode){
+    const _marks=s.setupCastleMarks;
+    const _isSet=!!_marks&&((typeof Set==='function'&&_marks instanceof Set)||Object.prototype.toString.call(_marks)==='[object Set]');
+    return _isSet?_marks:new Set();
   }
   const marks=new Set();
   if(!s.castlingRights)return marks;
@@ -1867,10 +2237,9 @@ function computeVisibleCastleMarks(s){
 // modes (setup, play, review).
 //
 // In setup mode, the user's setupEpMark ({row,col}|null) is the source of
-// truth (the pawn's square). setupEpMark is a setup-only transient field:
-// toggleSetup() sets it on entry and clears it on exit, and initState()/
-// fenToState()/cloneS() never populate it. So s.setupEpMark is truthy IFF
-// we're in setup mode — no separate setupMode guard is needed.
+// truth (the pawn's square). An explicit null means "no en-passant marker"
+// and must NOT fall back to the rules-derived enPassantTarget: the caller
+// checks setupMode explicitly instead of inferring it from truthiness.
 // In play/review mode, we derive the marker FROM enPassantTarget (the square
 // BEHIND the pawn): convert it back to the pawn's current square. A white
 // pawn on row 4 has enPassantTarget on row 5; a black pawn on row 3 has
@@ -1882,7 +2251,7 @@ function computeVisibleEpMark(s){
   // v1.0.8 PHASE 40: only use setupEpMark when actually in setup mode.
   //   Same fix as computeVisibleCastleMarks — prevents stale setupEpMark
   //   from overriding enPassantTarget after exiting setup mode.
-  if(typeof setupMode!=='undefined'&&setupMode&&s.setupEpMark)return s.setupEpMark;
+  if(typeof setupMode!=='undefined'&&setupMode)return s.setupEpMark||null;
   if(!s.enPassantTarget)return null;
   const {row,col}=s.enPassantTarget;
   // Derive the pawn's square from enPassantTarget (the skipped square) and
@@ -1914,11 +2283,19 @@ function cloneB(b){return b.map(r=>r.slice())}
 //   round-trip verification all silently degraded after the first move.
 function cloneS(s){return{board:cloneB(s.board),currentTurn:s.currentTurn,castlingRights:{...s.castlingRights},enPassantTarget:s.enPassantTarget?{...s.enPassantTarget}:null,halfMoveClock:s.halfMoveClock,fullMoveNumber:s.fullMoveNumber,// moveHistory: array shallow-copied (move objects are never mutated in place,
 // only pushed/popped), so sharing by reference would corrupt the parent's array
-moveHistory:s.moveHistory?s.moveHistory.slice():[],posCount:new Map(s.posCount),wk:s.wk?{...s.wk}:null,bk:s.bk?{...s.bk}:null,hash:s.hash||0,
+moveHistory:s.moveHistory?s.moveHistory.slice():[],posCount:new Map(s.posCount),posKey:s.posKey,wk:s.wk?{...s.wk}:null,bk:s.bk?{...s.bk}:null,hash:s.hash||0,
 // Chess960 identity fields — only present on Chess960 states (chess960.js).
 // Using conditional spread avoids adding undefined keys to standard-chess states.
 ...(s.chess960?{chess960:true}:{}),
-...(s.spid!=null?{spid:s.spid}:{})}}
+...(s.spid!=null?{spid:s.spid}:{}),
+// v1.2.4 round-124 (B5-09): an unreplayable restored history must STAY
+//   unreplayable — dropping the flag on the first clone re-enabled exactly the
+//   repetition claims the recovery prompt had just disabled.
+...(s.repetitionUnknown?{repetitionUnknown:true}:{}),
+// v1.2.4 round-149: the review rebuild tags each state with the step it stands for, so an
+//   accepted draw claim can be confined to the occurrence that ended the game. Only review
+//   states carry it; a live state never does.
+...(s.reviewStep!=null?{reviewStep:s.reviewStep}:{})}}
 
 function sqAttackedFast(b,pos,byCo){if(!b||!pos||!inB(pos.row,pos.col)){return false;}const r=pos.row,c=pos.col;const pd=byCo==='white'?1:-1;if(inB(r+pd,c-1)&&b[r+pd][c-1]&&b[r+pd][c-1].color===byCo&&b[r+pd][c-1].type==='pawn'){return true;}if(inB(r+pd,c+1)&&b[r+pd][c+1]&&b[r+pd][c+1].color===byCo&&b[r+pd][c+1].type==='pawn'){return true;}for(const[dr,dc]of KNIGHT_OFFSETS){if(inB(r+dr,c+dc)&&b[r+dr][c+dc]&&b[r+dr][c+dc].color===byCo&&b[r+dr][c+dc].type==='knight')return true}for(let dr=-1;dr<=1;dr++){for(let dc=-1;dc<=1;dc++){if(!dr&&!dc){continue;}if(inB(r+dr,c+dc)&&b[r+dr][c+dc]&&b[r+dr][c+dc].color===byCo&&b[r+dr][c+dc].type==='king')return true}}for(const[dr,dc]of DIR_ROOK){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){const p=b[nr][nc];if(p){if(p.color===byCo&&(p.type==='rook'||p.type==='queen')){return true;}break}nr+=dr;nc+=dc}}for(const[dr,dc]of DIR_BISHOP){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){const p=b[nr][nc];if(p){if(p.color===byCo&&(p.type==='bishop'||p.type==='queen')){return true;}break}nr+=dr;nc+=dc}}return false}
 /**
@@ -1962,15 +2339,15 @@ const hr=co==='white'?7:0;
 // would only generate castling if `gameVariant === 'chess960'`, which is not
 // set when the user enters Setup mode from a standard-chess game. Now the
 // Chess960 rule is used universally, so castling works regardless of variant.
-if(typeof isChess960CastlingLegal==='function'){
-  if(r===hr){
-    if(s.castlingRights[co+'Kingside']&&isChess960CastlingLegal(s,co,'kingside'))mv.push({row:hr,col:6,castle:'kingside'});
-    if(s.castlingRights[co+'Queenside']&&isChess960CastlingLegal(s,co,'queenside'))mv.push({row:hr,col:2,castle:'queenside'});
-  }
-}else{
-  // Fallback (only used if chess960.js failed to load): original standard-chess logic
-  if(r===hr&&c===4){const cr=s.castlingRights;if(cr[co+'Kingside']&&!b[hr][5]&&!b[hr][6]&&b[hr][7]&&b[hr][7].type==='rook'&&b[hr][7].color===co&&!sqAttackedFast(b,{row:hr,col:4},opp)&&!sqAttackedFast(b,{row:hr,col:5},opp)&&!sqAttackedFast(b,{row:hr,col:6},opp)){mv.push({row:hr,col:6,castle:'kingside'});}if(cr[co+'Queenside']&&!b[hr][3]&&!b[hr][2]&&!b[hr][1]&&b[hr][0]&&b[hr][0].type==='rook'&&b[hr][0].color===co&&!sqAttackedFast(b,{row:hr,col:4},opp)&&!sqAttackedFast(b,{row:hr,col:3},opp)&&!sqAttackedFast(b,{row:hr,col:2},opp))mv.push({row:hr,col:2,castle:'queenside'})}
-}}
+// v1.2.4 round-185: chess960.js is always concatenated into the same inline
+// script and loaded before any move is generated, so the former
+// `typeof isChess960CastlingLegal === 'function'` guard and its duplicated
+// standard-chess fallback were unreachable. Keep the single Chess960-aware rule.
+if(r===hr){
+  if(s.castlingRights[co+'Kingside']&&isChess960CastlingLegal(s,co,'kingside'))mv.push({row:hr,col:6,castle:'kingside'});
+  if(s.castlingRights[co+'Queenside']&&isChess960CastlingLegal(s,co,'queenside'))mv.push({row:hr,col:2,castle:'queenside'});
+}
+}
 else{const dirs=p.type==='rook'?DIR_ROOK:p.type==='bishop'?DIR_BISHOP:DIR_QUEEN;for(const[dr,dc]of dirs){let nr=r+dr,nc=c+dc;while(inB(nr,nc)){if(!b[nr][nc])mv.push({row:nr,col:nc});else{if(b[nr][nc].color!==co){mv.push({row:nr,col:nc});}break}nr+=dr;nc+=dc}}}
 return mv}
 // Optimized: uses makeMvInPlace/unmakeMv instead of cloneB per candidate move
@@ -1982,30 +2359,49 @@ return mv}
  * @returns {Array} Array of legal move target positions [{row, col, promotion?}]
  */
 function legalMoves(s,pos){
+  // v1.2.4 round-108 (7.2): this function used to return TWO different shapes
+  //   depending on whether pos was null — full move objects ({from,to,piece,
+  //   promotion}) for null, target squares ({row,col,promotion}) otherwise. All
+  //   14 call sites were correct, but nothing stopped the next one from calling
+  //   legalMoves(state,null) and reading .row/.col: mv.row is undefined,
+  //   m.row*8+m.col is NaN, and NaN goes into legalSet without any error. That is
+  //   a silent wrong answer, which is why the shapes are split now.
+  //   pos is REQUIRED; pass a null by mistake and you get a loud error instead of
+  //   a silently different return type. Use allLegalMoves(s) for the full list.
   if(pos===null||pos===undefined){
-    const all=[];
-    for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-      const p=s.board[r][c];
-      if(p?.color===s.currentTurn){
-        const pm=pseudoMoves(s,{row:r,col:c});
-        for(const m of pm){
-          const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};
-          const undo=makeMvInPlace(s,mv);
-          if(!undo)continue;
-          // v1.2.3 round-36 (dedup): use _kingPosAfterMove (shared with hasLegalMoves/moveAlg).
-          const kPos=_kingPosAfterMove(s, p, m);
-          const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;
-          unmakeMv(s,undo);
-          if(isLegal)all.push(mv);
-        }
+    throw new Error('legalMoves(s,pos): pos is required — call allLegalMoves(s) for every legal move in the position');
+  }
+  const pm=pseudoMoves(s,pos),p=s.board[pos.row][pos.col];if(!p){return[];}const legal=[];for(const m of pm){const mv={from:{row:pos.row,col:pos.col},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv,true);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo,true);if(isLegal)legal.push(m)}return legal}
+
+/**
+ * v1.2.4 round-108 (7.2): every legal move in the position, as full move objects.
+ * Split out of legalMoves() so that function has exactly one return shape.
+ * @param {Object} s - Game state
+ * @returns {Array} Array of {from:{row,col}, to:{row,col}, piece, promotion}
+ */
+function allLegalMoves(s){
+  const all=[];
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p=s.board[r][c];
+    if(p?.color===s.currentTurn){
+      const pm=pseudoMoves(s,{row:r,col:c});
+      for(const m of pm){
+        const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};
+        const undo=makeMvInPlace(s,mv,true);
+        if(!undo)continue;
+        // v1.2.3 round-36 (dedup): use _kingPosAfterMove (shared with hasLegalMoves/moveAlg).
+        const kPos=_kingPosAfterMove(s, p, m);
+        const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;
+        unmakeMv(s,undo,true);
+        if(isLegal)all.push(mv);
       }
     }
-    return all;
   }
-  const pm=pseudoMoves(s,pos),p=s.board[pos.row][pos.col];if(!p){return[];}const legal=[];for(const m of pm){const mv={from:{row:pos.row,col:pos.col},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const isLegal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo);if(isLegal)legal.push(m)}return legal}
+  return all;
+}
 // Fast game-over check: returns true as soon as ONE legal move is found
 // v1.2.3 round-36 (dedup): uses _kingPosAfterMove (shared with legalMoves/moveAlg).
-function hasLegalMoves(s){for(let r=0;r<8;r++){for(let c=0;c<8;c++){const p=s.board[r][c];if(p?.color===s.currentTurn){const pm=pseudoMoves(s,{row:r,col:c});for(const m of pm){const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const legal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo);if(legal)return true}}}}return false}
+function hasLegalMoves(s){for(let r=0;r<8;r++){for(let c=0;c<8;c++){const p=s.board[r][c];if(p?.color===s.currentTurn){const pm=pseudoMoves(s,{row:r,col:c});for(const m of pm){const mv={from:{row:r,col:c},to:m,piece:p,promotion:m.promotion};const undo=makeMvInPlace(s,mv,true);if(!undo){continue;}const kPos=_kingPosAfterMove(s,p,m);const legal=kPos?!inCheck(s.board,p.color,kPos):false;unmakeMv(s,undo,true);if(legal)return true}}}}return false}
 // Move execution
 /**
  * v1.0.6: Detect whether a move is a castling move.
@@ -2036,6 +2432,10 @@ function _castleSide(mv,s){
   //   were silently dropped from the move list. Fix: check both mv.castle
   //   (top-level, set by executeMove) and mv.to.castle (set by pseudoMoves).
   if(mv.castle)return mv.castle;
+  // v1.2.4 round-124 (N02): an EXPLICIT null means "the player chose the ordinary
+  //   king move" — the geometric fallback below must never turn it back into
+  //   castling (Chess960: f1→g1 is both a king move and the castling target).
+  if(mv.castle===null||(mv.to&&mv.to.castle===null))return null;
   if(mv.to&&mv.to.castle)return mv.to.castle;
   // Fallback: detect by piece type + destination column.
   // In BOTH standard chess and Chess960, the king always ends on col 6
@@ -2103,7 +2503,10 @@ function _castleSide(mv,s){
       //   local state), fall back to `gameState` (the live game state during
       //   interactive play, which is correct for that use case).
       const _st=s||(typeof gameState!=='undefined'?gameState:null);
-      const _cr=(_st?.castlingRights)?_st.castlingRights:null;
+      // v1.2.4 round-93 (Sonar #39, unused variable): `_cr` was only
+      //   consumed by the Chess960 destination-column fallback removed
+      //   in round-91 (P0-1/P0-2). `_st` below still carries the local
+      //   board/castlingRights state used by the guards.
       // v1.1.0 Phase 55 FIX: In Chess960, the king's destination square may
       //   be occupied by the participating rook (e.g. SP-ID with king on d1
       //   and queenside rook on c1: O-O-O puts the king on c1, which IS the
@@ -2135,7 +2538,9 @@ function _castleSide(mv,s){
       // why we bypass `_destValid` for this case — the king stays put and
       // only the rook moves (handled by makeMv's `from===to` branch added in
       // v1.0.7 PHASE 17).
-      const _isZeroDist=mv.from.col===mv.to.col;
+      // v1.2.4 round-93 (Sonar #17, unused variable): `_isZeroDist`
+      //   belonged to the removed 960 zero-distance branch; the
+      //   explicit mv.to.castle flag (Phase 71) now handles that case.
       // v1.2.3 round-49 (BUG-10 hardening): in Chess960, before this fallback
       //   classifies a flag-less king move as castling on a given side, require
       //   chess960CastlingRookMove() to confirm that a rook actually exists on
@@ -2151,20 +2556,23 @@ function _castleSide(mv,s){
       //   !==rm.rookTo`) before moving the rook. When chess960.js is not
       //   loaded we cannot confirm — keep the legacy behavior (isChess960Active
       //   would already have thrown above in that case, so this is moot).
-      const _rookPending=(side)=>{
-        if(typeof chess960CastlingRookMove!=='function')return true;
-        const rm=chess960CastlingRookMove(_st,mv.piece.color,side);
-        return !!(rm&&rm.rookFrom!==rm.rookTo);
-      };
-      if(_is960&&_isZeroDist&&_cr){
-        if(mv.to.col===6&&_cr[mv.piece.color+'Kingside']&&_rookPending('kingside'))return 'kingside';
-        if(mv.to.col===2&&_cr[mv.piece.color+'Queenside']&&_rookPending('queenside'))return 'queenside';
-      }
-      if(mv.to.col===6&&Math.abs(mv.to.col-mv.from.col)>=_minDist){
-        if(_destValid&&(!_is960||(_cr&&_cr[mv.piece.color+'Kingside']&&_rookPending('kingside'))))return 'kingside';
-      }
-      if(mv.to.col===2&&Math.abs(mv.to.col-mv.from.col)>=_minDist){
-        if(_destValid&&(!_is960||(_cr&&_cr[mv.piece.color+'Queenside']&&_rookPending('queenside'))))return 'queenside';
+      // v1.2.4 round-93 (Sonar #11, unused variable): `_rookPending`
+      //   was the guard for a 960 fallback that round-91 deleted.
+      //   chess960CastlingRookMove() is still used by makeMv itself.
+      // v1.2.4 round-91 (P0-1 / P0-2, Critical): in Chess960 ONLY the
+      //   explicit castle flag is authoritative. The destination-column
+      //   fallback used _minDist=1 in 960, so ANY one-column king step to
+      //   col 6 / col 2 (an ordinary, legal king move) was re-classified as
+      //   castling during legalMoves()'s makeMvInPlace trial -- teleporting a
+      //   rook and silently destroying the piece on the destination square
+      //   before the user had made any move. All live callers (pseudoMoves,
+      //   executeMove, SAN/PGN replay, UCI rewrite, review rebuild) already
+      //   attach mv.castle / mv.to.castle (Phase 71 / round-49 comments
+      //   above), so the 960 fallback had no legitimate caller. Standard
+      //   chess keeps its >=2-column fallback for legacy reconstruction.
+      if(!_is960){
+        if(mv.to.col===6&&Math.abs(mv.to.col-mv.from.col)>=_minDist&&_destValid)return 'kingside';
+        if(mv.to.col===2&&Math.abs(mv.to.col-mv.from.col)>=_minDist&&_destValid)return 'queenside';
       }
     }
   }
@@ -2202,6 +2610,93 @@ function _computeEpTarget(board, from, to, pieceColor){
     }
   }
   return null;
+}
+
+/**
+ * F-01 (v1.2.4 round-112): the en-passant component of the REPETITION hash.
+ *
+ * FIDE 9.2.2 / Appendix C ("same position"): two positions are the same if
+ * the side to move, the pieces and the castling rights are the same AND the
+ * set of possible moves is the same. An en-passant target therefore only
+ * makes a position DIFFERENT when the en-passant capture is actually LEGAL.
+ * When the only candidate capture is illegal (the capturing pawn is pinned),
+ * the position is the SAME as the identical position without the en-passant
+ * target -- the en-passant right exists on paper only.
+ *
+ * The old code XORed zobrist.enPassant[..] into the hash for EVERY position
+ * that carried an enPassantTarget. A pinned en-passant target therefore
+ * split ONE FIDE position into TWO different hashes, and the repetition
+ * counter (state.posCount) under-counted: the position right after the
+ * double push was counted separately from the identical position reached
+ * later in the game. The threefold/fivefold thresholds were then reached
+ * too late (or not at all).
+ *
+ * This function is PURE: it never mutates the state it is given and never
+ * touches state.posCount. It returns the zobrist.enPassant index the
+ * repetition hash must contain, or null when the en-passant target must NOT
+ * be part of the hash.
+ *
+ * The legality trial clones the board, moves the capturing pawn, removes the
+ * captured pawn and then asks inCheck(). makeMv()/makeMvInPlace() must NOT
+ * be used for the trial -- they write state.posCount.
+ *
+ * @param {Object} s - Game state (read-only)
+ * @returns {number|null} index into zobrist.enPassant, or null for "no EP component"
+ */
+function _repetitionEpKey(s){
+  const ep=s&&s.enPassantTarget;
+  if(!ep)return null;
+  const r=ep.row,c=ep.col;
+  // The en-passant target is the square SKIPPED by the double push:
+  //   row 2 (rank 6) -> White may capture;  row 5 (rank 3) -> Black may.
+  // The capturing pawn and the captured pawn share a rank: for White that is
+  // row r+1 (the capturing pawn stands on r+1 and captures on r), for Black
+  // row r-1.
+  let capColor,pawnRow;
+  if(r===2){capColor='white';pawnRow=r+1;}
+  else if(r===5){capColor='black';pawnRow=r-1;}
+  else return null;
+  const keyIdx=(r===2)?c:8+c;
+  for(const dc of[-1,1]){
+    const fromCol=c+dc;
+    if(!inB(pawnRow,fromCol))continue;
+    const p=s.board[pawnRow][fromCol];
+    if(!p||p.type!=='pawn'||p.color!==capColor)continue;
+    const captured=s.board[pawnRow][c];
+    if(!captured||captured.type!=='pawn'||captured.color===capColor)continue;
+    if(_epCaptureIsLegal(s,pawnRow,fromCol,r,c,capColor))return keyIdx;
+  }
+  return null;
+}
+
+/**
+ * Trial an en-passant capture on a CLONE of the board and report whether it
+ * is legal (the capturing side's king must not be left in check).
+ * Pure: the input state is never modified.
+ *
+ * @param {Object} s - Game state (read-only)
+ * @param {number} pawnRow - row of the capturing pawn
+ * @param {number} pawnCol - column of the capturing pawn
+ * @param {number} toRow - row of the en-passant target square
+ * @param {number} toCol - column of the en-passant target square
+ * @param {string} capColor - color of the capturing side
+ * @returns {boolean} true when the en-passant capture is legal
+ */
+function _epCaptureIsLegal(s,pawnRow,pawnCol,toRow,toCol,capColor){
+  const b=[];
+  for(let r=0;r<8;r++)b.push(s.board[r].slice());
+  b[toRow][toCol]=b[pawnRow][pawnCol];
+  b[pawnRow][pawnCol]=null;
+  b[pawnRow][toCol]=null;
+  let k=null;
+  for(let r=0;r<8;r++)for(let cc=0;cc<8;cc++){
+    const q=b[r][cc];
+    if(q&&q.type==='king'&&q.color===capColor)k={row:r,col:cc};
+  }
+  // No king on the board (setup-mode edge case): nothing can be in check, so
+  // the capture counts as available -- the pre-F-01 behaviour.
+  if(!k)return true;
+  return !inCheck(b,capColor,k);
 }
 
 /**
@@ -2277,7 +2772,9 @@ if(_cs){
   // castling actually works in the resulting game.
   if(typeof chess960CastlingRookMove==='function'){
     const rm=chess960CastlingRookMove(s,piece.color,_cs);
-    if(rm&&rm.rookFrom!==rm.rookTo){ // v1.2.3 round-46 (PR53 CR#5): guard rm itself — chess960CastlingRookMove returns null when no rook exists on that side (setup-mode edits / imported FEN with stale castling rights); rm?.rookFrom!==rm.rookTo still dereferenced rm.rookTo and threw TypeError.
+    if(rm){ // v1.2.3 round-46 (PR53 CR#5): guard rm itself.
+      // v1.2.4 round-152 (R17): always record rook coords for undo, even when
+      //   rookFrom===rookTo (zero-distance castling where the rook doesn't move).
       _rookFrom=rm.rookFrom;_rookTo=rm.rookTo;
       _savedRook=ns.board[rm.row][rm.rookFrom]; // save rook before king overwrites it
     }
@@ -2341,7 +2838,9 @@ if(_cs&&_savedRook&&_rookFrom>=0&&_rookTo>=0){
   // king destination was already cleared by the king move above when
   // rookFrom !== to.col; when rookFrom === to.col, the king already
   // occupies that square so we must NOT null it).
-  if(_rookFrom!==to.col){
+  // v1.2.4 round-152 (R17): also skip when rookFrom===rookTo (zero-distance
+  //   castling where the rook doesn't move) — nulling would delete the rook.
+  if(_rookFrom!==to.col&&_rookFrom!==_rookTo){
     ns.board[from.row][_rookFrom]=null;
   }
 }
@@ -2428,15 +2927,24 @@ if(_cs&&_rookFrom>=0&&_rookTo>=0){
 // 6. Toggle side to move
 h^=zobrist.side;
 // 7. Update en passant file
-if(s.enPassantTarget)h^=zobrist.enPassant[s.enPassantTarget.row===2?s.enPassantTarget.col:8+s.enPassantTarget.col];
-if(ns.enPassantTarget)h^=zobrist.enPassant[ns.enPassantTarget.row===2?ns.enPassantTarget.col:8+ns.enPassantTarget.col];
+// F-01 (v1.2.4 round-112): the en-passant component belongs to the hash only
+// when the en-passant capture is actually LEGAL. The old code XORed the
+// en-passant key in for every position that carried an enPassantTarget, so a
+// PINNED en-passant target split one FIDE position into two hashes and the
+// repetition counter under-counted. _repetitionEpKey() is the single source
+// of truth for both this incremental update and computeHash().
+const _oldEpKey=_repetitionEpKey(s);
+const _newEpKey=_repetitionEpKey(ns);
+if(_oldEpKey!==null)h^=zobrist.enPassant[_oldEpKey];
+if(_newEpKey!==null)h^=zobrist.enPassant[_newEpKey];
 // 8. Update castling rights (only false transitions)
 if(s.castlingRights.whiteKingside&&!ns.castlingRights.whiteKingside)h^=zobrist.castling[0];
 if(s.castlingRights.whiteQueenside&&!ns.castlingRights.whiteQueenside)h^=zobrist.castling[1];
 if(s.castlingRights.blackKingside&&!ns.castlingRights.blackKingside)h^=zobrist.castling[2];
 if(s.castlingRights.blackQueenside&&!ns.castlingRights.blackQueenside)h^=zobrist.castling[3];
 ns.hash=(h>>>0);
-ns.posCount.set(ns.hash,(ns.posCount.get(ns.hash)||0)+1);
+ns.posKey=_positionKey(ns);
+ns.posCount.set(ns.posKey,(ns.posCount.get(ns.posKey)||0)+1);
 return ns}
 // ===================== MAKE/UNMAKE (INCREMENTAL) =====================
 // Make/Unmake replaces cloneS for search nodes (eliminates posCount Map clone)
@@ -2449,7 +2957,7 @@ return ns}
  * @param {Object} mv - Move object with from, to, piece, promotion, etc.
  * @returns {Object|null} Undo information object, or null if move is invalid
  */
-function makeMvInPlace(s,mv){
+function makeMvInPlace(s,mv,trial){
 const{from,to,piece,promotion}=mv;
 // v1.1.2 Phase 70: Apply the same P1 bounds check as makeMv (Phase 67) —
 //   validate both from/to coords via inB() before any board access.
@@ -2469,7 +2977,11 @@ if(_cs){
   // detailed first-principles rationale.
   if(typeof chess960CastlingRookMove==='function'){
     const rm=chess960CastlingRookMove(s,piece.color,_cs);
-    if(rm&&rm.rookFrom!==rm.rookTo){ // v1.2.3 round-46 (PR53 CR#5): guard rm itself — chess960CastlingRookMove returns null when no rook exists on that side (setup-mode edits / imported FEN with stale castling rights); rm?.rookFrom!==rm.rookTo still dereferenced rm.rookTo and threw TypeError.
+    if(rm){ // v1.2.3 round-46 (PR53 CR#5): guard rm itself — chess960CastlingRookMove returns null when no rook exists on that side (setup-mode edits / imported FEN with stale castling rights).
+      // v1.2.4 round-152 (R17): always record rook coords for undo.castlingRook, even when
+      //   rookFrom===rookTo (zero-distance castling where the rook doesn't move). Without
+      //   this, unmakeMv sees no castlingRook and enters the general restore path, which
+      //   overwrites the king's square with itself then nulls it — deleting the king.
       _rookFrom=rm.rookFrom;_rookTo=rm.rookTo;
       _savedRook=s.board[rm.row][rm.rookFrom];
     }
@@ -2519,11 +3031,20 @@ if(!_cs && capPiece && capPiece.type==='rook' && typeof findCastlingRooks==='fun
   }
 }
 // Capture undo info
+// F-01 (v1.2.4 round-112): oldEpKey is the en-passant component of the
+// PRE-move repetition hash. It MUST be evaluated here, before the board is
+// mutated below -- once the capturing pawn has left its square (or the
+// captured pawn has been removed) the trial would see the wrong board and
+// return the wrong key.
+// v1.2.4 round-152 (P05): skip expensive _repetitionEpKey for trial moves;
+//   trial hashes are unconditionally discarded by unmakeMv (line 3088).
+const oldEpKey=trial?null:_repetitionEpKey(s);
 const undo={
 from:{r:from.row,c:from.col},to:{r:to.row,c:to.col},
 piece:{type:piece.type,color:piece.color},
 capPiece:capPiece?{type:capPiece.type,color:capPiece.color}:null,
 epCaptured:null,castlingRook:null,
+oldEpKey:oldEpKey,
 oldWk:s.wk?{r:s.wk.row,c:s.wk.col}:null,
 oldBk:s.bk?{r:s.bk.row,c:s.bk.col}:null,
 oldCastling:{...s.castlingRights},
@@ -2563,7 +3084,9 @@ s.board[cr][to.col]=null;
 // 3. Castling: move rook (v1.0.6 FIX: use _savedRook saved before king move)
 if(_cs&&_savedRook&&_rookFrom>=0&&_rookTo>=0){
   s.board[from.row][_rookTo]=_savedRook;
-  if(_rookFrom!==to.col){
+  // v1.2.4 round-152 (R17): only clear the source square when the rook actually moved.
+  //   When rookFrom===rookTo (zero-distance castling), nulling would delete the rook.
+  if(_rookFrom!==to.col&&_rookFrom!==_rookTo){
     s.board[from.row][_rookFrom]=null;
   }
   // v1.0.7 PHASE 18 Task 3 (critical bug fix): Save the rook PIECE in the undo
@@ -2596,8 +3119,13 @@ if(piece.type==='rook'&&_movingRookSide){
     if(_movingRookSide==='kingside'){s.castlingRights.blackKingside=false;s.castlingRights.blackKingsideRookFile=null;}
     else{s.castlingRights.blackQueenside=false;s.castlingRights.blackQueensideRookFile=null;}
   }
-}else if(piece.type==='rook'&&!_movingRookSide){
-  // Fallback: chess960.js not loaded OR rook not on a castling source square.
+}else if(piece.type==='rook'&&!_movingRookSide&&typeof findCastlingRooks!=='function'){
+  // v1.2.4 round-91 (P0-8): ONLY fall back to a1/h1/a8/h8 when
+  //   findCastlingRooks is unavailable. When chess960.js IS loaded a null
+  //   _movingRookSide means "this rook is not the designated castling rook"
+  //   -- clearing the corner right there made makeMvInPlace disagree with
+  //   makeMv and produced two different Zobrist hashes for one position.
+  // Fallback: chess960.js not loaded.
   // Use standard-chess rook positions as a safe default.
   if(from.row===7&&from.col===0){s.castlingRights.whiteQueenside=false;s.castlingRights.whiteQueensideRookFile=null;}
   if(from.row===7&&from.col===7){s.castlingRights.whiteKingside=false;s.castlingRights.whiteKingsideRookFile=null;}
@@ -2613,7 +3141,9 @@ if(capPiece?.type==='rook'&&_capturedRookSide){
     if(_capturedRookSide==='kingside'){s.castlingRights.blackKingside=false;s.castlingRights.blackKingsideRookFile=null;}
     else{s.castlingRights.blackQueenside=false;s.castlingRights.blackQueensideRookFile=null;}
   }
-}else if(capPiece?.type==='rook'&&!_capturedRookSide){
+}else if(capPiece?.type==='rook'&&!_capturedRookSide&&typeof findCastlingRooks!=='function'){
+  // v1.2.4 round-91 (P0-8): see the rook-move branch above; keep both
+  //   functions on the same "designated rook only" rule.
   // Fallback: standard-chess rook positions.
   if(capPiece.color==='white'){if(to.row===7&&to.col===0){s.castlingRights.whiteQueenside=false;s.castlingRights.whiteQueensideRookFile=null;}if(to.row===7&&to.col===7){s.castlingRights.whiteKingside=false;s.castlingRights.whiteKingsideRookFile=null;}}
   else{if(to.row===0&&to.col===0){s.castlingRights.blackQueenside=false;s.castlingRights.blackQueensideRookFile=null;}if(to.row===0&&to.col===7){s.castlingRights.blackKingside=false;s.castlingRights.blackKingsideRookFile=null;}}
@@ -2628,8 +3158,12 @@ s.halfMoveClock=(piece.type==='pawn'||cap)?0:undo.oldHalfMove+1;
 if(piece.color==='black')s.fullMoveNumber++;
 // 10. Switch turn
 s.currentTurn=OPP_COLOR[s.currentTurn];
-if(s.moveHistory)s.moveHistory.push({from:{row:from.row,col:from.col},to:{row:to.row,col:to.col},piece:{type:piece.type,color:piece.color},promotion:promotion||null});
+if(!trial&&s.moveHistory)s.moveHistory.push({from:{row:from.row,col:from.col},to:{row:to.row,col:to.col},piece:{type:piece.type,color:piece.color},promotion:promotion||null});
 // 11. Incremental hash update
+// v1.2.4 round-152 (P05): trial moves never become real positions — skip the
+//   entire hash computation (including the second _repetitionEpKey call).
+//   unmakeMv unconditionally restores s.hash from undo.oldHash.
+if(!trial){
 let h=undo.oldHash;
 h^=zobrist.pieceTable[from.row*8+from.col][pieceZobristIdx(piece)];
 if(capPiece)h^=zobrist.pieceTable[to.row*8+to.col][pieceZobristIdx(capPiece)];
@@ -2648,24 +3182,41 @@ h^=zobrist.pieceTable[from.row*8+_rookTo][rookIdx];
 // Side to move hash
 h^=zobrist.side;
 // En passant file hash
-if(undo.oldEnPassant)h^=zobrist.enPassant[undo.oldEnPassant.r===2?undo.oldEnPassant.c:8+undo.oldEnPassant.c];
-if(s.enPassantTarget)h^=zobrist.enPassant[s.enPassantTarget.row===2?s.enPassantTarget.col:8+s.enPassantTarget.col];
+// F-01 (v1.2.4 round-112): same contract as in makeMv() -- the en-passant
+// component is part of the repetition hash only when the en-passant capture
+// is legal. undo.oldEpKey was evaluated on the PRE-move board (see below);
+// the new key is evaluated on the post-move board.
+if(undo.oldEpKey!==null&&undo.oldEpKey!==undefined)h^=zobrist.enPassant[undo.oldEpKey];
+const _newEpKey=_repetitionEpKey(s);
+if(_newEpKey!==null)h^=zobrist.enPassant[_newEpKey];
 // Castling rights hash
 if(undo.oldCastling.whiteKingside&&!s.castlingRights.whiteKingside)h^=zobrist.castling[0];
 if(undo.oldCastling.whiteQueenside&&!s.castlingRights.whiteQueenside)h^=zobrist.castling[1];
 if(undo.oldCastling.blackKingside&&!s.castlingRights.blackKingside)h^=zobrist.castling[2];
 if(undo.oldCastling.blackQueenside&&!s.castlingRights.blackQueenside)h^=zobrist.castling[3];
 s.hash=(h>>>0);
+}
 // 12. Incremental posCount
-s.posCount.set(s.hash,(s.posCount.get(s.hash)||0)+1);
+// v1.2.4 round-125: a TRIAL move (a king-safety probe inside the move generator) never
+//   becomes a real position — skipping the key scan and the count update here, and the
+//   matching undo work in unmakeMv(), removes two full board scans per candidate.
+if(!trial){
+s.posKey=_positionKey(s);
+s.posCount.set(s.posKey,(s.posCount.get(s.posKey)||0)+1);
+}
 return undo;
 }
 
-function unmakeMv(s,undo){
+function unmakeMv(s,undo,trial){
 if(!undo)return;
 // 1. Decrement posCount for current hash
-const curCount=s.posCount.get(s.hash)||1;
-if(curCount<=1)s.posCount.delete(s.hash);else s.posCount.set(s.hash,curCount-1);
+// v1.2.4 round-125: paired with makeMvInPlace's trial mode — nothing was counted, so
+//   nothing is decremented and posKey stays the pre-move key.
+if(!trial){
+const _curKey=s.posKey||_positionKey(s);
+const curCount=s.posCount.get(_curKey)||1;
+if(curCount<=1)s.posCount.delete(_curKey);else s.posCount.set(_curKey,curCount-1);
+}
 // 2. Restore board
 const f=undo.from,t=undo.to;
 // v1.0.7 PHASE 17 FIX: Detect the "king already on target" castling case
@@ -2724,6 +3275,11 @@ s.fullMoveNumber=undo.oldFullMove;
 s.hash=undo.oldHash;
 if(s.moveHistory&&undo.oldMoveHistoryLength!==undefined)s.moveHistory.length=undo.oldMoveHistoryLength;
 s.currentTurn=undo.isBlackMove?'black':'white';
+// v1.2.4 round-124 (B7/N03): recompute LAST — every restored field (turn above
+//   all) must be back before the position identity is derived, otherwise a
+//   state that just went through a make/unmake pair keeps a stale key.
+// v1.2.4 round-125: a trial pair never touched posKey, so it is already correct.
+if(!trial)s.posKey=_positionKey(s);
 }
 
 // gameStatus: checks all game-ending conditions per FIDE Laws of Chess (2023)
@@ -2741,17 +3297,44 @@ if(!hasLegalMoves(s)){
   return inCheck(s.board,s.currentTurn,k)?'checkmate':'draw_stalemate';
 }
 // Step 2: Draw conditions (only relevant when there ARE legal moves)
+// v1.2.4 round-86 (P0-40): FIDE 5.2.2 — a dead position ends the game
+//   IMMEDIATELY, so it must be tested BEFORE the move-counter rules.
+//   Previously isDeadPosition() was tested last, so a K-vs-K position reached
+//   at halfMoveClock>=100 was reported as draw_50move and the exported PGN
+//   carried "[Termination \"50-move rule\"]" instead of "Dead position".
+if(isDeadPosition(s))return'draw_insufficient';
 // FIDE 9.6.2: 75-move rule — mandatory auto-draw
 if(s.halfMoveClock>=150)return'draw_75move';
 // FIDE 9.6.1: Fivefold repetition — mandatory auto-draw
-const repCount=(s.posCount.get(s.hash)||0);
+// v1.2.4 round-124 (B7/N03): a restored snapshot whose history could not be
+//   replayed carries repetitionUnknown — no repetition claim and no automatic
+//   fivefold draw may be invented from an unverified count.
+const _pk=s.posKey||_positionKey(s);
+const repCount=s.repetitionUnknown?0:(s.posCount.get(_pk)||0);
 if(repCount>=5)return'draw_5fold';
-// FIDE 9.3: 50-move rule — claimable (auto in app)
-if(s.halfMoveClock>=100)return'draw_50move';
-// FIDE 9.2: Threefold repetition — claimable (auto in app)
-if(repCount>=3)return'draw_repetition';
-// FIDE 5.2.2: Dead position — no possible checkmate by any series of legal moves
-if(isDeadPosition(s))return'draw_insufficient';
+// v1.2.4 round-86 (P0-39): FIDE 9.2 / 9.3 are CLAIMABLE, not automatic.
+//   The game must not end on its own; the player is asked and may accept the
+//   draw or continue. _applyGameOver() (ui.js) intercepts these two keys and
+//   raises the claim prompt instead of terminating the game.
+//   _drawClaimDeclinedHash records the position the player already declined, so
+//   the prompt is not raised again for the same position.
+// v1.2.4 round-136: an accepted claim ended the game on this position — report the terminal
+//   status, not the claimable one (the review's last step was analysed as an ordinary position).
+if(_acceptedDrawClaim&&_acceptedDrawClaim.key===String(_pk)){
+  // v1.2.4 round-137b: an EARLIER occurrence of the same position (different count) must stay
+  //   analysable — only the occurrence that ended the game reports the accepted result. An
+  //   unknown count on either side falls back to the position key alone.
+  const _acCount=_acceptedDrawClaim.count;
+  const _sCount=(s.posCount&&typeof s.posCount.get==='function')?(s.posCount.get(_pk)||0):null;
+  // v1.2.4 round-149: an earlier step with the same key+count must stay analysable. A
+  //   state without reviewStep (live play) or a claim without a recorded step (a legacy
+  //   snapshot) keeps the previous key+count behaviour.
+  const _acStep=_acceptedDrawClaim.step;
+  const _stepOk=(_acStep==null||s.reviewStep==null||s.reviewStep===_acStep);
+  if((_acCount===null||_sCount===null||_acCount===_sCount)&&_stepOk)return _acceptedDrawClaim.status;
+}
+if(s.halfMoveClock>=100&&!_isDrawClaimDeclined(_pk,'claim_50move'))return'claim_50move';
+if(repCount>=3&&!_isDrawClaimDeclined(_pk,'claim_repetition'))return'claim_repetition';
 // Position has legal moves and no draw condition: check or ongoing
 const k=s.currentTurn==='white'?s.wk:s.bk;return inCheck(s.board,s.currentTurn,k)?'check':'ongoing'}
 
@@ -2910,15 +3493,9 @@ function _bishopParityIsUniform(bishopParity){
 //   Both call sites use _POV_LABEL_KEYS.player[evalBucket(ev)] or
 //   _POV_LABEL_KEYS.white[evalBucket(ev)] to look up their respective i18n keys.
 function evalBucket(ev){
-  if(ev>600)return 4;
-  if(ev>350)return 3;
-  if(ev>150)return 2;
-  if(ev>50)return 1;
-  if(ev>-50)return 0;
-  if(ev>-150)return -1;
-  if(ev>-350)return -2;
-  if(ev>-600)return -3;
-  return -4;
+  // v1.2.4 round-188: thresholds live in the shared evaluation-report module
+  // so the main page and Statistics page cannot drift apart.
+  return evalBucketForCp(ev);
 }
 // Player-POV i18n keys (used by ui.js posDesc).
 const _POV_LABEL_KEYS_PLAYER={
@@ -2942,12 +3519,14 @@ function isDeadPosition(s){
 // or a pawn present which can always promote).
 // Piece counters by color + type. We only need to know:
 //   - total piece count (must be ≤ 4 for any dead position)
-//   - per-side non-king piece counts + types
+//   - per-side non-king piece counts + types (knight only; pawn/rook/queen are
+//     early-exit, bishop is tracked via separate wBishopCount/bBishopCount)
 //   - bishop square-color parity (for same-color bishop checks)
 let total=0;
-// Per-side: [pawn, knight, bishop, rook, queen, king] counts (index by type)
-const wCount={pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0};
-const bCount={pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0};
+// v1.2.4 round-152 (D16): removed dead bishop/queen/rook/pawn fields — they
+//   were never incremented or read, and contradicted the comment above.
+const wCount={knight:0,king:0};
+const bCount={knight:0,king:0};
 let wBishopParity=-1,bBishopParity=-1; // -1 = no bishop seen yet
 let wBishopCount=0,bBishopCount=0;
 const b=s.board;
@@ -2986,19 +3565,14 @@ if(total===2)return true;
 // K+minor vs K (either side has only K, other has K + at most one minor)
 if(wMinor===0&&bMinor<=1)return true;
 if(bMinor===0&&wMinor<=1)return true;
-// K+B vs K+B (both sides have exactly 1 bishop, same square color)
-if(wMinor===1&&bMinor===1&&wBishopCount===1&&bBishopCount===1
-   &&wBishopParity>=0&&bBishopParity>=0&&wBishopParity===bBishopParity)return true;
-// K+B+B(same color) vs K — any number of same-color bishops cannot force checkmate.
-// v1.0.8 PHASE 30: was wBishopCount===2 (exactly 2), now >=2 (2 or more, e.g. 3
-//   bishops via promotion — all same color, still no checkmate possible). The
-//   wBishopParity>=0 check already ensures ALL bishops are the same color.
-// v1.0.8 PHASE 33: added wCount.knight===0 guard. K+N+B+B(same color) vs K is
-//   NOT a dead position — the knight attacks both square colors, so combined
-//   with same-color bishops checkmate IS possible. The old code (===2 and >=2)
-//   both missed this edge case.
-if(bMinor===0&&wBishopCount>=2&&wBishopParity>=0&&wCount.knight===0)return true;
-if(wMinor===0&&bBishopCount>=2&&bBishopParity>=0&&bCount.knight===0)return true;
+// Kings and bishops only, EVERY bishop on the same square color — no side can mate,
+//   whatever the counts. This replaces the former 1v1 / 2v0 / 2v1 (F05) cases, which
+//   left e.g. K+BBB vs K+B claimable (round-153 O13). A knight (it attacks both
+//   colors) or mixed-color bishops keep mate possible, so they fall through.
+//   Pawns/rooks/queens already returned false in the scan above.
+if(wCount.knight===0&&bCount.knight===0
+   &&(wBishopCount===0||wBishopParity>=0)&&(bBishopCount===0||bBishopParity>=0)
+   &&(wBishopCount===0||bBishopCount===0||wBishopParity===bBishopParity))return true;
 return false;
 }
 // PGN-standard SAN notation with proper disambiguation (DroidFish TextIO.moveToString algorithm)
@@ -3033,7 +3607,7 @@ let numSameTarget=0,numSameFile=0,numSameRow=0;
 //   syntaxes for the same logic. Centralizing eliminates the divergence
 //   risk (if s.wk/s.bk ever diverge from s['wk']/s['bk'] due to a future
 //   refactor, the two syntaxes could disagree).
-for(let r=0;r<8;r++)for(let c=0;c<8;c++){if(r===from.row&&c===from.col){continue;}const p=s.board[r][c];if(p?.type===piece.type&&p.color===piece.color){const pm=pseudoMoves(s,{row:r,col:c});if(pm.some(m=>m.row===to.row&&m.col===to.col)){const mv2={from:{row:r,col:c},to:{row:to.row,col:to.col},piece:p,promotion:undefined};const undo=makeMvInPlace(s,mv2);if(undo){const kPos=_kingPosAfterMove(s,p,to);if(kPos&&!inCheck(s.board,p.color,kPos)){numSameTarget++;if(c===from.col){numSameFile++;}if(r===from.row)numSameRow++;}unmakeMv(s,undo);}}}}
+for(let r=0;r<8;r++)for(let c=0;c<8;c++){if(r===from.row&&c===from.col){continue;}const p=s.board[r][c];if(p?.type===piece.type&&p.color===piece.color){const pm=pseudoMoves(s,{row:r,col:c});if(pm.some(m=>m.row===to.row&&m.col===to.col)){const mv2={from:{row:r,col:c},to:{row:to.row,col:to.col},piece:p,promotion:undefined};const undo=makeMvInPlace(s,mv2,true);if(undo){const kPos=_kingPosAfterMove(s,p,to);if(kPos&&!inCheck(s.board,p.color,kPos)){numSameTarget++;if(c===from.col){numSameFile++;}if(r===from.row)numSameRow++;}unmakeMv(s,undo,true);}}}}
 // PGN standard disambiguation: file first, then rank, then both
 if(numSameTarget>0){if(numSameFile===0)n+=String.fromCodePoint(97+from.col);else if(numSameRow===0)n+=(8-from.row);else n+=String.fromCodePoint(97+from.col)+(8-from.row)}
 }
@@ -3085,8 +3659,10 @@ for(let r=0;r<8;r++){for(let c=0;c<8;c++){const p=b[r][c];if(p){const atks=attac
 
 // ===================== CHESS AI =====================
 
-// Synced with Java ELO_MAP in StockfishNative.java
-const ELO_MATCH=[0,800,1350,1700,2000,2200,2350];
+// Synced with Java ELO_MAP in EngineConfigHelper.java.
+// v1.2.4 round-129: levels 1-6 span Stockfish's declared UCI_Elo range (1320..3190)
+//   evenly — level 1 = the minimum, level 6 = the maximum, step = (3190-1320)/5 = 374.
+const ELO_MATCH=[0,1320,1694,2068,2442,2816,3190];
 function getAI_LEVELS(){return[
 {id:1,name:T('level_1'),desc:T('level_1')},
 {id:2,name:T('level_2'),desc:T('level_2')},
@@ -3106,12 +3682,27 @@ function getAI_LEVELS(){return[
  * When displaying ⚙️, aiLevel still holds the last explicitly selected level (1-7)
  * for engineGo() — ⚙️ is purely a display indicator, not an operational level.
  */
+// v1.2.4 round-148: setDifficultyLevel() writes aiLevel at once, but getEffectiveAILevel()
+//   reads engineSettingsData, which only follows in the onGameDifficultyChanged() callback.
+//   A dispatch that wins that race would send the PREVIOUS level (Java then re-applies that
+//   Elo, and the endgame entry reads it too). This holds the unconfirmed selection until the
+//   callback arrives; null means "nothing pending", so custom Elo keeps its current meaning.
+let _pendingDifficultyLevel=null;
+function setPendingDifficultyLevel(v){_pendingDifficultyLevel=(Number.isInteger(v))?v:null;}
+function getDispatchAILevel(){
+  if(_pendingDifficultyLevel!==null)return _pendingDifficultyLevel;
+  return (typeof getEffectiveAILevel==='function')?getEffectiveAILevel():aiLevel;
+}
 function getEffectiveAILevel(){
-  if(!engineSettingsData)return aiLevel;
+  // v1.2.4 round-164: prefer a cached, last-verified strength pair when a settings-panel
+  //   reopen failed to read native settings (engineSettingsData is null for the panel's
+  //   loading state, but the known native strength must still drive dispatch).
+  const _st=(typeof _getStrengthSettings==='function')?_getStrengthSettings():engineSettingsData;
+  if(!_st)return aiLevel;
   // Level 7: UCI_LimitStrength explicitly disabled
-  if(engineSettingsData.limitStrength===false)return 7;
+  if(_st.limitStrength===false)return 7;
   // Levels 1-6: find matching preset Elo (undefined limitStrength treated as ON)
-  const e=engineSettingsData.elo||0;
+  const e=_st.elo||0;
   for(var i=1;i<=6;i++){
     if(e===ELO_MATCH[i])return i;
   }
@@ -3152,6 +3743,33 @@ function pieceZobristIdx(p){
   if(typeIdx===undefined) return 0;
   return typeIdx*2+(p.color==='white'?0:1);
 }
+// v1.2.4 round-124 (B7/N03): FIDE 9.2.2 / Appendix C "same position" identity.
+//   The 32-bit Zobrist hash stays for incremental updates and UI caches, but the
+//   repetition counter must not rest on an unchecked hash: a collision would
+//   merge two different positions and invent a draw. This key is the canonical
+//   position — pieces, side to move, castling rights BOUND TO THE SPECIFIC ROOK
+//   (Chess960) and the en-passant square ONLY when the capture is legal
+//   (_repetitionEpKey stays the single source of truth). Fixed width and no
+//   separator: the declined-claim memory splits its records on '|'.
+const _KEY_PIECE={pawn:'p',knight:'n',bishop:'b',rook:'r',queen:'q',king:'k'};
+function _positionKey(s){
+  let k=s.currentTurn==='black'?'b':'w';
+  for(let r=0;r<8;r++){
+    const row=(s.board&&s.board[r])||null;
+    for(let c=0;c<8;c++){
+      const p=row&&row[c];
+      k+=p?((_KEY_PIECE[p.type]||'?')+(p.color==='white'?'W':'B')):'..';
+    }
+  }
+  const cr=s.castlingRights||{};
+  const slot=function(on,letter,file){return on?letter+(typeof file==='number'?String(file):'-'):'--';};
+  k+=slot(cr.whiteKingside,'K',cr.whiteKingsideRookFile);
+  k+=slot(cr.whiteQueenside,'Q',cr.whiteQueensideRookFile);
+  k+=slot(cr.blackKingside,'k',cr.blackKingsideRookFile);
+  k+=slot(cr.blackQueenside,'q',cr.blackQueensideRookFile);
+  k+=_repetitionEpKey(s)===null?'--':(String(s.enPassantTarget.row)+String(s.enPassantTarget.col));
+  return k;
+}
 function computeHash(s){
   let h=0;
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){const p=s.board[r][c];if(p)h^=zobrist.pieceTable[r*8+c][pieceZobristIdx(p)];}
@@ -3160,12 +3778,15 @@ function computeHash(s){
   if(s.castlingRights.whiteQueenside)h^=zobrist.castling[1];
   if(s.castlingRights.blackKingside)h^=zobrist.castling[2];
   if(s.castlingRights.blackQueenside)h^=zobrist.castling[3];
-  if(s.enPassantTarget)h^=zobrist.enPassant[s.enPassantTarget.row===2?s.enPassantTarget.col:8+s.enPassantTarget.col];
+  // F-01 (v1.2.4 round-112): the en-passant component is included only when
+  // the en-passant capture is legal -- see _repetitionEpKey().
+  const _epKey=_repetitionEpKey(s);
+  if(_epKey!==null)h^=zobrist.enPassant[_epKey];
   return (h>>>0);
 }
 // Hash synchronization: recomputes Zobrist hash from scratch
 // Used as fallback when incremental updates may be unreliable
-function syncHash(s){s.hash=computeHash(s)}
+function syncHash(s){s.hash=computeHash(s);s.posKey=_positionKey(s)}
 
 // v1.0.7: recomputeCastlingRights REMOVED — castling rights now owned by 🔁
 // marker validation (_validateSetupCastleMarks). initState/initChess960State
@@ -3196,12 +3817,39 @@ syncHash(s);
 // NOTE: All position evaluation comes exclusively from Stockfish18. No JS-side eval code.
 
 
+// v1.2.4 round-105 (T-01): a tablebase probe is ASYNC and NOTHING cancels it.
+//   _invalidateAiRequest() only bumps _aiMoveRequestId and clears the ack
+//   watchdog (game-logic.js:3517-3532); it does NOT abort an in-flight
+//   probeTablebase(). CodeRabbit PR#68 Major: after a FAILED PGN import the
+//   rollback re-dispatches doAIMove() (tablebase.js:2275-2287) while the
+//   pre-import probe is still waiting. When that probe landed it fell through
+//   to _requestStockfishMove(), which does NOT check the side to move -- with
+//   the ECO book enabled it could play an opening move FOR THE PLAYER.
+//   Guard shape mirrors doAIMove() own early returns (:3620-3624).
+//   A stale callback returns WITHOUT touching isAIThinking / _aiBarInfo:
+//   those already belong to the dispatch that superseded this probe, and
+//   clobbering them would strand the live request (round-104 state-machine
+//   liveness rule).
+function _tbProbeStillCurrent(requestId){
+  if(requestId!==_aiMoveRequestId)return false;
+  if(gameOver||reviewMode||setupMode||!isAIThinking)return false;
+  if(gameState.currentTurn===playerColor)return false;
+  if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return false;
+  return true;
+}
+
 function _requestStockfishMove(){
 // Try ECO book move first for instant opening play (only if player enabled it)
-if(useBookMoves){
+// v1.2.4 round-100 (T-26): the gate is the SINGLE source of truth
+//   (ui.js isEcoBookAllowed()) — the player's opt-in AND the per-game ECO
+//   gate. Reading only `useBookMoves` here is exactly what let the AI
+//   play a standard opening continuation after a FEN import or a
+//   setup-mode commit (_ecoEnabled=false in those paths).
+if((typeof isEcoBookAllowed==='function')?isEcoBookAllowed():useBookMoves){
 try{
 const bookMove=queryECOBookMove(gameState);
-if(bookMove){
+// round-97 (BUG-01): an invalid book move must NOT short-circuit the engine.
+if(bookMove&&_bookMoveIsLegal(gameState,bookMove)){
   // v1.0.4 Rev32 FIX (CRITICAL): "Engine sometimes unresponsive" bug.
   // When the ECO book provides a move, the engine is NOT called, so onBestMove
   // never fires. The doAIMove() caller increments _aiRetryCount on EVERY call
@@ -3213,10 +3861,14 @@ if(bookMove){
   // Fix: reset _aiRetryCount=0 on a successful book move (the "request" was
   // satisfied, just by the book instead of the engine). Also clear the safety
   // timer (already done) so it doesn't fire a spurious retry.
-  isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
-  if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
-  executeMove(bookMove.from,bookMove.to,bookMove.promotion);
-  return;
+  // v1.2.4 round-181 (A2): only settle when executeMove actually accepted the
+  //   book move; a rejected move falls through to the engine search.
+  if(executeMove(bookMove.from,bookMove.to,bookMove.promotion)!==false){
+    isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
+    if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+    return;
+  }
+  console.warn('ECO book move rejected by executeMove; falling back to engine');
 }
 }catch(e){console.error('ECO book move lookup error:',e);}
 }
@@ -3230,21 +3882,60 @@ const fen=(typeof _sanitizeFenForEngine==='function')?_sanitizeFenForEngine(gene
 //   execution. Captured once, before any dispatch below, so every bridge
 //   call from THIS dispatch names the same request doAIMove armed.
 const _goRequestId=_aiMoveRequestId;
+// v1.2.4 round-127: dispatch by the EFFECTIVE level — it is derived from the strength pair
+//   the engine actually holds. `aiLevel` is only the last explicitly selected preset, so
+//   a manually set Elo (3500 → ⚙️) was overwritten by the next dispatch with
+//   ELO_MAP[aiLevel] (level 4 → 2442). Level 8 keeps the stored pair (Java side).
+// v1.2.4 round-162 (D): before the first dispatch, try to hydrate the persisted
+// strength once more (30 s backoff on failure). While unknown, dispatch level 8 =
+// "re-send the stored (limitStrength, elo) unchanged" — never level 4.
+try{if(typeof _isStrengthKnown==='function'&&!_isStrengthKnown()&&typeof _hydrateStrengthFromNative==='function')_hydrateStrengthFromNative();}catch(e){}
+const _dispatchLevel=(typeof _isStrengthKnown==='function'&&!_isStrengthKnown())?8:getDispatchAILevel();
+// v1.2.4 round-100 (T-29): arm the bounded ack watchdog for this dispatch.
+//   Java may skip the onEngineGoStarted ack (compensateRacedStop abandons
+//   a queued go) — the watchdog then treats the request as cancelled
+//   instead of letting the AI hang for the full 360s safety timer.
+_armGoAckWatchdog(_goRequestId);
 // v1.0.4 LATEST: if the game is timed, use engineGoTimed() so Stockfish 19
 // manages its own time allocation via UCI wtime/btime/winc/binc parameters.
 // This is the correct way to play timed games — the engine will think longer
 // in critical positions and shorter in simple ones, just like a human.
 if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='function'){
-  const wMs=Math.round(gameClocks.white.remainingSec*1000);
-  const bMs=Math.round(gameClocks.black.remainingSec*1000);
+  // v1.2.4 round-86 (P0-12): send the LIVE clock, not the committed one.
+  //   remainingSec is committed only on a move (ui-gameflow.js recordMoveEnd),
+  //   so it froze at the previous position's value — the engine was told the
+  //   player had more time than they actually had, and lost on time in
+  //   exactly the positions where it had thought longest.
+  //   Precedence matches ai-bridge.js:2983-2984 and ui-gameflow.js:528-529:
+  //   live (displayRemainingSec) first, committed (remainingSec) as fallback.
+  // v1.2.4 round-124 (B9-10): displayRemainingSec is the LAST 200 ms tick's reading, so
+  //   a dispatch 150 ms after a tick handed the engine time it does not have. Read the
+  //   clock ONCE here with the same formula _snapshotClocks() uses (elapsed minus the
+  //   delay allowance still left this turn); the side NOT to move keeps its committed
+  //   balance.
+  const _dispatchNow=(typeof _monoNow==='function')?_monoNow():null;
+  const _clockFrozen=(typeof window!=='undefined'&&window._clockPauseStart!=null)||!!gameOver;
+  const _liveRem=function(c){
+    if(!c||_dispatchNow==null||_clockFrozen||typeof c.lastMoveTimestamp!=='number'||typeof c.remainingSec!=='number'){
+      return (c&&c.displayRemainingSec!=null)?c.displayRemainingSec:(c?c.remainingSec:0);
+    }
+    const _el=Math.max(0,(_dispatchNow-c.lastMoveTimestamp)/1000);
+    const _allow=(typeof _clockDelayAllowance==='function')?_clockDelayAllowance():0;
+    return Math.max(0,c.remainingSec-Math.max(0,_el-_allow));
+  };
+  const _wRem=(gameState.currentTurn==='white')?_liveRem(gameClocks.white):gameClocks.white.remainingSec;
+  const _bRem=(gameState.currentTurn==='black')?_liveRem(gameClocks.black):gameClocks.black.remainingSec;
+  const wMs=Math.round(_wRem*1000);
+  const bMs=Math.round(_bRem*1000);
   const wincMs=(gameClocks.type==='fischer')?Math.round((gameClocks.incrementSec||0)*1000):0;
   const bincMs=(gameClocks.type==='fischer')?Math.round((gameClocks.incrementSec||0)*1000):0;
+  const _needNewBeforeTimed=_needNewGameForEngine;
   try{
-    if(_needNewGameForEngine){
+    if(_needNewBeforeTimed){
       _needNewGameForEngine=false;
-      AndroidBridge.engineGoTimed(fen,aiLevel,true,wMs,bMs,wincMs,bincMs,_goRequestId);
+      AndroidBridge.engineGoTimed(fen,_dispatchLevel,true,wMs,bMs,wincMs,bincMs,_goRequestId);
     }else{
-      AndroidBridge.engineGoTimed(fen,aiLevel,false,wMs,bMs,wincMs,bincMs,_goRequestId);
+      AndroidBridge.engineGoTimed(fen,_dispatchLevel,false,wMs,bMs,wincMs,bincMs,_goRequestId);
     }
   }catch(e){
     console.error('engineGoTimed error:',e);
@@ -3255,22 +3946,40 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
     //   hung (isAIThinking stayed true with no retry) when even the fallback
     //   dispatch threw. Now: report, reset thinking state, retry via doAIMove
     //   (max 3), then surface ai_timeout.
-    if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(error){
+    if(_needNewBeforeTimed){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,_dispatchLevel,_goRequestId);}catch(error){
       console.error('engineGoNewGame fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
+      // v1.2.4 round-104 (T-03): EVERY dispatch branch threw, so the engine never
+      //   received the search command — the ack can never arrive. The watchdog
+      //   armed for this request must be cleared, otherwise it still matches the
+      //   current generation (doAIMove() returns at its cap BEFORE bumping
+      //   _aiMoveRequestId) and fires 30 s later: it would zero _aiRetryCount and
+      //   dispatch again although the UI already showed the timeout toast.
+      //   A SUCCESSFUL fallback dispatch keeps the watchdog on purpose (round-48
+      //   BUG-8) — only the all-failed path disarms it.
+      _clearGoAckWatchdog();
       // v1.2.3 round-55 (PR56 CR follow-up): NO catch-side _aiRetryCount++ —
       //   doAIMove() is the single counter owner (see the engineGo fallback
       //   branch below). Just reschedule; doAIMove's own cap decides give-up.
       setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);
     }}
-    else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(error){
+    else{try{AndroidBridge.engineGo(fen,_dispatchLevel,_goRequestId);}catch(error){
       // v1.2.3 round-46 (PR53 CR#6): mirror the engineGoNewGame branch —
       //   both fallbacks failing means the engine never received the search
       //   command; silence left the user staring at a hung AI with no toast.
       console.error('engineGo fallback failed:',error);
       showToast(T('engine_unavailable_hint'));
       isAIThinking=false;_aiBarInfo='';
+      // v1.2.4 round-104 (T-03): EVERY dispatch branch threw, so the engine never
+      //   received the search command — the ack can never arrive. The watchdog
+      //   armed for this request must be cleared, otherwise it still matches the
+      //   current generation (doAIMove() returns at its cap BEFORE bumping
+      //   _aiMoveRequestId) and fires 30 s later: it would zero _aiRetryCount and
+      //   dispatch again although the UI already showed the timeout toast.
+      //   A SUCCESSFUL fallback dispatch keeps the watchdog on purpose (round-48
+      //   BUG-8) — only the all-failed path disarms it.
+      _clearGoAckWatchdog();
       // v1.2.3 round-55 (PR56 CR follow-up): single-counter contract.
       //   doAIMove() increments _aiRetryCount on entry and gives up
       //   (ai_timeout + reset) at >=3; a successful dispatch is zeroed via
@@ -3299,8 +4008,8 @@ if(gameClocks !== undefined&&gameClocks&&typeof AndroidBridge.engineGoTimed==='f
 //   retry disarms the safety timer's guard and strands the game on the AI's
 //   turn. Same retry contract as the timed branches (round-55: no catch-side
 //   increment — doAIMove() owns the counter and the ai_timeout give-up).
-if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
-else{try{AndroidBridge.engineGo(fen,aiLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+if(_needNewGameForEngine){_needNewGameForEngine=false;try{AndroidBridge.engineGoNewGame(fen,_dispatchLevel,_goRequestId);}catch(e){console.error('engineGoNewGame error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
+else{try{AndroidBridge.engineGo(fen,_dispatchLevel,_goRequestId);}catch(e){console.error('engineGo error:',e);showToast(T('engine_unavailable_hint'));isAIThinking=false;_aiBarInfo='';_clearGoAckWatchdog();setTimeout(()=>{if(!gameOver&&gameState.currentTurn!==playerColor)doAIMove();},500);}return;}
 }
 console.warn('_requestStockfishMove: engine not available, _engineReady=',_engineReady);
 showToast(T('engine_unavailable_hint'));
@@ -3318,6 +4027,16 @@ let _aiSafetyTimerId=null;
 //   ASSIGNMENTS in this file as implicit globals (S2703) — those are old,
 //   untouched lines and stay unflagged; reads are never flagged.
 let _aiRetryCount=0;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setAiRetryCount(v){_aiRetryCount=v;}
+function setAiSafetyTimerId(v){_aiSafetyTimerId=v;}
 let _aiMoveRequestId=0;
 let _currentAiRequestId=0;
 // v1.2.4 round-84 (R77 BUG-01/P0) + round-85 (PR #64 Major): request-identity
@@ -3357,9 +4076,94 @@ let _currentAiRequestId=0;
 //   posts onEngineGoStarted(<id>) after the drain) and JS re-syncs ONLY
 //   when the ack's id is STILL the current request — a superseded task's
 //   ack is ignored and its late bestmove fails the guard.
-function _invalidateAiRequest(reason){
-  _aiMoveRequestId++;
-  console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
+function _invalidateAiRequest(reason,keepBudget){
+_aiMoveRequestId++;
+// v1.2.4 round-100 (T-29): the request is void — the ack watchdog for it
+//   must not fire any more.
+_clearGoAckWatchdog();
+// v1.2.4 round-103 (T-12): the retry budget belongs to ONE request chain.
+//   Without this reset a chain that already burned a retry (undo / redo /
+//   enter-review / game-reset / engine restart all land here) handed its
+//   leftover count to the NEXT chain, which then gave up after fewer retries
+//   than _GO_ACK_MAX_RETRIES — or on its very first timeout.
+//   The watchdog's OWN retry path is unaffected: it re-dispatches through
+//   doAIMove(), which bumps _aiMoveRequestId directly and never calls this
+//   function, so a single chain still stops after _GO_ACK_MAX_RETRIES.
+// v1.2.4 round-134: a go-WRITE failure re-dispatches the SAME turn, so it must keep the
+//   budget — zeroing it here made the two-retry cap read 0 on every failure (unbounded
+//   re-dispatch). Every other caller starts a new chain and still resets.
+if(!keepBudget)_goAckRetryCount=0;
+console.warn('[AI] request epoch invalidated ('+(reason||'unspecified')+') — in-flight bestmove for the previous position will be discarded');
+}
+// ============================================================================
+// ENGINE "GO" ACK WATCHDOG (v1.2.4 round-100, T-29)
+// ============================================================================
+// Java's engineGoInternal / engineGoTimed post onEngineGoStarted(<id>) after
+// the previous search has been stopped and drained and immediately BEFORE
+// the new "position+go" is sent. JS re-syncs _currentAiRequestId ONLY from
+// that ack — it is the moment the request identity becomes "the search is
+// really running".
+// If the ack never arrives, the identity is never re-synced and the engine's
+// bestmove is discarded by onBestMove's identity guard: the AI then waits for
+// the FULL 360s safety timer, and isAIThinking stays true — which blocks
+// the engine heartbeat's restart path (ui.js), so the app looks dead.
+// The ack can be skipped: StockfishNative.compensateRacedStop() abandons a
+// queued go when a stop raced ahead of it and returns WITHOUT posting the
+// ack.
+//
+// The watchdog is BOUNDED:
+//   - exactly one timer per dispatch (_GO_ACK_TIMEOUT_MS);
+//   - at most _GO_ACK_MAX_RETRIES auto-retries;
+//   - the retry counter is reset ONLY by onEngineGoStarted() (the ack — the
+//     only event that proves the request really started) and by a fresh
+//     dispatch round. The watchdog itself never resets it.
+const _GO_ACK_TIMEOUT_MS=30000;
+const _GO_ACK_MAX_RETRIES=2;
+let _goAckTimerId=null;
+let _goAckRetryCount=0;
+let _goAckRequestId=0;
+function _clearGoAckWatchdog(){
+  if(_goAckTimerId){clearTimeout(_goAckTimerId);_goAckTimerId=null;}
+  _goAckRequestId=0;
+}
+function _armGoAckWatchdog(requestId){
+  _clearGoAckWatchdog();
+  _goAckRequestId=requestId;
+  _goAckTimerId=setTimeout(function(){
+    _goAckTimerId=null;
+    const _rid=_goAckRequestId;
+    _goAckRequestId=0;
+    // A newer request superseded this one — its own watchdog is armed.
+    if(_rid!==_aiMoveRequestId)return;
+if(_goAckRetryCount>=_GO_ACK_MAX_RETRIES){
+// Bounded: give up. The request is treated as CANCELLED — the
+// thinking state is cleared (so the heartbeat is no longer blinded)
+// and the user is told, so a retry stays possible.
+console.error('[AI] engine go ack never arrived (request '+_rid+') — giving up after '+_goAckRetryCount+' retries');
+// v1.2.4 round-103 (T-11): invalidate the epoch, so a LATE onEngineGoStarted
+//   for this cancelled request can no longer re-sync _currentAiRequestId and
+//   let its bestmove through the identity guard — the UI had already told the
+//   user "已取消" while the AI still moved. It also resets the retry budget
+//   (T-12), so the explicit reset that used to sit here is gone.
+_invalidateAiRequest('go-ack-gave-up');
+isAIThinking=false;_aiBarInfo='';
+showToast(T('engine_go_ack_cancelled'));
+render();
+return;
+}
+    _goAckRetryCount++;
+    console.warn('[AI] engine go ack timeout (request '+_rid+') — the request is treated as cancelled; retrying ('+_goAckRetryCount+'/'+_GO_ACK_MAX_RETRIES+')');
+    // The request is treated as CANCELLED: clear the thinking state (a
+    // request that will never produce a bestmove must not keep the
+    // heartbeat blinded) and re-dispatch the move.
+    isAIThinking=false;_aiBarInfo='';
+    _aiRetryCount=0;   // the ack watchdog owns the retry budget from here
+    showToast(T('engine_go_ack_retry'));
+    // v1.2.4 round-133: a same-turn re-dispatch must NOT reset the shared retry budget.
+    _goAckRetrying=true;
+    try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
+    finally{_goAckRetrying=false;}
+  },_GO_ACK_TIMEOUT_MS);
 }
 // v1.2.4 round-85 (PR #64 Major) + round-85 review-2 (PR #64 Major): ack
 //   from Java (StockfishNative engineGoInternal/engineGoTimed) posted after
@@ -3373,18 +4177,81 @@ function _invalidateAiRequest(reason){
 function onEngineGoStarted(requestId){
   if(requestId===_aiMoveRequestId){
     _currentAiRequestId=requestId;
+    // v1.2.4 round-100 (T-29): the ack arrived — the request really
+    //   started, so the watchdog is no longer needed and the retry budget
+    //   is restored. The ack is the ONLY event that resets the counter.
+    _clearGoAckWatchdog();
+    _goAckRetryCount=0;
   }
+}
+// v1.2.4 round-124 (B10-11): the `go` write failed — recover ONLY the request that
+//   is still current (a superseded request is already owned by its successor) instead
+//   of leaving the page waiting for the 360 s safety timer.
+// v1.2.4 round-125: bounded recovery for the CURRENT AI turn. The write failed, not
+//   the search, so the turn is re-dispatched while the engine is up; a dead engine is
+//   picked up by onEngineReady()'s own dispatch. A turn that a new game, an undo or a
+//   finished game already replaced is NOT retried (the guards below).
+// v1.2.4 round-132: the ack-timeout and the go-write-failure paths now share ONE per-turn
+//   budget (_goAckRetryCount / _GO_ACK_MAX_RETRIES) — two independent budgets let a broken
+//   engine consume 2 + 2 dispatches in a single turn.
+let _goWriteRetrying=false;
+// v1.2.4 round-133: the ack-timeout re-dispatch is a same-turn retry too.
+let _goAckRetrying=false;
+function onEngineGoFailed(requestId){
+  if(requestId!==_aiMoveRequestId)return;
+  _clearGoAckWatchdog();
+  // v1.2.4 round-134: this is a SAME-TURN retry — the shared budget must survive the
+  //   invalidation (round-132/133 merged the ack-timeout and write-failure budgets).
+  if(typeof _invalidateAiRequest==='function')_invalidateAiRequest('go-write-failed',true);
+  if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
+  isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;
+  render();
+  // v1.2.4 round-131: the toast must say what actually happens next — "retrying" only when
+  //   this turn WILL be re-dispatched, "cancelled" when it is given up for good.
+  const _turnReplaced=gameOver||reviewMode||setupMode
+    ||(typeof isSetupStartPending==='function'&&isSetupStartPending())
+    ||gameState.currentTurn===playerColor;
+  if(_turnReplaced||_goAckRetryCount>=_GO_ACK_MAX_RETRIES){
+    showToast(T('engine_go_write_failed'));
+    if(!_turnReplaced)console.error('[AI] engine go write kept failing — giving up after '+_goAckRetryCount+' retries');
+    return;
+  }
+  // v1.2.4 round-134: announce a retry and spend one ONLY when this turn really re-dispatches.
+  //   A turn that can only wait for onEngineReady() must not claim it is retrying, and must not
+  //   burn the budget.
+  const _willDispatch=(typeof _engineReady==='undefined'||_engineReady)
+    &&(typeof AndroidBridge==='undefined'||typeof AndroidBridge.isEngineReady!=='function'||AndroidBridge.isEngineReady());
+  if(!_willDispatch){showToast(T('engine_not_ready'));return;}
+  showToast(T('engine_go_write_retrying'));
+  _goAckRetryCount++;
+  _goWriteRetrying=true;
+  try{doAIMove();}catch(e){console.warn('[AI]',e?.message?e.message:e);}
+  finally{_goWriteRetrying=false;}
 }
 function doAIMove(){
 if(gameOver||reviewMode||setupMode||isAIThinking)return;
+// v1.2.4 round-163 (C1-7): a PGN import that exited review with resume deferred keeps
+//   the OLD game paused until it settles. Do not dispatch (or bump retries) meanwhile;
+//   failure rollback clears _reviewExitResumeState before resuming AI.
+if(typeof window!=='undefined'&&window._reviewExitResumeState&&window._reviewExitResumeState===gameState)return;
+// v1.2.4 round-124 (B5-03): a pending setup start must not dispatch an engine
+//   move from ANY entry — onEngineReady()'s delayed callback reaches here too,
+//   and the game only begins after the explicit time-control choice.
+if(typeof isSetupStartPending==='function'&&isSetupStartPending())return;
+// v1.2.4 round-86 (P0-39): while the draw-claim prompt is up the game is
+//   suspended -- the AI must not move until the player accepts or declines.
+if(typeof showDrawClaimPrompt!=='undefined'&&showDrawClaimPrompt)return;
 if(gameState.currentTurn===playerColor)return;
+// v1.2.4 round-126: a fresh AI turn gets a fresh budget (shared with the ack watchdog).
+// v1.2.4 round-133: neither a go-write re-dispatch nor an ack-timeout re-dispatch may reset it.
+if(!_goWriteRetrying&&!_goAckRetrying)_goAckRetryCount=0;
 // Clear any stale safety timer from a previous failed attempt
 if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
 isAIThinking=true;
 // v1.0.8 PHASE 22 supplement: AI-think-start sound (轻微滴声)
 try{if(typeof playSound==='function')playSound('aiThinkStart');}catch(e){console.warn('[GameLogic]',e?.message?e.message:e);}
 hintText='';isHintLoading=false;_hintBarInfo='';_ponderGen++;_ponderBarInfo='';_ponderMoveSAN='';_pendingPonderMoveUCI=null;
-aiThinkInfo=T('thinking');_aiBarInfo=T('thinking');_updateAIThinkDisplay();
+aiThinkInfo='';_aiBarInfo='';_updateAIThinkDisplay();
 // v1.0.8 PHASE 22: Lightweight UI update — avoid full render() which would
 // destroy the piece-move animation overlay. _updateAIThinkDisplay() handles
 // the "思考中..." indicator. Full render is deferred until the animation
@@ -3422,9 +4289,16 @@ _aiSafetyTimerId=_aiSafetyTimer;
 //   Java-side drain would pass the identity guard and execute on the NEW
 //   position.
 _aiMoveRequestId++;
+// v1.2.4 round-124 (B10-01): this queued callback belongs to THIS request only — a
+//   newer doAIMove() (new game, engine restart) bumps the id, and the stale callback
+//   must not dispatch a search into the new game.
+const _queuedRequestId=_aiMoveRequestId;
 setTimeout(()=>{
 // P0 FIX: Validate state freshness — game may have changed during 0ms delay
+if(_queuedRequestId!==_aiMoveRequestId)return;
 if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAIThinking)return;
+// v1.2.4 round-163 (C1-7): same pause guard before the delayed dispatch too.
+if(typeof window!=='undefined'&&window._reviewExitResumeState&&window._reviewExitResumeState===gameState)return;
 // Level 7: probe tablebase for endgame positions (7 pieces or fewer) before Stockfish
 // v1.2.1 round-11 (review fix): restore the typeof guard around pieceCountLE7.
 //   tablebase.js is loaded AFTER game-logic.js in build-chess.py's module
@@ -3437,7 +4311,13 @@ if(gameOver||reviewMode||setupMode||gameState.currentTurn===playerColor||!isAITh
 //   typeof guard degrades gracefully: if tablebase isn't available, we skip
 //   the tablebase probe and fall through to Stockfish (which is always
 //   available once the engine is ready).
-if(aiLevel===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
+// v1.2.4 round-136: the probe must follow the EFFECTIVE level, exactly like the dispatch in
+//   _requestStockfishMove() — a custom Elo (⚙️ / level 8) is not level 7.
+// v1.2.4 round-167 (K26): an unconfirmed strength dispatches level 8 (see _requestStockfishMove),
+//   so it must not fall into the level-7 tablebase probe either; _requestStockfishMove retries the
+//   native read and, if still unknown, keeps the stored strength.
+const _tbStrengthKnown=(typeof _isStrengthKnown==='function')?_isStrengthKnown():true;
+if(_tbStrengthKnown&&getDispatchAILevel()===7&&typeof pieceCountLE7==='function'&&pieceCountLE7(gameState.board)){
 // v1.2.4 round-85 review-3 (SonarCloud S2703, PR #64): bare cross-module
 //   assignment routed through tablebase.js's accessor.
 setTbLoading(true);
@@ -3452,6 +4332,8 @@ const _tbOwnerToken={};setTbLoadingOwner(_tbOwnerToken);
 _aiBarInfo='⏳ '+T('tb_querying');_updateAIThinkDisplay();render();
 // Save board reference BEFORE async call to prevent race condition
 // (gameState may change while tablebase query is in-flight)
+// v1.2.4 round-105 (T-01): capture THIS dispatch request epoch for the probe.
+const _tbRequestId=_aiMoveRequestId;
 const _tbSavedBoard=gameState.board;
 probeTablebase(gameState).then(function(tbData){
 // v1.2.3 round-68 (T5) → round-69: lower the shared loading flag only when
@@ -3459,7 +4341,14 @@ probeTablebase(gameState).then(function(tbData){
 //   query re-armed the flag while this one was in flight (see tablebase.js
 //   for the ownership protocol).
 if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}
-_tbRetryCount=0;
+// v1.2.4 round-105 (T-01): a superseded probe must not act on the CURRENT
+//   game -- neither by executing a stale TB move nor by falling back to
+//   _requestStockfishMove(). See _tbProbeStillCurrent above.
+//   PLACED AFTER the loading-flag release on purpose: a stale probe must
+//   still lower the shared flag it owns, or setTbLoading stays true and the
+//   UI is stuck on the tablebase spinner with no probe left to clear it.
+if(!_tbProbeStillCurrent(_tbRequestId))return;
+setTbRetryCount(0);
 if(tbData){
 const tbMove=bestMoveFromTablebase(tbData);
 if(tbMove){
@@ -3472,10 +4361,20 @@ const coords=uciToCoords(tbMove.uci);
 //   game. On mismatch fall through to the Stockfish path, which recomputes
 //   from the fresh state.
 if(coords&&gameState.board===_tbSavedBoard&&_tbSavedBoard[coords.from.row]&&_tbSavedBoard[coords.from.row][coords.from.col]){
+// v1.2.4 round-181 (A2): only settle when executeMove accepts the move.
+//   A rejection must clear loading/busy state and fall back to Stockfish.
+let _tbApplied=false;
+try{_tbApplied=executeMove(coords.from,coords.to,coords.promotion);}catch(tbExecErr){console.warn('Tablebase executeMove failed:',tbExecErr);_tbApplied=false;}
+if(_tbApplied!==false){
 // v1.0.4 Rev32 FIX: same as ECO book move — reset _aiRetryCount so the
 // safety-counter doesn't accumulate across tablebase-served moves.
 isAIThinking=false;_aiBarInfo='';_aiRetryCount=0;if(_aiSafetyTimerId){clearTimeout(_aiSafetyTimerId);_aiSafetyTimerId=null;}
-executeMove(coords.from,coords.to,coords.promotion);
+return;
+}
+console.warn('Tablebase move rejected by executeMove; falling back to engine');
+if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}else{setTbLoading(false);}
+_aiBarInfo='';
+_requestStockfishMove();
 return;
 }
 }
@@ -3484,11 +4383,21 @@ return;
 _requestStockfishMove();
 }).catch(function(){
 if(_tbLoadingOwner===_tbOwnerToken){setTbLoading(false);setTbLoadingOwner(null);}
-_tbRetryCount++;
+// v1.2.4 round-105 (T-01): same guard on the rejection path -- the retry
+//   (doAIMove(), which self-guards) and the exhausted-retry fallback both
+//   belong to a probe that may already be void.
+//   Also AFTER the loading-flag release, for the same reason as the .then arm.
+if(!_tbProbeStillCurrent(_tbRequestId))return;
+setTbRetryCount(_tbRetryCount+1);   // round-108 (R-05): read stays bare, write goes through the accessor
 if(_tbRetryCount<=2){
+// v1.2.4 round-150: doAIMove() counts its own retries and gives up at 3, which cut the
+//   tablebase retry short and made the Stockfish fallback unreachable.
+// v1.2.4 round-159 (N40): undo only THIS retry's increment — zeroing the counter here also
+//   erased earlier engine timeouts, so a persistently failing probe reset the 3-strike budget forever.
+if(_aiRetryCount>0)_aiRetryCount--;
 isAIThinking=false;_aiBarInfo='';doAIMove();
 }else{
-_tbRetryCount=0;
+setTbRetryCount(0);
 _requestStockfishMove();
 }
 });
@@ -3535,7 +4444,7 @@ function queryECO(s, openingId) {
   if (!hist.length) return null;
   const ck = hist.length + ':' + hist.map(h => '' + h.from.row + h.from.col + h.to.row + h.to.col).join(',');
   if (ck === _ecoCacheKey) return _ecoCacheResult;
-  _ecoCacheKey = ck;
+  setEcoCacheKey(ck);
   // Use hash index to narrow search by first move
   let searchSet = ECO_OPENINGS;
   if (hist.length >= 1 && ecoHashMap) {
@@ -3555,15 +4464,39 @@ function queryECO(s, openingId) {
     }
     if (match && mv.length / 4 > maxLen) { maxLen = mv.length / 4; bestMatch = o; }
   }
-  _ecoCacheResult = bestMatch;
+  setEcoCacheResult(bestMatch);
   return bestMatch;
+}
+// round-109 (CodeRabbit PR#68 #3): export-grade ECO lookup. queryECO()'s
+//   auto-detect branch keeps the longest PREFIX-compatible line, so a game that
+//   only played 1.e4 resolves to C97 (83 plies) -- and round-108 (F-01) wired
+//   that into the exported [ECO] / [Opening] tags. An exported PGN must not
+//   claim an opening the game never reached. This variant requires the candidate
+//   line to be FULLY played and returns the longest such line. The side panel
+//   deliberately keeps queryECO() (its "best guess" behaviour is unchanged).
+function queryECOCompleted(s){
+  _ensureEcoParsed();
+  const hist=(s&&s.moveHistory)||[];
+  if(!hist.length)return null;
+  let best=null,maxLen=0;
+  for(const o of ECO_OPENINGS){
+    const mv=o.moves;
+    const plies=mv.length/4;
+    if(plies>hist.length)continue;      // line not fully played -> not a fact
+    if(plies<=maxLen)continue;
+    let match=true;
+    for(let i=0;i<plies;i++){
+      const h=hist[i],j=i*4;
+      if(h.from.row!==mv[j]||h.from.col!==mv[j+1]||h.to.row!==mv[j+2]||h.to.col!==mv[j+3]){match=false;break;}
+    }
+    if(match){maxLen=plies;best=o;}
+  }
+  return best;
 }
 
 function buildEcoHashMap() {
     _ensureEcoParsed();
-    ecoHashMap = new Map();
-    ecoHashMap2 = new Map();
-    ecoHashMap3 = new Map();
+    setEcoHashMaps(new Map(),new Map(),new Map());
     for (const o of ECO_OPENINGS) {
         const mv = o.moves;
         // Level 1: index by first move (4 values)
@@ -3587,10 +4520,119 @@ function buildEcoHashMap() {
     }
 }
 
+// round-97 (BUG-01): an imported FEN / PGN / Chess960 board can have an
+//   EMPTY moveHistory while being nowhere near the standard array. The ECO
+//   index is keyed only by move-history coordinates, so such a board matched
+//   the first book line (e2e4). executeMove() (round-84 guard) then rejected
+//   it, but _requestStockfishMove() had already `return`ed — leaving the AI
+//   stuck with no engine dispatch. Guard the empty-history case by the
+//   canonical starting layout; no piece-type string dependency.
+function _isStandardStartBoard(s){
+  const b=s?.board;
+  if(b?.length!==8)return false;
+  // round-98 C-01 (CodeRabbit): checking only piece COLOR accepted custom
+  //   setups (e.g. king/queen swapped on d1/e1) as the canonical start and
+  //   then played an ECO book move that does not fit the position. Verify the
+  //   exact back-rank piece TYPES too. Optional chaining keeps the null guard
+  //   identical (undefined !== expected value -> false).
+  const BACK=['rook','knight','bishop','queen','king','bishop','knight','rook'];
+  for(const row of b)if(row?.length!==8)return false;
+  for(let c=0;c<8;c++){
+    if(b[0][c]?.color!=='black'||b[0][c]?.type!==BACK[c])return false;
+    if(b[1][c]?.color!=='black'||b[1][c]?.type!=='pawn')return false;
+    if(b[6][c]?.color!=='white'||b[6][c]?.type!=='pawn')return false;
+    if(b[7][c]?.color!=='white'||b[7][c]?.type!==BACK[c])return false;
+  }
+  for(let r=2;r<=5;r++)for(let c=0;c<8;c++)if(b[r][c])return false;
+  return s.currentTurn==='white';
+}
+// v1.2.4 round-100 (T-26): verify that the live position really is
+//   REACHABLE from the canonical standard initial position by following
+//   moveHistory.
+//   The ECO index is keyed ONLY by move coordinates, so a history that did
+//   NOT start from the standard array (a FEN import, a setup-mode commit, a
+//   Chess960 game) could be matched against a STANDARD opening line — the
+//   AI then played a continuation that does not fit the position. The old
+//   guard (_isStandardStartBoard) was consulted ONLY for the EMPTY history;
+//   from the second ply on, the lookup trusted the coordinates alone.
+//   This check replays moveHistory from initState() (the canonical
+//   standard array) and compares the resulting board + side to move with
+//   the live position. Anything that does not match (FEN import, setup
+//   commit, Chess960 game, an out-of-range step) is rejected, so the ECO
+//   book is only ever applied to a line the standard array really
+//   produced. The per-square comparison is COLOR+TYPE (the round-98 C-01
+//   discipline), so a wrong piece type is caught as well.
+//   round-97 (BUG-01) and round-98 C-01 are preserved: this function only
+//   ADDS a precondition — the illegal-book-move fall-through to the
+//   engine (_bookMoveIsLegal at the call site) and the per-cell type+color
+//   check (_isStandardStartBoard, used for the empty-history case) are
+//   unchanged.
+function _isReachableFromStandardStart(s){
+  const hist=s?.moveHistory??[];
+  if(hist.length===0)return _isStandardStartBoard(s);
+  let st=null;
+  try{st=initState();}catch(e){return false;}
+  for(const h of hist){
+    if(!h?.from||!h?.to)return false;
+    if(!inB(h.from.row,h.from.col)||!inB(h.to.row,h.to.col))return false;
+    const p=st.board[h.from.row]?st.board[h.from.row][h.from.col]:null;
+    if(!p)return false;
+    let ns=null;
+    try{ns=makeMv(st,{from:h.from,to:h.to,piece:p,promotion:h.promotion||null});}catch(e){return false;}
+    if(!ns?.board)return false;
+    st=ns;
+  }
+  const a=st.board,b=s.board;
+  if(!a||!b||a.length!==8||b.length!==8)return false;
+  for(let r=0;r<8;r++){
+    if(!a[r]||!b[r]||a[r].length!==8||b[r].length!==8)return false;
+    for(let c=0;c<8;c++){
+      const x=a[r][c],y=b[r][c];
+      const xs=x?(x.color+'/'+x.type):'';
+      const ys=y?(y.color+'/'+y.type):'';
+      if(xs!==ys)return false;
+    }
+  }
+  return st.currentTurn===s.currentTurn;
+}
+// round-97 (BUG-01): final safety net at the CALL site. If a book move is
+//   somehow invalid for the live board, FALL THROUGH to the engine instead of
+//   returning after a rejected executeMove() (the AI-stuck symptom).
+function _bookMoveIsLegal(s,mv){
+  try{
+    if(!s||!mv?.from||!mv?.to)return false;
+    const p=s.board[mv.from.row][mv.from.col];
+    if(!p||p.color!==s.currentTurn)return false;
+    const lm=legalMoves(s,{row:mv.from.row,col:mv.from.col});
+    return lm.some(m=>m.row===mv.to.row&&m.col===mv.to.col&&(m.promotion||null)===(mv.promotion||null));
+  }catch(e){
+    // round-98 (Sonar #29): a malformed book move or a torn board must be
+    //   treated as "not legal" so the caller falls through to the engine
+    //   instead of propagating into the move dispatcher. Intentionally
+    //   returning false; the warning keeps the swallow observable.
+    console.warn('[ECO] book legality probe failed',e?.message?e.message:e);
+    return false;
+  }
+}
 function queryECOBookMove(s) {
-  _ensureEcoParsed();
+  if(!s?.board)return null;
+  // v1.2.4 round-100 (T-26): the standard-start guard now runs at EVERY
+  //   ply, not only for the empty-history case. The old code checked
+  //   _isStandardStartBoard only when moveHistory was EMPTY; from the
+  //   second ply on the ECO lookup trusted the move coordinates alone, so
+  //   a position the standard array never produced (FEN import, setup
+  //   commit, Chess960) could be matched against a standard opening
+  //   line. _isReachableFromStandardStart() replays the history from the
+  //   canonical initial position and compares the result with the live
+  //   position, so the book is only applied to a genuinely standard line.
+  // v1.2.4 round-103 (T-15): the 10-half-move cap is checked FIRST. It used to
+  //   run after _isReachableFromStandardStart(), which replays the WHOLE history
+  //   (each makeMv() copies the accumulated history) only to return null anyway
+  //   for every position past the cap — pure waste on the UI thread in long games.
   const hist = s.moveHistory || [];
   if (hist.length >= 10) return null;
+  if(!_isReachableFromStandardStart(s))return null;
+  _ensureEcoParsed();
   // Use multi-depth hash index for faster lookup
   if (!ecoHashMap) buildEcoHashMap();
   const candidates = [];
@@ -3637,7 +4679,10 @@ function queryECOBookMove(s) {
       const from = { row: mv[stepOffset], col: mv[stepOffset+1] };
       const to = { row: mv[stepOffset+2], col: mv[stepOffset+3] };
       const piece = s.board[from.row][from.col];
-      if (piece) candidates.push({ from, to, piece, depth: mv.length / 4 });
+      // round-97 (BUG-01): never return a move the CURRENT side cannot play.
+      if(!piece||piece.color!==s.currentTurn)continue;
+      if(!_bookMoveIsLegal(s,{from,to}))continue;
+      candidates.push({ from, to, piece, depth: mv.length / 4 });
     }
   }
   if (!candidates.length) return null;
@@ -3649,6 +4694,15 @@ function queryECOBookMove(s) {
 
 // ECO Opening Recommendation for player's turn (LRU cache using Map)
 let _ecoRecCache=new Map();const _ECO_REC_CACHE_MAX=200;
+
+// v1.2.4 round-103 (T-13): cross-module write accessors for the PGN-import
+//   rollback manifest. round-100 (T-32) drove snapshot+restore from ONE
+//   manifest, but its setters used bare cross-module assignment - SonarJS
+//   S2703 reads that per-file as an implicit global. round-85/93 established
+//   "single let + accessor" for cross-module writes; the manifest now follows
+//   it. NO duplicate let is introduced: the declaration stays in this module
+//   and only the write is re-routed.
+function setEcoRecCache(v){_ecoRecCache=v;}
 function getECORecommendation(s){
 _ensureEcoParsed();
 const hist=s.moveHistory||[];
@@ -3705,10 +4759,10 @@ _ecoRecCache.set(ck,result);
 return result;
 }
 
-let _ecoComposing=false;let _ecoSearchFocused=false;let _ecoBlurTimer=0;let ecoSearchTimer=0;let ecoDisplayList=[];let ecoShowCount=30;function setEcoQuery(v){window.ecoSearchQuery=v;ecoShowCount=30;if(ecoSearchTimer){clearTimeout(ecoSearchTimer);}if(_ecoComposing){ecoSearchTimer=setTimeout(_ecoUpdateResults,300)}else{ecoSearchTimer=setTimeout(_ecoUpdateResults,80)}}function _ecoUpdateResults(){_ensureEcoParsed();if(!showNewGameDialog){return;}const listEl=document.querySelector('.op-list');if(!listEl){return;}const el=document.getElementById('ecoSearch');if(el){window.ecoSearchQuery=el.value;}const q=(window.ecoSearchQuery||'').trim().toUpperCase();let results=q?searchEco(q):ECO_OPENINGS;const ff=window.ecoFamilyFilter;if(ff){results=results.filter(o=>o.family===ff);}ecoDisplayList=results.slice(0,ecoShowCount);let oh='<button class="op-btn'+(!dlgOpeningId?' act':'')+'" onclick="dlgOpeningId=null;window.ecoSearchQuery=\'\';window.ecoFamilyFilter=\'\';ecoShowCount=30;_ecoUpdateResults()"><div class="on">'+T('free_opening')+'</div><div class="os">'+T('from_start')+'</div></button>';for(const o of ecoDisplayList){const isOpen=o.moves&&o.moves.length>=4;oh+=`<button class="op-btn${dlgOpeningId===o.id+'|'+o.name?' act':''}" onclick="dlgOpeningId='${_escJs(o.id)}|${_escJs(o.name)}';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${_esc(o.id)} ${_esc(o.name)}</div>${isOpen?'<div class="os">'+_esc(o.family)+'</div>':''}</button>`}listEl.innerHTML=oh;_ecoRestoreFocus()}function _ecoRestoreFocus(){if(!_ecoSearchFocused){return;}const ae=document.activeElement;if(ae&&(ae.tagName==='BUTTON'||ae.tagName==='SELECT'||ae.tagName==='OPTION')){return;}const el=document.getElementById('ecoSearch');if(el&&document.activeElement!==el){el.focus();try{const len=el.value.length;el.setSelectionRange(len,len)}catch(e){/* v1.2.1 round-16: setSelectionRange may fail on hidden/disabled inputs — non-critical, user can still type. */console.warn('[ECO] setSelectionRange failed:',e?.message?e.message:e);}}}function _ecoDoSearch(){if(ecoSearchTimer){clearTimeout(ecoSearchTimer);}const el=document.getElementById('ecoSearch');if(el){window.ecoSearchQuery=el.value;_ecoComposing=false;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}}_ecoSearchFocused=true;_ecoUpdateResults()}
+let _ecoComposing=false;let _ecoSearchFocused=false;let _ecoBlurTimer=0;let ecoSearchTimer=0;let ecoDisplayList=[];let ecoShowCount=30;function setEcoQuery(v){window.ecoSearchQuery=v;ecoShowCount=30;if(ecoSearchTimer){clearTimeout(ecoSearchTimer);}if(_ecoComposing){ecoSearchTimer=setTimeout(_ecoUpdateResults,300)}else{ecoSearchTimer=setTimeout(_ecoUpdateResults,80)}}function _ecoUpdateResults(){_ensureEcoParsed();if(!showNewGameDialog){return;}const listEl=document.querySelector('.op-list');if(!listEl){return;}const el=document.getElementById('ecoSearch');if(el){window.ecoSearchQuery=el.value;}const q=(window.ecoSearchQuery||'').trim().toUpperCase();let results=q?searchEco(q,window.ecoFamilyFilter):ECO_OPENINGS;const ff=window.ecoFamilyFilter;if(ff){results=results.filter(o=>o.family===ff);}ecoDisplayList=results.slice(0,ecoShowCount);let oh='<button class="op-btn'+(!dlgOpeningId?' act':'')+'" onclick="dlgOpeningId=null;window.ecoSearchQuery=\'\';window.ecoFamilyFilter=\'\';ecoShowCount=30;_ecoUpdateResults()"><div class="on">'+T('free_opening')+'</div><div class="os">'+T('from_start')+'</div></button>';for(const o of ecoDisplayList){const isOpen=o.moves&&o.moves.length>=4;oh+=`<button class="op-btn${dlgOpeningId===o.id+'|'+o.name?' act':''}" onclick="dlgOpeningId='${_escJs(o.id)}|${_escJs(o.name)}';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${_esc(o.id)} ${_esc(o.name)}</div>${isOpen?'<div class="os">'+_esc(o.family)+'</div>':''}</button>`}listEl.innerHTML=oh;_ecoRestoreFocus()}function _ecoRestoreFocus(){if(!_ecoSearchFocused||_ecoBlurTimer){return;}const ae=document.activeElement;if(ae&&(ae.tagName==='BUTTON'||ae.tagName==='SELECT'||ae.tagName==='OPTION')){return;}const el=document.getElementById('ecoSearch');if(el&&document.activeElement!==el){el.focus();try{const len=el.value.length;el.setSelectionRange(len,len)}catch(e){/* v1.2.1 round-16: setSelectionRange may fail on hidden/disabled inputs — non-critical, user can still type. */console.warn('[ECO] setSelectionRange failed:',e?.message?e.message:e);}}}function _ecoDoSearch(){if(ecoSearchTimer){clearTimeout(ecoSearchTimer);}const el=document.getElementById('ecoSearch');if(el){window.ecoSearchQuery=el.value;_ecoComposing=false;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}}_ecoSearchFocused=true;_ecoUpdateResults()}
 
 
-function posEmoji(ev){if(ev>600){return'🏆';}if(ev>350){return'😄';}if(ev>150){return'😊';}if(ev>50){return'🙂';}if(ev>-50){return'😐';}if(ev>-150){return'😟';}if(ev>-350){return'😰';}if(ev>-600){return'😱';}return'💀'}
+function posEmoji(ev){return evalPlayerEmoji(evalBucketForCp(ev));}
 
 // v1.0.2 FIX: Black-to-move opening move record fix.
 //
@@ -3761,4 +4815,4 @@ function _prependBlackToMovePlaceholder(){
 //   exported there). Exporting symbols not declared in this module is a
 //   link-time SyntaxError in source-module mode; bundled mode strips this
 //   line so production was unaffected, but the list was misleading.
-export {PV,OPP_COLOR,SQ_LIGHT,SQ_DARK,SQ_SEL,LBL_LIGHT,LBL_DARK,LBL_STROKE_LIGHT,LBL_STROKE_DARK,SYM,PN,PN_EN,_KING_PIECE_STYLE,pieceName,_principlesHTML,KNIGHT_OFFSETS,DIR_ROOK,DIR_BISHOP,DIR_QUEEN,ELO_MATCH,getAI_LEVELS,CELL,REVIEW_CELL,zobrist,initBoard,attacked,initState,validateSetupPosition,cloneB,cloneS,sqAttackedFast,inCheck,pseudoMoves,legalMoves,hasLegalMoves,moveAlg,getCtrlMap,makeMv,makeMvInPlace,unmakeMv,gameStatus,isDeadPosition,winnerLacksMatingMaterial,posAlg,algPos,inB,pieceZobristIdx,computeHash,syncHash,_refreshStateAfterSetup,_recalcCellSize,getEffectiveAILevel,posEmoji,T,toggleLang,_lang,_i18n,_prependBlackToMovePlaceholder,_reattachActiveAnimations,_activeAnimEls,computeVisibleCastleMarks,computeVisibleEpMark};
+export {PV,OPP_COLOR,SQ_LIGHT,SQ_DARK,SQ_SEL,LBL_LIGHT,LBL_DARK,LBL_STROKE_LIGHT,LBL_STROKE_DARK,SYM,PN,PN_EN,PN_A11Y,PN_A11Y_EN,_KING_PIECE_STYLE,pieceName,a11yPieceName,a11ySqLabel,a11yTabFor,_a11yCurKey,_principlesHTML,KNIGHT_OFFSETS,DIR_ROOK,DIR_BISHOP,DIR_QUEEN,ELO_MATCH,getAI_LEVELS,CELL,REVIEW_CELL,zobrist,initBoard,attacked,initState,validateSetupPosition,cloneB,cloneS,sqAttackedFast,inCheck,pseudoMoves,legalMoves,allLegalMoves,hasLegalMoves,moveAlg,getCtrlMap,makeMv,makeMvInPlace,unmakeMv,gameStatus,isDeadPosition,winnerLacksMatingMaterial,posAlg,algPos,inB,pieceZobristIdx,computeHash,syncHash,_refreshStateAfterSetup,_recalcCellSize,getEffectiveAILevel,posEmoji,T,toggleLang,_lang,_i18n,_prependBlackToMovePlaceholder,_reattachActiveAnimations,_activeAnimEls,computeVisibleCastleMarks,computeVisibleEpMark};

@@ -34,7 +34,7 @@ const fs=require('fs'),path=require('path'),vm=require('vm');
 const root=path.resolve(__dirname,'../..');
 const SRC=path.join(root,'src/main/assets/chess.src');
 // build-chess.py order; ai-bridge.js / ui-interactions.js carry the MultiPV state.
-const MODULES=['game-logic.js','chess960.js','pgn-standard.js','state-store.js',
+const MODULES=['position-notation.js','evaluation-report.js','game-logic.js','chess960.js','pgn-standard.js','state-store.js',
                'ai-bridge.js','tablebase.js','eco-data.js','ui-gameflow.js',
                'ui-interactions.js','ui.js'];
 
@@ -62,7 +62,9 @@ vm.runInContext(combined+
   'getLines:()=>_multiPVLines,setLines:(v)=>{_multiPVLines=v;},'+
   'getResult:()=>_multiPVResult,setResult:(v)=>{_multiPVResult=v;},'+
   'getCached:()=>_cachedMultiPV,getDisplayCache:()=>_multiPVDisplayCache,'+
-  'setDisplayCache:(v)=>{_multiPVDisplayCache=v;}};',ctx,{filename:'chess.src.js'});
+  'setDisplayCache:(v)=>{_multiPVDisplayCache=v;},'+
+  'setEngineSettings:(v)=>{engineSettingsData=v;},importSettings:(r)=>onSettingsImported(r),'+
+  'stubUi:()=>{showToast=function(){};render=function(){};renderInternal=function(){};}};',ctx,{filename:'chess.src.js'});
 const G=ctx.__api;
 
 function eightLines(){const a=[];for(let i=1;i<=8;i++)a.push({index:i,scoreCp:i*10,pv:'e2e4'});return a;}
@@ -103,6 +105,11 @@ check(!(G.getLines()||[]).some(p=>p.index===8),'a late index above the current c
 G.onMultiPVProgress({index:2,scoreCp:77,pv:'d2d4'});
 const line2=(G.getLines()||[]).find(p=>p.index===2);
 check(!!line2&&line2.scoreCp===77&&line2.pv==='d2d4','an in-range index is stored AND replaces the previous value');
+// v1.2.4 round-139j: an index exactly AT the cap must still refresh — with only index 2 covered,
+//   a callback that wrote `index >= cap` instead of `index > cap` would pass.
+G.onMultiPVProgress({index:4,scoreCp:66,pv:'g1f3'});
+const line4=(G.getLines()||[]).find(p=>p.index===4);
+check(!!line4&&line4.scoreCp===66&&line4.pv==='g1f3','R139j an index exactly at the cap is stored AND replaces the previous value');
 G.onMultiPVProgress({scoreCp:5,pv:'e2e4'});
 check((G.getLines()||[]).some(p=>p.index==null),'an entry without an index still survives');
 
@@ -119,4 +126,22 @@ const end=hintSrc.indexOf('\nfunction ',start+1);
 const body=hintSrc.slice(start,end>start?end:start+4000);
 check(body.indexOf('_clearMultiPVDisplayCache(')!==-1,'getHint() calls _clearMultiPVDisplayCache()');
 
+/* --- v1.2.4 round-159 (N38/N39), round-160 (N36): an IMPORTED cap must prune through the real
+   onSettingsImported() path — the info bar renders _multiPVLines with no cap filter, and a
+   source-text match alone could sit in dead code. --- */
+G.stubUi();
+G.setConfigMultiPV(8);
+G.setLines(eightLines());
+G.setResult(eightLines());
+G.setEngineSettings({multiPV:1});
+G.importSettings({success:true,keys:[]});
+const keptN39=(G.getLines()||[]).map(p=>p.index),resultN39=(G.getResult()||[]).map(p=>p.index);
+check(keptN39.length===0&&resultN39.length===1&&resultN39[0]===1,'N39 an imported MultiPV cap of 1 drops every in-progress line and the result keeps only index 1','lines='+JSON.stringify(keptN39)+' result='+JSON.stringify(resultN39));
+G.setConfigMultiPV(8);
+G.setLines(eightLines());
+G.setResult(eightLines());
+G.setEngineSettings({multiPV:4});
+G.importSettings({success:true,keys:[]});
+const keptImp=(G.getLines()||[]).map(p=>p.index),keptResult=(G.getResult()||[]).map(p=>p.index);
+check(keptImp.length===4&&keptImp.every(i=>i>=1&&i<=4)&&keptResult.length===4&&keptResult.every(i=>i>=1&&i<=4),'N36 an imported MultiPV cap of 4 keeps only indices 1..4','lines='+JSON.stringify(keptImp)+' result='+JSON.stringify(keptResult));
 console.log('multipv-display-test passed='+passed+' total='+total);

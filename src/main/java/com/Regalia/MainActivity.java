@@ -38,6 +38,7 @@ import android.view.WindowManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -96,7 +97,50 @@ public class MainActivity extends Activity {
     private static final int INIT_MAX_RETRIES = 3;
     private int initRetryCount = 0;
     // OPT: P0 - Track if Activity is destroyed to prevent post-delayed callbacks from executing
-    private volatile boolean isDestroyed = false;
+    // v1.2.4 round-108 (R-13): renamed from `isDestroyed` to `_destroyed`. The old
+    //   name SHADOWED the framework's `public final boolean Activity.isDestroyed()`:
+    //   Java keeps fields and methods in separate namespaces, so inside MainActivity
+    //   a bare `isDestroyed` resolved to THIS field, while ChessWebViewClient and
+    //   StockfishNative calling `activity.isDestroyed()` resolved to the FRAMEWORK
+    //   method — the two could disagree, so cross-class callers read the weaker one.
+    // v1.2.4 round-169 (J64): corrected ordering claim. AOSP's Activity.performDestroy()
+    //   sets mDestroyed = true BEFORE dispatching onDestroy() (android-15.0.0_r1), so the
+    //   framework method is already true while onDestroy() runs; there is no "framework
+    //   says false during onDestroy" window. The union below is kept as a conservative
+    //   belt-and-braces check, not because of that ordering.
+    private volatile boolean _destroyed = false;
+
+    /**
+     * v1.2.4 round-108 (R-13): the cross-class "is this Activity gone?" check.
+     * Returns the union of this class's own flag (set at the START of onDestroy) and the
+     * framework's isDestroyed() (AOSP sets mDestroyed before onDestroy() is dispatched).
+     * Union is the safe direction: it can only refuse an operation the Activity could
+     * still have handled, never allow one after teardown began.
+     */
+    static boolean isActivityDestroyed(Activity activity) {
+        // round-108 (R-13, corrected after the first compile): STATIC with an
+        //   Activity parameter. Two of the three callers hold a plain `Activity`
+        //   reference — ChessWebViewClient:99 and StockfishNative:3944 both
+        //   declare `Activity activity = activityRef.get()` — so an instance
+        //   method on MainActivity was unreachable from them and javac rejected
+        //   both call sites ("cannot find symbol: method isActivityDestroyed()
+        //   location: variable activity of type Activity"). A static helper that
+        //   instanceof-checks keeps ONE definition for all three callers while
+        //   still reading this class's earlier flag when the Activity really is
+        //   a MainActivity.
+        if (activity == null) return false;
+        if (activity instanceof MainActivity) {
+            return ((MainActivity) activity)._destroyed || activity.isDestroyed();
+        }
+        return activity.isDestroyed();
+    }
+    // v1.2.4 round-91 (P1-4): generation token so a stale BACK
+    //   fallback from an earlier key press cannot finish() the Activity.
+    // v1.2.4 round-93 (Sonar #4/#22): ++ on a volatile int is NOT atomic.
+    //   A second BACK press racing the first could lose an increment and
+    //   let a stale fallback finish() the Activity. Use AtomicInteger.
+    private final java.util.concurrent.atomic.AtomicInteger backFallbackGeneration =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     // v1.0.5 Round-6 Rev49: Sensor-based board anti-shake helper.
     // v1.2.3 round-13 (P3): corrected stale comment — helper is NOT recreated
     //   on each start(); it's created once on first toggle and reused. State
@@ -143,17 +187,22 @@ public class MainActivity extends Activity {
     //   QUEUES the script — a hung renderer never throws and never runs the
     //   ack, so without a timeout the user would be trapped by the
     //   unconditional `return true` below. The JS wrapper acks via
-    //   AndroidBridge.ackMainBackHandled() from a `finally` whenever
-    //   handleBackPress actually ran (any branch, including its intentional
-    //   no-op tail — so the current "BACK with nothing open = no-op" UX is
-    //   preserved). No ack within BACK_FALLBACK_MS → renderer presumed hung →
-    //   finish(). Also: when handleBackPress is undefined (page broken /
-    //   still loading), no ack is sent and the fallback finishes — a broken
-    //   page must not trap the user either.
-    private final java.util.concurrent.atomic.AtomicBoolean backCloseHandled =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
+    //   AndroidBridge.ackMainBackHandledForGeneration() when handleBackPress
+    //   returns normally (any branch, including its intentional no-op tail —
+    //   so the current "BACK with nothing open = no-op" UX is preserved).
+    //   v1.2.4 round-156 (N43): a JS exception from handleBackPress is treated
+    //   as a failed handler and explicitly exits via AndroidBridge.exitApp()
+    //   instead of relying on the timeout; no ack within BACK_FALLBACK_MS
+    //   still finishes for a script that never ran / a hung renderer. Also:
+    //   when handleBackPress is undefined (page broken / still loading), no
+    //   ack is sent and the fallback finishes — a broken page must not trap
+    //   the user either.
+    /** v1.2.4 round-94 (P1-22): the generation whose ack actually arrived. */
+    private final java.util.concurrent.atomic.AtomicInteger backAckGeneration =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
     private Handler backFallbackHandler;
-    private static final int BACK_FALLBACK_MS = 250; // same as StatsActivity
+    private static final int BACK_FALLBACK_MS = 800; // same as StatsActivity (WCAG 2.2.1, round-180 E06)
+    private float _lastFontScale = 1f;
 
     /**
      * v1.2.3 round-49 (review-4 P3-3): called from
@@ -162,7 +211,22 @@ public class MainActivity extends Activity {
      *   API. AtomicBoolean is thread-safe, no main-thread hop needed.
      */
     void notifyBackHandled() {
-        backCloseHandled.set(true);
+        notifyBackHandled(backFallbackGeneration.get());
+    }
+
+    /** v1.2.4 round-94 (P1-22): only the CURRENT generation's ack counts. */
+    void notifyBackHandled(int gen) {
+        if (gen != backFallbackGeneration.get()) {
+            Log.i(TAG, "stale BACK ack ignored (gen=" + gen + ", current="
+                    + backFallbackGeneration.get() + ")"); // mobsf-ignore: android_logging
+            return;
+        }
+        backAckGeneration.set(gen);
+    }
+
+    /** v1.2.4 round-94 (P1-22): used by the legacy no-arg bridge ack. */
+    int currentBackGeneration() {
+        return backFallbackGeneration.get();
     }
 
     /**
@@ -214,12 +278,24 @@ public class MainActivity extends Activity {
         if (webView != null) {
             // v1.2.3 round-49 (review-4 P3-3): arm the ack flag BEFORE
             //   dispatching, then schedule the 250ms fallback (see field doc).
-            backCloseHandled.set(false);
+            final int backGeneration = backFallbackGeneration.incrementAndGet();
+            // v1.2.4 round-94 (P1-22): arm the ack generation BEFORE dispatch;
+            //   the JS wrapper echoes it back so a stale ack cannot cancel
+            //   this press's 250ms safety net.
+            backAckGeneration.set(-1);
             try {
                 webView.evaluateJavascript(
-                    "if(typeof handleBackPress==='function'){try{handleBackPress();}finally{" +
-                    "if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackMainBackHandled){" +
-                    "try{AndroidBridge.ackMainBackHandled();}catch(e){}}}}",
+                    "if(typeof handleBackPress==='function'){" +
+                    "try{handleBackPress();" +
+                    "if(typeof AndroidBridge!=='undefined'&&AndroidBridge.ackMainBackHandledForGeneration){" +
+                    "try{AndroidBridge.ackMainBackHandledForGeneration(" + backGeneration + ");}catch(e){}}}" +
+                    "catch(e){" +
+                    // v1.2.4 round-162 (N23): a stale BACK script's exception must not finish the
+                    //   activity — only the CURRENT generation may close the page this way.
+                    "if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitAppForBackGeneration==='function'){" +
+                    "try{AndroidBridge.exitAppForBackGeneration(" + backGeneration + ");}catch(e2){}" +
+                    "}else if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.exitApp==='function'){" +
+                    "try{AndroidBridge.exitApp();}catch(e3){}}}}",
                     null);
             } catch (Throwable e) {
                 // v1.2.3 round-48 (ROB-5): the JS bridge is broken — do NOT
@@ -238,7 +314,11 @@ public class MainActivity extends Activity {
             if (backFallbackHandler != null) {
                 backFallbackHandler.postDelayed(new Runnable() {
                     @Override public void run() {
-                        if (!backCloseHandled.get() && !isFinishing() && !isDestroyed) {
+                        // v1.2.4 round-91 (P1-4): ignore a fallback left over
+                        //   from an earlier BACK press.
+                        if (backGeneration == backFallbackGeneration.get()
+                                && backAckGeneration.get() != backGeneration
+                                && !isFinishing() && !_destroyed) {
                             Log.w(TAG, "BACK fallback: no JS ack within " + BACK_FALLBACK_MS + "ms — finishing");
                             finish();
                         }
@@ -253,7 +333,6 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -280,6 +359,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    // JavaScript is required by the packaged chess application. Keep this
+    //   exemption on the actual configuration method (not the onCreate wrapper):
+    //   ChessWebViewClient restricts navigation to the bundled chess.html asset,
+    //   external links use the system browser, file/content/universal-file
+    //   access is disabled below, and native exposure requires explicit
+    //   @JavascriptInterface annotations. Remote or arbitrary local content
+    //   must not inherit this exemption.
+    @SuppressLint("SetJavaScriptEnabled")
     private void onCreateInternal() {
         // v18.4.6 CRITICAL FIX: Removed FLAG_FULLSCREEN — it is DEPRECATED since API 30
         // and CONFLICTS with Android 15+ Edge-to-Edge enforcement (targetSdk=35).
@@ -317,6 +404,12 @@ public class MainActivity extends Activity {
             // while the window is obscured by another overlay. This blocks malicious
             // apps that draw a transparent overlay on top to hijack taps.
             webView.setFilterTouchesWhenObscured(true);
+            // v1.2.4 round-180 (E05, 4.1.2): TalkBack announces the page purpose on entering the WebView.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                webView.setAccessibilityPaneTitle(
+                        StockfishNative.isEnglishModeFor(getSharedPreferences("RegaliaEngine", MODE_PRIVATE))
+                                ? "Chess board" : "\u68cb\u76d8");
+            }
         } catch (Throwable e) {
             Log.e(TAG, "WebView creation failed", e);
             showFallbackUI("WebView\u4e0d\u53ef\u7528: " + e.getMessage());
@@ -357,75 +450,11 @@ public class MainActivity extends Activity {
         // SAF (Storage Access Framework), so JS does not need file:// or content://
         // access. Disabling these three flags closes the WebView file-access attack
         // surface flagged by MobSF (MainActivity.java:154).
+        // v1.2.4 round-186 (P3-1): one shared hardening implementation for both Activities.
         try {
             WebSettings webSettings = webView.getSettings();
-            webSettings.setJavaScriptEnabled(true);
-            webSettings.setDomStorageEnabled(true);
-            webSettings.setAllowFileAccess(false);
-            webSettings.setAllowContentAccess(false);
-            webSettings.setMediaPlaybackRequiresUserGesture(false);
-            webSettings.setBuiltInZoomControls(false);
-            webSettings.setDisplayZoomControls(false);
-            webSettings.setUseWideViewPort(true);
-            webSettings.setLoadWithOverviewMode(true);
-            webSettings.setSupportZoom(false);
-            webSettings.setCacheMode(WebSettings.LOAD_DEFAULT);
-            webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-            webSettings.setTextZoom(100);
-            webSettings.setAllowFileAccessFromFileURLs(false);
-            webSettings.setAllowUniversalAccessFromFileURLs(false);
-            // v1.0.8 PHASE 29 (PDF best practice): Enable Safe Browsing on API 26+
-            //   to protect against malicious web content (defense-in-depth, even
-            //   though we only load local assets). Safe Browsing checks URLs
-            //   against Google's malware/phishing allowlist before navigation.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                try {
-                    webSettings.setSafeBrowsingEnabled(true);
-                } catch (Throwable e) {
-                    Log.w(TAG, "setSafeBrowsingEnabled failed", e);
-                }
-            }
-            // Disable WebView force-dark (Android 10+) to prevent OEM dark mode
-            // from inverting our dark theme colors (causes black-on-black text)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                try {
-                    webSettings.setForceDark(WebSettings.FORCE_DARK_OFF);
-                } catch (Throwable e) {
-                    // v18.4.6: setForceDark is deprecated in API 33+ but still functional.
-                    // On some OEM WebViews it may throw — catch silently.
-                    Log.w(TAG, "setForceDark failed (may be deprecated)", e);
-                }
-                // v18.4.6 FIX: Try BOTH setForceDarkBehavior AND setForceDarkStrategy.
-                // The API name changed between Android 13 betas and release.
-                // Some OEM ROMs (Xiaomi HyperOS) use the beta name, others use release name.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    boolean strategySet = false;
-                    // Try release API name first: setForceDarkStrategy
-                    try {
-                        java.lang.reflect.Method method = WebSettings.class.getMethod("setForceDarkStrategy", int.class);
-                        method.invoke(webSettings, 0); // FORCE_DARK_ONLY_ON_WEB_THEME_SUPPORT = 0
-                        strategySet = true;
-                        Log.d(TAG, "setForceDarkStrategy(0) applied");
-                    } catch (NoSuchMethodException e) {
-                        Log.d(TAG, "setForceDarkStrategy not found, trying setForceDarkBehavior");
-                    } catch (Throwable e) {
-                        Log.w(TAG, "setForceDarkStrategy failed", e);
-                    }
-                    // Fallback: try beta API name: setForceDarkBehavior
-                    if (!strategySet) {
-                        try {
-                            java.lang.reflect.Method method = WebSettings.class.getMethod("setForceDarkBehavior", int.class);
-                            method.invoke(webSettings, 0);
-                            strategySet = true;
-                            Log.d(TAG, "setForceDarkBehavior(0) applied");
-                        } catch (NoSuchMethodException e) {
-                            Log.d(TAG, "Neither setForceDarkStrategy nor setForceDarkBehavior found — device may not support it");
-                        } catch (Throwable e) {
-                            Log.w(TAG, "setForceDarkBehavior failed", e);
-                        }
-                    }
-                }
-            }
+            _lastFontScale = getResources().getConfiguration().fontScale;
+            WebViewHardening.apply(webSettings, _lastFontScale, TAG);
         } catch (Throwable e) {
             Log.w(TAG, "WebSettings configuration error", e);
         }
@@ -477,7 +506,7 @@ public class MainActivity extends Activity {
             // mitigate this with defense-in-depth:
             //   1. WebView only loads trusted local content (file:///android_asset/chess.html).
             //      No remote URLs are ever loaded (verified in ChessWebViewClient).
-            //   2. All 64+ exposed methods carry @JavascriptInterface (verified by grep).
+            //   2. All exposed methods carry @JavascriptInterface — counted by verifier/v13/wiki-facts.py (fact:bridge-methods).
             //      On API 17+ (our minSdk=23), only annotated methods are reachable from JS,
             //      closing the historic reflection-based JS interface exploit.
             //   3. JavaScript is enabled only AFTER the WebView client is configured, so
@@ -512,6 +541,9 @@ public class MainActivity extends Activity {
         scheduleInitRetry();
     }
 
+    /** v1.2.4 round-95 (C7): guard the one-shot bridge-injection reload. */
+    private boolean _bridgeReloadDone = false;
+
     /**
      * Schedule a delayed retry of engine initialization.
      * This acts as a safety net in case onPageFinished doesn't fire
@@ -532,17 +564,73 @@ public class MainActivity extends Activity {
             public void run() {
                 // OPT: P0 - Guard against callback executing after Activity is finishing or destroyed.
                 // This prevents crashes when the user exits the app before the delayed callback fires.
-                if (isFinishing() || isDestroyed) {
+                if (isFinishing() || _destroyed) {
                     Log.d(TAG, "Init retry skipped - activity is finishing or destroyed");
                     return;
                 }
                 if (stockfishEngine == null) {
                     Log.w(TAG, "Retry " + (initRetryCount + 1) + ": stockfishEngine is null, attempting re-creation"); // mobsf-ignore: android_logging
+                    // v1.2.4 round-94 (P1-18): transactional re-creation.
+                    //   Build -> register the JS interface -> ONLY THEN publish
+                    //   the field. The old order published a non-null field
+                    //   before addJavascriptInterface(), so a failed
+                    //   registration left "engine exists, bridge does not":
+                    //   the null guard below never fired again, retries died,
+                    //   no fallback UI, and the page silently lost all JS
+                    //   functionality with zero diagnostics.
                     try {
-                        stockfishEngine = new StockfishNative(MainActivity.this);
-                        webView.addJavascriptInterface(stockfishEngine, "AndroidBridge");
+                        StockfishNative rebuilt = new StockfishNative(MainActivity.this);
+                        WebView wv = webView;
+                        if (wv == null) {
+                            throw new IllegalStateException("webView gone — cannot register JS bridge");
+                        }
+                        wv.addJavascriptInterface(rebuilt, "AndroidBridge");
+                        stockfishEngine = rebuilt;   // publish only after both succeeded
+                        // v1.2.4 round-95 (C7 / CodeRabbit Major): Android
+                        //   injects a JavascriptInterface into the JS world
+                        //   only on the NEXT page load. This retry runs after
+                        //   the page was already rendered, so without a reload
+                        //   the page keeps running with NO AndroidBridge while
+                        //   Java reports the engine ready — a silent failure.
+                        //   Reload ONCE, on the main thread. The reload re-runs
+                        //   the JS init path; Java initEngine() is idempotent
+                        //   (returns early when engineReady), so no duplicate
+                        //   engine is created. NOTE: reload resets in-page UI
+                        //   state, but this path is reached only after a FAILED
+                        //   initial registration — the page had no working
+                        //   bridge to preserve that state with anyway.
+                        if (!_bridgeReloadDone) {
+                            _bridgeReloadDone = true;
+                            final WebView reloadView = wv;
+                            wv.post(new Runnable() {
+                                @Override public void run() {
+                                    try { reloadView.reload(); }
+                                    catch (Throwable re) { Log.w(TAG, "bridge reload failed", re); }
+                                }
+                            });
+                        }
                     } catch (Throwable e) {
                         Log.e(TAG, "Engine re-creation failed", e);
+                        // v1.2.4 round-94 (P1-18): do not leave a fully
+                        //   rendered but non-functional UI with zero feedback.
+                        //   Offer a bilingual "Reconnect / Later" dialog;
+                        //   BACK chooses "Later" (the negative choice).
+                        WebView wv = webView;
+                        if (wv != null) {
+                            try {
+                                wv.evaluateJavascript(
+                                    "if(typeof _showBridgeUnavailableDialog==='function')" +
+                                    "_showBridgeUnavailableDialog();", null);
+                            } catch (Throwable ignored) {
+                                // round-99 (Sonar S108): intentionally ignored —
+                                //   best-effort UI teardown; the caller already
+                                //   holds the fallback path, and propagating a
+                                //   secondary failure would mask the original.
+                            }
+                        }
+                        // Fall back to the pre-rebuild null field so the retry
+                        // / fallback branches below stay reachable.
+                        stockfishEngine = null;
                     }
                     // v1.2.3 round-34 (PR52 v4 Gitar Changes Requested): if the
                     //   constructor persistently fails, stockfishEngine remains
@@ -566,6 +654,18 @@ public class MainActivity extends Activity {
                         showFallbackUI(getString(R.string.app_name) + ": \u5f15\u64ce\u52a0\u8f7d\u5931\u8d25\uff0c\u8bf7\u91cd\u542f\u5e94\u7528 / Engine load failed. Please restart the app.");
                         return;
                     }
+                }
+                if (stockfishEngine != null && stockfishEngine.isEngineReady()) {
+                    initRetryCount = 0;
+                    return;
+                }
+                // R-09: an active Java initialization is not a failed attempt.
+                // Keep the original retry budget and wait for its own terminal
+                // callback instead of starting duplicate engines every 5 seconds.
+                if (stockfishEngine != null && stockfishEngine.isEngineInitInProgress()) {
+                    Log.i(TAG, "Engine initialization still in flight — retry budget unchanged");
+                    scheduleInitRetry();
+                    return;
                 }
                 if (stockfishEngine != null && !stockfishEngine.isEngineReady() && initRetryCount < INIT_MAX_RETRIES) {
                     initRetryCount++;
@@ -607,10 +707,15 @@ public class MainActivity extends Activity {
         if (engineInitialized) {
             if (stockfishEngine != null && stockfishEngine.isEngineReady()) {
                 Log.i(TAG, "Engine already ready, skipping init");
+                initRetryCount = 0;
                 return;
             }
-            // Engine was marked initialized but not ready — reset flag to allow retry
-            Log.w(TAG, "Engine init flag set but engine not ready, allowing retry");
+            if (stockfishEngine != null && stockfishEngine.isEngineInitInProgress()) {
+                Log.i(TAG, "Engine initialization already in flight, skipping duplicate request");
+                return;
+            }
+            // A previous attempt has terminated without readiness. A new manual
+            // or watchdog attempt is allowed, but its backoff budget is preserved.
             engineInitialized = false;
         }
         if (stockfishEngine == null) {
@@ -618,13 +723,13 @@ public class MainActivity extends Activity {
             return;
         }
         engineInitialized = true;
-        initRetryCount = 0; // Reset retry count on successful init attempt
         Log.i(TAG, "Initializing engine");
         initStockfishEngine();
     }
 
     void initStockfishEngine() {
-        if (stockfishEngine != null && !stockfishEngine.isEngineReady()) {
+        if (stockfishEngine != null && !stockfishEngine.isEngineReady()
+                && !stockfishEngine.isEngineInitInProgress()) {
             try {
                 stockfishEngine.initEngine();
             } catch (Exception e) {
@@ -656,6 +761,18 @@ public class MainActivity extends Activity {
         // v1.2.4 round-85 (SonarCloud S3776, PR #64): the guarded teardown and
         //   the fallback layout build live in their own helpers now.
         destroyWebViewForFallback();
+        // round-97 (ROB-06): the fallback screen has NO WebView left, but the
+        //   old code never stopped the sensor-fusion stabiliser. onResume()
+        //   then re-registered it (~50 Hz) against a dead render path.
+        //   Use the same lock onResume/onPause use so there is no start race.
+        synchronized (_stabilizationLock) {
+            if (stabilizationHelper != null) {
+                try { stabilizationHelper.stop(); }
+                catch (Exception se) { Log.w(TAG, "fallback: stabiliser stop failed", se); }
+                stabilizationHelper = null;
+            }
+            stabilizationEnabled = false;
+        }
         try {
             setContentView(buildFallbackLayout(message));
             // v1.2.3 round-31 (PR52 CodeRabbit stability): mark fallback mode
@@ -678,7 +795,27 @@ public class MainActivity extends Activity {
                 // v1.2.4 round-85: shared off-main-thread shutdown helper
                 //   (SonarCloud S3776 dedup) — EngineService.stop is
                 //   ownership-guarded, see the note in onDestroy.
+                // v1.2.4 round-115 (P1-14): commit whatever is still queued BEFORE the
+                //   reference is dropped below — the fallback screen is terminal, so a
+                //   later onPause/onStop/onDestroy flush would have nothing to flush with.
+                // v1.2.4 round-138: persistentFlush() returns the commit result — a false is a
+                //   SILENT failure (no exception) and the fallback screen is terminal, so nothing
+                //   retries after it. Log it.
+                try {
+                    if (!stockfishEngine.persistentFlush()) {
+                        Log.w(TAG, "fallback persistentFlush reported a failed commit"); // mobsf-ignore: android_logging
+                    }
+                }
+                catch (Exception e) { Log.w(TAG, "fallback persistentFlush failed", e); }
                 shutdownEngineOffMainThread(stockfishEngine, "regalia-fallback-engine-stop");
+                // v1.2.4 round-87 (T-14, IN-12): the fallback screen is
+                //   TERMINAL -- the WebView is destroyed and the content view
+                //   replaced, so there is no path back to the game and no
+                //   path that would ever re-initialize the engine. Drop the
+                //   reference so that no later code path can pick up the
+                //   STOPPED engine and treat it as live (every use site is
+                //   null-guarded, and onDestroy no longer stops it twice).
+                stockfishEngine = null;
             }
         } catch (Throwable e) {
             Log.e(TAG, "Fallback UI failed", e);
@@ -720,6 +857,15 @@ public class MainActivity extends Activity {
         layout.setBackgroundColor(COLOR_BG); // v1.2.3 round-44 (B6)
         layout.setPadding(32, 32, 32, 32);
 
+        // v1.2.4 round-180 (E06, 2.1.1): the fallback page exposes a keyboard-focusable retry button.
+        Button retryBtn = new Button(this);
+        retryBtn.setText(StockfishNative.isEnglishModeFor(getSharedPreferences("RegaliaEngine", MODE_PRIVATE))
+                ? "Retry" : "\u91cd\u8bd5");
+        retryBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { recreate(); }
+        });
+        retryBtn.setPadding(32, 16, 32, 16);
+
         TextView titleView = new TextView(this);
         titleView.setText("Regalia " + VERSION);
         titleView.setTextColor(COLOR_GOLD); // v1.2.3 round-44 (B6)
@@ -735,6 +881,7 @@ public class MainActivity extends Activity {
 
         layout.addView(titleView);
         layout.addView(msgView);
+        layout.addView(retryBtn);
         return layout;
     }
 
@@ -751,6 +898,15 @@ public class MainActivity extends Activity {
     private void shutdownEngineOffMainThread(final StockfishNative engineToStop, String threadName) {
         new Thread(new Runnable() {
             public void run() {
+                try {
+                    // v1.2.4 round-152 (R46): resetEvalBatchForTeardown holds
+                    //   _evalOptionLock and may issue synchronous UCI writes;
+                    //   run it on the shutdown thread so onDestroy's main thread
+                    //   is not blocked waiting for engine I/O.
+                    engineToStop.resetEvalBatchForTeardown();
+                } catch (Exception e) {
+                    Log.w(TAG, "resetEvalBatchForTeardown failed", e); // mobsf-ignore: android_logging
+                }
                 try {
                     engineToStop.shutdown();
                 } catch (Exception e) {
@@ -906,6 +1062,17 @@ public class MainActivity extends Activity {
                  orientation == Configuration.ORIENTATION_PORTRAIT ? "portrait" : "undefined")); // mobsf-ignore: android_logging
         // Re-apply immersive mode after rotation
         enableImmersiveMode();
+        // v1.2.4 round-180 (E01, 1.4.4): system font scale changes apply to the WebView text.
+        if (newConfig.fontScale != _lastFontScale) {
+            _lastFontScale = newConfig.fontScale;
+            if (webView != null) {
+                try {
+                    webView.getSettings().setTextZoom(Math.round(100 * newConfig.fontScale));
+                } catch (Throwable e) {
+                    Log.w(TAG, "Failed to apply font scale on config change", e);
+                }
+            }
+        }
         // Trigger JS-side re-render to apply landscape/portrait CSS rules
         if (webView != null) {
             try {
@@ -936,6 +1103,15 @@ public class MainActivity extends Activity {
             } catch (Throwable e) {
                 Log.w(TAG, "webView.onResume failed", e);
             }
+            // v1.2.4 round-182 (F3): stats.html shares the high-contrast
+            //   preference through SharedPreferences; refresh the main page
+            //   when returning from the statistics Activity.
+            try {
+                webView.evaluateJavascript(
+                        "try{if(typeof _syncA11yContrastFromStore==='function')_syncA11yContrastFromStore();}catch(e){}",
+                        null
+                );
+            } catch (Throwable ignored) {}
         }
         enableImmersiveMode();
 
@@ -950,7 +1126,7 @@ public class MainActivity extends Activity {
         //   round closes that gap. The lock is fine-grained (not `this`) so
         //   unrelated main-thread entry points aren't blocked.
         synchronized (_stabilizationLock) {
-            if (isDestroyed) {
+            if (_destroyed) {
                 // Activity is being destroyed — skip (matches onDestroy's
                 // short-circuit in toggleStabilization).
             } else if (stabilizationEnabled && stabilizationHelper != null) {
@@ -966,20 +1142,81 @@ public class MainActivity extends Activity {
             Log.i(TAG, "onResume: engine not ready, retrying");
             initEngineAfterPermissions();
         }
-
-        // v1.0.2 FEATURE: Handle pending review request from StatsActivity.
-        if (pendingStatsReviewRequest) {
-            // round-47 (S2696 kept): pendingStatsReviewRequest 为跨 Activity 一次性请求标记（StatsActivity 写、此处消费），有意保持 static。
-            pendingStatsReviewRequest = false;
-            // Enter review mode on the main WebView
-            if (webView != null) {
-                webView.evaluateJavascript("if(typeof onStatsRequestReview==='function')onStatsRequestReview()", null);
+        // v1.2.4 round-95 (C6): an engine that is ALREADY ready still needs
+        //   its deferred foreground-service start retried. round-94 only
+        //   consumed the flag to show a toast, so the keep-alive stayed lost.
+        if (stockfishEngine != null) {
+            try {
+                EngineService.retryStartIfPending(getApplicationContext());
+            } catch (Throwable re) {
+                Log.w(TAG, "deferred FGS retry on resume failed", re);
             }
         }
 
-        // v1.0.4 Rev28: If the user imported a PGN on the stats page (via 🗃️
-        // Paste PGN or 📂 Select PGN File) and then returned to the main
-        // activity, prompt "🗃️ Import PGN to game?" Yes/No/Cancel.
+        // v1.2.4 round-175 (P1-04): only consume the one-shot review request
+        //   once the chess.html document has actually loaded and the JS callback
+        //   confirms receipt. Before load, evaluateJavascript ran in a blank page,
+        //   the flag was cleared first, and the review request was lost forever.
+        dispatchPendingStatsReview();
+
+        dispatchPendingStatsImport();
+    }
+
+    /** Called by ChessWebViewClient.onPageFinished for the main chess.html page. */
+    void onChessPageFinished() {
+        _chessPageLoaded = true;
+        // A request may have arrived while the Activity was recreated or while the
+        // page was still loading. Replay both one-shot handoffs now that JS exists.
+        dispatchPendingStatsReview();
+        dispatchPendingStatsImport();
+    }
+
+    private volatile boolean _chessPageLoaded = false;
+
+    private void dispatchPendingStatsReview() {
+        if (!pendingStatsReviewRequest) return;
+        if (_destroyed || isFinishing()) return;
+        final WebView view = webView;
+        if (!_chessPageLoaded || view == null) return;
+        try {
+            view.evaluateJavascript(
+                "(function(){try{if(typeof onStatsRequestReview==='function'){onStatsRequestReview();return 'ok';}return 'not-ready';}catch(e){return 'error';}})()",
+                new android.webkit.ValueCallback<String>() {
+                    @Override public void onReceiveValue(String value) {
+                        String result = null;
+                        if (value != null) {
+                            try {
+                                Object parsed = new org.json.JSONTokener(value).nextValue();
+                                result = (parsed instanceof String) ? (String) parsed : null;
+                            } catch (Throwable ignored) {
+                                result = null;
+                            }
+                        }
+                        // Clear only after JS confirms the handler ran; otherwise a later
+                        // onResume (or onPageFinished retry) must be allowed to deliver it.
+                        if ("ok".equals(result)) pendingStatsReviewRequest = false;
+                    }
+                });
+        } catch (Throwable e) {
+            Log.w(TAG, "dispatchPendingStatsReview failed", e);
+        }
+    }
+
+    /**
+     * v1.2.4 round-169 (J65): extracted verbatim from onResume() so the SAME handoff can be
+     * retried when a PGN export settles (the page refused it with 'not-taken' while a save
+     * prompt was busy). Every guard below — payload presence, request number, in-flight
+     * record, live WebView — applies to the retry exactly as it does to a fresh resume.
+     *
+     * v1.0.4 Rev28: If the user imported a PGN on the stats page (via 🗃️
+     * Paste PGN or 📂 Select PGN File) and then returned to the main
+     * activity, prompt "🗃️ Import PGN to game?" Yes/No/Cancel.
+     */
+    private void dispatchPendingStatsImport() {
+        dispatchPendingStatsImport(false);
+    }
+
+    private void dispatchPendingStatsImport(boolean fromExportSettle) {
         // The imported PGN text is stashed in StatsActivity.importedPGNOnStats
         // (a static volatile field) by the stats page's setImportedPGN() bridge
         // method. We read it here (one-shot — clear immediately so a subsequent
@@ -990,34 +1227,255 @@ public class MainActivity extends Activity {
         // back on MainActivity); Cancel in this context = dismiss the prompt
         // without importing. The "stay on stats" behavior is handled in
         // stats.html's returnToGame() interceptor.
-        if (StatsActivity.importedPGNOnStats != null) {
-            final String importedPGN = StatsActivity.importedPGNOnStats;
-            // round-47 (S2696 kept): importedPGNOnStats 为跨 Activity 静态握手字段（StatsActivity 写入、此处读取后清零），有意为之。
-            StatsActivity.importedPGNOnStats = null; // One-shot consume
+        // v1.2.4 round-94 (P1-17): the one-shot handshake is consumed ONLY
+        //   after the payload has actually been handed to JS. The old code
+        //   nulled the static field first, so a WebView that was not ready
+        //   (fallback mode / chess.html still loading) destroyed the entire
+        //   stats-page import with no log and no user feedback.
+        final long handoffNow = android.os.SystemClock.elapsedRealtime();
+        // v1.2.4 round-122 (R122-13): the payload TEXT cannot identify a
+        //   request — two imports of the same PGN are byte-identical — so the
+        //   request number issued by setImportedPGN() is the identity.
+        // v1.2.4 round-156 (N44): read the request number BEFORE the text —
+        //   setImportedPGN() publishes text then number, so number-first can
+        //   never pair an old text with a newer number and clear the newer one.
+        final long pendingStatsPgnReq = StatsActivity.importedPgnRequestNo;
+        final String pendingStatsPgn = StatsActivity.importedPGNOnStats;
+        if (pendingStatsPgn != null
+                && statsImportHandoffInFlight(_statsImportHandoffDispatchedAt, handoffNow)
+                && pendingStatsPgnReq == _statsImportHandoffDispatchedPgnReq) {
+            // v1.2.4 round-117 (R117-05): the previous dispatch has not been
+            //   answered yet, so dispatching the SAME payload again would create
+            //   a second JS import action. Skipped, not dropped: the callback
+            //   still clears the payload on ok/deferred, and the timeout
+            //   re-enables a retry if it never answers.
+            // v1.2.4 round-118 (R118-01): a DIFFERENT payload is a new import and
+            //   must be dispatched even while the older receipt is pending.
+            // v1.2.4 round-122 (R122-13): "same" is now decided by REQUEST
+            //   NUMBER, not by text — the same PGN imported twice is two
+            //   requests, and the second one must be dispatched.
+            Log.i(TAG, "Stats import-back handoff still in flight — skipping duplicate dispatch"); // mobsf-ignore: android_logging
+            // v1.2.4 round-171 (#40): remember an export-settle retry that was skipped behind
+            //   this in-flight request; its receipt posts exactly one retry afterwards.
+            if (fromExportSettle) _statsImportSettleRetryArmed = true;
+        } else if (pendingStatsPgn != null) {
+            final String importedPGN = pendingStatsPgn;
             if (webView != null && importedPGN.length() > 0) {
-                // JSON-encode the PGN text for safe JS string passing.
-                String jsonPGN;
+                // v1.2.4 round-185 (CodeQL js/xss): never interpolate PGN text into a
+                // JavaScript source string. Base64 is a fixed ASCII alphabet, and the
+                // page decodes the UTF-8 bytes with atob + TextDecoder before handing
+                // the string to the existing import/retry dialogs.
+                final String payloadB64;
                 try {
-                    jsonPGN = new org.json.JSONObject().put("pgn", importedPGN).toString();
+                    payloadB64 = android.util.Base64.encodeToString(
+                            importedPGN.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                            android.util.Base64.NO_WRAP);
                 } catch (Throwable je) {
-                    Log.e(TAG, "JSON encoding failed for stats import-back PGN", je);
-                    jsonPGN = "{\"pgn\":\"\"}";
+                    Log.e(TAG, "Base64 encoding failed for stats import-back PGN", je);
+                    return;
                 }
+                final long myDispatchSeq = _beginStatsImportHandoff(handoffNow, pendingStatsPgnReq);
                 webView.evaluateJavascript(
-                    "if(typeof _showStatsImportBackPrompt==='function'){try{var _d=" + jsonPGN +
-                    ";_showStatsImportBackPrompt(_d.pgn);}catch(e){console.error('stats import-back prompt error:',e);}}",
-                    null);
+                    "(function(){try{" +
+                    "var _b='" + payloadB64 + "';var _s;" +
+                    "try{var _bin=atob(_b);var _u=new Uint8Array(_bin.length);" +
+                    "for(var _i=0;_i<_bin.length;_i++)_u[_i]=_bin.charCodeAt(_i);" +
+                    "_s=new TextDecoder('utf-8').decode(_u);}catch(_de){return 'decode-error';}" +
+                    // v1.2.4 round-163 (C1-8): ok/deferred is returned ONLY when JS
+                    // actually took the request (boolean true); busy/invalid/refused
+                    // returns not-taken so the Java callback retains the pending PGN.
+                    "if(typeof _showStatsImportBackPrompt==='function'){" +
+                    "var _t=_showStatsImportBackPrompt(_s," + pendingStatsPgnReq + ");" +
+                    "return _t===true?'ok':'not-taken';}" +
+                    // Page not ready: hand the PGN to the JS-side retry/discard
+                    // dialog so it is owned by JS rather than a static field.
+                    "if(typeof _showStatsPgnHandoffPrompt==='function'){" +
+                    "var _h=_showStatsPgnHandoffPrompt(_s," + pendingStatsPgnReq + ");" +
+                    "return _h===true?'deferred':'not-taken';}" +
+                    "return 'unavailable';}catch(e){return 'error';}})()",
+                    new android.webkit.ValueCallback<String>() {
+                        @Override public void onReceiveValue(String v) {
+                            // v1.2.4 round-95 (C8 / CodeRabbit Minor):
+                            //   Chromium JSON-encodes a JS string result, so
+                            //   'unavailable' arrives as "\"unavailable\"".
+                            //   The old !"unavailable".equals(v) was ALWAYS
+                            //   true — 'error' and 'unavailable' both cleared
+                            //   the pending PGN. Only an explicit success may
+                            //   consume it.
+                            String result = null;
+                            if (v != null) {
+                                try {
+                                    Object parsed = new org.json.JSONTokener(v).nextValue();
+                                    result = (parsed instanceof String) ? (String) parsed : null;
+                                } catch (Throwable pe) {
+                                    result = null;
+                                }
+                            }
+                            if ("ok".equals(result) || "deferred".equals(result)) {
+                                // The PGN is now owned by JS (delivered or
+                                // held by the handoff dialog).
+                                Log.i(TAG, "Stats import-back handoff: " + result); // mobsf-ignore: android_logging
+                                // v1.2.4 round-118 (R118-01): clear ONLY the payload
+                                //   this callback dispatched. A newer PGN written while
+                                //   the receipt was pending must survive.
+                                // v1.2.4 round-122 (R122-13): the identity is the REQUEST
+                                //   NUMBER — comparing the text cleared a NEWER import
+                                //   that happened to carry the same PGN.
+                                // v1.2.4 round-158 (N80): a receipt from a retired page
+                                //   (destroyed/replaced WebView) no longer owns the handoff
+                                //   record — only the live dispatch may consume the PGN.
+                                if (pendingStatsPgnReq == StatsActivity.importedPgnRequestNo
+                                        && myDispatchSeq == _statsImportHandoffDispatchedSeq.get()) {
+                                    StatsActivity.importedPGNOnStats = null;
+                                }
+                            } else {
+                                // unavailable / error / null / parse failure:
+                                // keep the static field for a later onResume.
+                                Log.w(TAG, "Stats import-back: not consumed (" + v + ") — retaining PGN"); // mobsf-ignore: android_logging
+                            }
+                            // v1.2.4 round-117 (R117-05): the handoff is answered
+                            //   either way, so a later onResume may dispatch again.
+                            // v1.2.4 round-120 (R120-02): only clear the record when it
+                            //   still belongs to THIS dispatch; a newer dispatch's record
+                            //   must survive an older receipt.
+                            _clearStatsImportHandoffIfOwned(myDispatchSeq);
+                            // v1.2.4 round-171 (#40): an export-settle retry skipped behind this
+                            //   in-flight request is posted once now that the record is cleared, but
+                            //   only if the SAME request and payload are still pending. The flag is
+                            //   consumed before posting, so a settle can retry at most once.
+                            if (_statsImportSettleRetryArmed) {
+                                _statsImportSettleRetryArmed = false;
+                                if (StatsActivity.importedPGNOnStats != null
+                                        && StatsActivity.importedPgnRequestNo == pendingStatsPgnReq) {
+                                    final WebView retryView = webView;
+                                    if (retryView != null && !_destroyed && !isFinishing()) {
+                                        retryView.post(new Runnable() {
+                                            @Override public void run() {
+                                                if (_destroyed || isFinishing()) return;
+                                                dispatchPendingStatsImport();
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    });
             }
+            // webView == null: deliberately RETAIN the payload (no data loss).
         }
+    }
+
+    /**
+     * v1.2.4 round-169 (J65): SafPickerHelper has just queued a PGN export receipt
+     * (onPGNExported / onPGNExportCancelled) for the page, so the page's save-busy check is
+     * being released. Retry a retained stats-page import once — posted to the WebView so it
+     * runs AFTER the receipt already enqueued on the main looper. The dispatch re-checks the
+     * request number, the in-flight record and the live WebView, and the page ignores a
+     * request it has already taken over.
+     */
+    void onPgnExportSettled() {
+        final WebView view = webView;
+        if (view == null) return;
+        view.post(new Runnable() {
+            @Override public void run() {
+                if (_destroyed || isFinishing()) return; // a retired page gets no new import
+                dispatchPendingStatsImport(true);
+            }
+        });
     }
 
     // v1.0.2 FEATURE: Static flag for cross-activity communication with StatsActivity
     public static volatile boolean pendingStatsReviewRequest = false;
 
-    // v1.2.3 round-44 (B1/B7): dedup flag — at most one flush per
-    //   backgrounding episode (pause->stop->destroy chains would otherwise
-    //   flush 3x). Reset in onResume. onDestroy bypasses the dedup via
-    //   force=true so the FINAL flush is never skipped.
+    // v1.2.4 round-117 (R117-05): the stats-page PGN handoff is one-shot, but the
+    //   static payload is only cleared inside the evaluateJavascript callback. A
+    //   second onResume before that callback arrives used to dispatch the SAME
+    //   PGN again, and the JS side has no re-entry guard, so the user could get a
+    //   second save prompt or a duplicate import. This records WHEN a handoff was
+    //   dispatched so a still-pending one suppresses the duplicate. It is a
+    //   TIMESTAMP, not a latch: a callback that never arrives can never block
+    //   later handoffs permanently.
+    private static final long STATS_IMPORT_HANDOFF_TIMEOUT_MS = 10000L;
+    private static volatile long _statsImportHandoffDispatchedAt = 0L;
+    // v1.2.4 round-118 (R118-01): the in-flight guard must be bound to the payload
+    //   it dispatched. A NEWER PGN written while an older receipt is still pending
+    //   must not be suppressed by the timestamp, and the older callback must not
+    //   clear it.
+    // v1.2.4 round-122 (R122-13): the request number of the dispatched payload
+    //   — the IDENTITY of a stats-page import. Two imports of the same PGN are
+    //   byte-identical, so the text record above cannot tell them apart; the
+    //   duplicate-dispatch guard and the receipt compare numbers instead.
+    //   No separate reset is needed: the number is only consulted while the
+    //   record is in flight, and the next dispatch overwrites it.
+    private static volatile long _statsImportHandoffDispatchedPgnReq = 0L;
+    // v1.2.4 round-120 (R120-02): a receipt may only clear the record of its OWN
+    //   dispatch. Without an identity, A's late receipt cleared B's record and B
+    //   could be dispatched a second time.
+    // v1.2.4 round-120b: the dispatch identity is an AtomicLong. A volatile long
+    //   with ++ is a read-modify-write, so two concurrent dispatches could take
+    //   the SAME sequence number and a receipt would then clear the other
+    //   dispatch's record (SonarCloud java:S3078, BUG). The static writes are
+    //   funnelled through the two static helpers below (java:S2696).
+    private static final java.util.concurrent.atomic.AtomicLong _statsImportHandoffSeq =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    private static final java.util.concurrent.atomic.AtomicLong _statsImportHandoffDispatchedSeq =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    // v1.2.4 round-171 (#40): one-shot retry for an export-settle dispatch that was skipped
+    //   because the SAME request was still in flight. Consumed by its receipt; never loops.
+    private boolean _statsImportSettleRetryArmed = false;
+
+    /**
+     * v1.2.4 round-120b: claim the next dispatch identity and publish the record.
+     * Static on purpose — every write here is to a static field, and keeping them
+     * in one static helper keeps the instance method free of static writes.
+     *
+     * @return the sequence number that identifies THIS dispatch
+     */
+    private static long _beginStatsImportHandoff(long dispatchedAt, long pgnRequestNo) {
+        final long seq = _statsImportHandoffSeq.incrementAndGet();
+        _statsImportHandoffDispatchedAt = dispatchedAt;
+        _statsImportHandoffDispatchedPgnReq = pgnRequestNo;
+        _statsImportHandoffDispatchedSeq.set(seq);
+        return seq;
+    }
+
+    /**
+     * v1.2.4 round-120b: release the record only while it still belongs to the
+     * dispatch whose receipt just arrived (round-120 R120-02 semantics, unchanged).
+     */
+    private static void _clearStatsImportHandoffIfOwned(long seq) {
+        if (seq == _statsImportHandoffDispatchedSeq.get()) {
+            _statsImportHandoffDispatchedAt = 0L;
+                _statsImportHandoffDispatchedSeq.set(0L);
+        }
+    }
+
+    /**
+     * v1.2.4 round-154 (C11): drop the record when the page it belongs to retires. The
+     * record is static, so a WebView teardown that left it in place made the NEXT
+     * Activity's onResume suppress its dispatch for up to STATS_IMPORT_HANDOFF_TIMEOUT_MS.
+     * A receipt from the live page still releases its own record via the helper above.
+     */
+    private static void _releaseStatsImportHandoff() {
+        _statsImportHandoffDispatchedAt = 0L;
+        _statsImportHandoffDispatchedSeq.set(0L);
+    }
+
+    /** v1.2.4 round-117 (R117-05): true while a stats-page PGN handoff dispatched
+     *  at {@code dispatchedAtElapsedMs} may still be waiting for its callback.
+     *  Static and side-effect free so the host-Java contract test can exercise it
+     *  with injected timestamps. */
+    static boolean statsImportHandoffInFlight(long dispatchedAtElapsedMs, long nowElapsedMs) {
+        return dispatchedAtElapsedMs != 0L
+                && nowElapsedMs >= dispatchedAtElapsedMs
+                && nowElapsedMs - dispatchedAtElapsedMs < STATS_IMPORT_HANDOFF_TIMEOUT_MS;
+    }
+
+    // v1.2.3 round-44 (B1/B7): dedup token — at most one flush per backgrounding
+    //   episode (pause->stop chains would otherwise flush 3x). Reset in onResume.
+    //   v1.2.4 round-184 (F-04): ONLY the backgrounding entry (onPause / onStop /
+    //   onUserLeaveHint) sets this token; onTrimMemory / onSaveInstanceState use
+    //   flushAllStateForced() and never consume it; onDestroy flushes unconditionally.
     private volatile boolean flushedSinceResume = false;
 
     // v1.2.3 round-51 (BG-1): true between onResume and onPause. Read by
@@ -1036,6 +1494,29 @@ public class MainActivity extends Activity {
     //   deferred pause moot).
     // round-53 (S116 kept): same `_xxx` project field-naming convention.
     private volatile boolean _webViewPausedForBatch = false;
+    /**
+     * v1.2.4 round-108 (B-10): how long flushAllState waits for the
+     * evaluateJavascript receipt before flushing SharedPreferences anyway.
+     *
+     * The receipt fires once the JS eval-cache flush has actually run, so the
+     * "JS first, prefs second" ordering holds whenever it arrives. It can also
+     * never arrive (WebView being torn down, renderer gone), and the old code
+     * covered that with an UNCONDITIONAL direct flush — which ran BEFORE the JS
+     * flush in practice (evaluateJavascript is async), so it broke the very
+     * ordering it was supposed to protect while ALSO doing the work twice: every
+     * pause/stop did two synchronous full SharedPreferences commits on the UI
+     * thread, and persistentFlush()'s empty editor still writes the whole
+     * in-memory map back to disk (it is NOT a no-op).
+     *
+     * 300 ms: a normal JS eval-cache flush completes in single-digit
+     * milliseconds, so this never pre-empts it; and it is far below the
+     * post-onPause SIGKILL window, so prefs still land. **This value has NOT
+     * been calibrated on a device** — if HyperOS kills faster than 300 ms after
+     * onPause on the target hardware, lower it. The ordering is the contract,
+     * not the exact delay: the two writers touch different files (prefs vs
+     * eval_cache.json), so a pre-empted flush loses ordering but not data.
+     */
+    private static final long FLUSH_RECEIPT_FALLBACK_MS = 300L;
 
     /**
      * v1.2.3 round-44 (B1/B7): unified lifecycle state flush, delegating target
@@ -1054,21 +1535,43 @@ public class MainActivity extends Activity {
      *   for the paths where the callback never fires (WebView being torn
      *   down, renderer gone) — an extra empty commit() is idempotent.
      *
-     * @param reason caller tag for logging
-     * @param force  when true (onDestroy only), flush even if already flushed
-     *               since resume — the destroy flush is the last chance before
-     *               process death and must not be deduped away.
+     * @param reason      caller tag for logging
+     * @param force       when true skip the dedup check (foreground-triggered idempotent
+     *                    refreshes and the final destroy flush always run)
+     * @param markFlushed when true (backgrounding entry only: onPause/onStop/
+     *                    onUserLeaveHint) consume the per-episode dedup token; a forced
+     *                    refresh never changes the token so a later backgrounding still
+     *                    performs its own flush.
      */
-    private void flushAllState(final String reason, boolean force) {
+    private void flushAllState(final String reason, boolean force, boolean markFlushed) {
         if (!force && flushedSinceResume) {
             Log.d(TAG, "flushAllState(" + reason + ") skipped — already flushed since resume"); // mobsf-ignore: android_logging
             return;
         }
-        flushedSinceResume = true;
+        if (markFlushed) {
+            flushedSinceResume = true;
+        }
+        // v1.2.4 round-108 (B-10): one flush, in the documented order.
+        //   The unconditional direct flushSharedPreferencesQueue(reason) that
+        //   used to sit after this block is REMOVED. It ran synchronously before
+        //   the JS flush could possibly have executed (evaluateJavascript is
+        //   async), so it violated the "JS first" ordering it claimed to protect
+        //   while doing the work twice: every pause/stop performed two
+        //   synchronous full SharedPreferences commits on the UI thread, and
+        //   persistentFlush()'s empty editor writes the whole in-memory map back
+        //   to disk — it is not the idempotent no-op the old comment claimed.
+        //   The queue holds real data (Regalia_recovery is a whole game's recovery
+        //   JSON; the legacy eval-cache JSON reaches hundreds of KB), so this was
+        //   main-thread I/O exactly when onPause needs to return fast.
+        //   AtomicBoolean makes the receipt path and the fallback path mutually
+        //   exclusive, so exactly one flush runs.
         if (webView != null) {
+            final java.util.concurrent.atomic.AtomicBoolean flushed =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
             try {
                 webView.evaluateJavascript(
-                        "try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();}catch(e){}",
+                        "try{if(typeof _flushReviewEvalCache==='function')_flushReviewEvalCache();"
+                        + "if(typeof _saveRecoverySnapshot==='function')_saveRecoverySnapshot();}catch(e){}",
                         new android.webkit.ValueCallback<String>() {
                             @Override
                             public void onReceiveValue(String value) {
@@ -1076,12 +1579,35 @@ public class MainActivity extends Activity {
                                 //   dispatch completed; chain the SharedPreferences flush
                                 //   AFTER it so the queue ordering actually holds.
                                 Log.d(TAG, "flushAllState(" + reason + "): JS eval-cache flush dispatched"); // mobsf-ignore: android_logging
-                                flushSharedPreferencesQueue(reason);
+                                if (flushed.compareAndSet(false, true)) {
+                                    flushSharedPreferencesQueue(reason);
+                                }
                             }
                         });
-            } catch (Throwable ignored) {}
+                // Safety net for the paths where the receipt never fires (WebView
+                //   being torn down, renderer gone). This is the replacement for
+                //   the removed unconditional call — bounded, and it cannot
+                //   double-flush because it shares the AtomicBoolean.
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (flushed.compareAndSet(false, true)) {
+                            Log.w(TAG, "flushAllState(" + reason + "): no JS flush receipt within "
+                                    + FLUSH_RECEIPT_FALLBACK_MS + "ms — flushing prefs via fallback"); // mobsf-ignore: android_logging
+                            flushSharedPreferencesQueue(reason);
+                        }
+                    }
+                }, FLUSH_RECEIPT_FALLBACK_MS);
+            } catch (Throwable e) {
+                // evaluateJavascript itself threw — there is no receipt to wait
+                //   for, so flush immediately rather than lose the prefs write.
+                if (flushed.compareAndSet(false, true)) {
+                    flushSharedPreferencesQueue(reason);
+                }
+            }
+        } else {
+            // No WebView to wait on — flush directly.
+            flushSharedPreferencesQueue(reason);
         }
-        flushSharedPreferencesQueue(reason);
     }
 
     /**
@@ -1090,17 +1616,35 @@ public class MainActivity extends Activity {
      *   one guarded implementation.
      */
     private void flushSharedPreferencesQueue(String reason) {
-        if (stockfishEngine != null) {
+        // v1.2.4 round-115 (P1-14): fall back to the instance StockfishNative keeps for
+        //   flushing. After the fallback UI or a failed re-creation set
+        //   stockfishEngine = null, this used to become a silent no-op and pending
+        //   SharedPreferences writes (the recovery JSON among them) were lost when
+        //   the process died.
+        StockfishNative flushEngine = stockfishEngine != null
+                ? stockfishEngine : StockfishNative.flushInstance();
+        if (flushEngine != null) {
             try {
-                stockfishEngine.persistentFlush();
+                if (!flushEngine.persistentFlush()) {
+                    Log.w(TAG, "persistentFlush reported a failed commit (" + reason + ")"); // mobsf-ignore: android_logging
+                }
             } catch (Exception e) {
                 Log.w(TAG, "persistentFlush failed (" + reason + ")", e); // mobsf-ignore: android_logging
             }
         }
     }
 
+    /** Backgrounding entry (onPause / onStop / onUserLeaveHint): deduplicated per
+     *  foreground episode by flushedSinceResume (v1.2.4 round-184 F-04). */
     private void flushAllState(String reason) {
-        flushAllState(reason, false);
+        flushAllState(reason, false, true);
+    }
+
+    /** v1.2.4 round-184 (F-04): idempotent forced refresh for foreground triggers
+     *  (onTrimMemory / onSaveInstanceState) and the final onDestroy flush. Never
+     *  consumes the backgrounding dedup token. */
+    private void flushAllStateForced(String reason) {
+        flushAllState(reason, true, false);
     }
 
     /**
@@ -1162,12 +1706,12 @@ public class MainActivity extends Activity {
         //   any writes queued by persistentSet()'s async apply() would be lost).
         flushAllState("pause");
         // v1.2.3 round-51 (BG-1): while an analyze-all eval batch is active,
-        //   SKIP webView.onPause(). Pausing a WebView freezes ALL of its JS
-        //   timers (Chromium setPauseTimers semantics), which would stall the
+        //   SKIP webView.onPause(). onPause() pauses animations and plugins; it
+        //   does NOT freeze the page's JS timers (only pauseTimers() does, and
+        //   we never call it). The skip is kept for the round-51 design: the
         //   batch's step chain (_reviewAnalyzeAdvance's setTimeout(0) yield and
-        //   the 60s per-step safety net) until the app returns to the
-        //   foreground — the "analyze-all continues in the background" feature
-        //   (round-51) requires the timers to keep firing. The other two
+        //   the 60s per-step safety net) keeps running while the app is in the
+        //   background — the "analyze-all continues in the background" feature
         //   background-survival legs are already in place: the EngineService
         //   foreground service keeps the process (and the WebView renderer)
         //   from being frozen/killed, and the partial wake lock is re-armed on
@@ -1203,7 +1747,20 @@ public class MainActivity extends Activity {
      *   always on the main thread.
      */
     void onEvalDeepBatchEnded() {
+        // v1.2.4 round-115 (P2-7): a batch that ends after teardown began must not
+        //   touch the WebView — the deferred pause is moot by then.
+        if (_destroyed) {
+            _webViewPausedForBatch = false;
+            return;
+        }
         boolean wasDeferred = _webViewPausedForBatch;
+        // v1.2.4 round-124 (B5-17): a NEWER batch may already be requested or
+        //   running — pausing the WebView now would stop ITS JS timers until the
+        //   app returns to the foreground. Keep the deferred flag for that
+        //   batch's own END notification (onResume() clears it).
+        if (wasDeferred && stockfishEngine != null && stockfishEngine.isEvalDeepBatchActive()) {
+            return;
+        }
         _webViewPausedForBatch = false;
         if (wasDeferred && !_activityResumed && webView != null) {
             try {
@@ -1233,7 +1790,8 @@ public class MainActivity extends Activity {
     @Override
     public void onDestroy() {
         // OPT: P0 - Set destroyed flag first so delayed callbacks check it before executing.
-        isDestroyed = true;
+        _destroyed = true;
+        _chessPageLoaded = false;
 
         // v1.2.3 round-48 (BUG-2): unregister the API 33+ back callback so the
         //   dispatcher cannot invoke a destroyed Activity.
@@ -1275,7 +1833,7 @@ public class MainActivity extends Activity {
         //   any eval data that arrived since the onStop flush must hit disk
         //   (Rev22 rationale: JS eval-cache first, then SharedPreferences —
         //   that order now lives in flushAllState).
-        flushAllState("destroy", true);
+        flushAllStateForced("destroy");
         // Notify JS to clean up event listeners and timers before destroying
         // the WebView. v1.2.3 round-44 (B2): the teardown is CHAINED to this
         //   evaluateJavascript's value callback so the JS cleanup (and the
@@ -1286,7 +1844,15 @@ public class MainActivity extends Activity {
         // v1.2.4 round-85 (SonarCloud S3776, PR #64): the chained JS-cleanup
         //   teardown and the off-main-thread engine shutdown live in their own
         //   helpers now — behavior identical.
+        // v1.2.4 round-154 (C11): the page this record belonged to is retiring — drop it so
+        //   the next Activity can dispatch its own stats-page PGN immediately.
+        _releaseStatsImportHandoff();
         scheduleChainedWebViewTeardown();
+        // v1.2.4 round-115 (P2-7) + round-154 (B32): symmetric end for an in-flight analyze-all
+        //   batch. The batch flags (_evalDeepBatchActive / _evalOptionsApplied) are NOT cleared
+        //   here on purpose: resetEvalBatchForTeardown() takes _evalOptionLock and may issue
+        //   synchronous UCI writes, so shutdownEngineOffMainThread() below runs it on its own
+        //   thread — the main thread must not wait for engine I/O (round-152 R46).
         if (stockfishEngine != null) {
             // v1.2.4 round-84 (R77 ROB-04) + round-85 (PR #64 review): off-main-
             //   thread engine shutdown; EngineService.stop() is ownership-
@@ -1399,9 +1965,7 @@ public class MainActivity extends Activity {
     public void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         try {
-            outState.putBoolean("engineInitialized", engineInitialized);
-            outState.putBoolean("fallbackMode", _isFallbackMode);
-            flushAllState("saveInstanceState");
+            flushAllStateForced("saveInstanceState");
         } catch (Throwable e) {
             Log.w(TAG, "onSaveInstanceState failed", e);
         }
@@ -1418,7 +1982,7 @@ public class MainActivity extends Activity {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_MODERATE) {
             try {
-                flushAllState("trimMemory");
+                flushAllStateForced("trimMemory");
             } catch (Exception e) {
                 Log.w(TAG, "onTrimMemory flush failed", e);
             }
@@ -1457,7 +2021,11 @@ public class MainActivity extends Activity {
             try {
                 if (stockfishEngine != null && (requestCode == StockfishNative.REQUEST_CODE_EXPORT_SETTINGS
                         || requestCode == StockfishNative.REQUEST_CODE_EXPORT_PGN)) {
-                    stockfishEngine.cancelPendingExport();
+                    // v1.2.4 round-100 (T-51): cancel ONLY this request code's
+                    //   pending export. The old global cancel emptied EVERY
+                    //   pending slot, so cancelling the settings export also
+                    //   destroyed the PGN export that was still in flight.
+                    stockfishEngine.cancelPendingExport(requestCode);
                 }
             } catch (Exception ignored) {}
             // v1.2.3 round-49 (BUG-19): symmetry with the export-cancel path
@@ -1470,18 +2038,47 @@ public class MainActivity extends Activity {
             //   is nothing to clear — this just completes the notification
             //   symmetry and leaves a diagnostic trace. Fired even when
             //   stockfishEngine is null (the JS side does not depend on it).
+            // v1.2.4 round-124 (B7-06): read the pending pick id BEFORE it is
+            //   released, so the receipt can name the pick that was cancelled.
+            String cancelledPgnId = null;
+            if (stockfishEngine != null && requestCode == StockfishNative.REQUEST_CODE_IMPORT_PGN) {
+                try {
+                    cancelledPgnId = stockfishEngine.peekPendingPgnRequestId();
+                    if (cancelledPgnId != null && !cancelledPgnId.matches("[A-Za-z0-9_#-]+")) cancelledPgnId = null;
+                } catch (Exception ignored) {
+                    Log.w(TAG, "pending import slot id peek: best-effort read failed; continuing");
+                }
+            }
             if (webView != null && (requestCode == StockfishNative.REQUEST_CODE_IMPORT_SETTINGS
                     || requestCode == StockfishNative.REQUEST_CODE_IMPORT_PGN)) {
                 try {
                     webView.evaluateJavascript("try{if(typeof onImportCancelled==='function')onImportCancelled('"
                             + (requestCode == StockfishNative.REQUEST_CODE_IMPORT_SETTINGS ? "settings" : "pgn")
-                            + "');}catch(e){}", null);
+                            + "'," + (cancelledPgnId == null ? "null" : "'" + cancelledPgnId + "'")
+                            + ");}catch(e){}", null);
                 } catch (Throwable ignored) {}
+            }
+            // v1.2.4 round-123 (R123-21): the PGN import slot is now ARMED while a
+            //   picker is pending (a second open is refused as "busy"), so a cancelled
+            //   picker MUST release it — otherwise every later import would be refused
+            //   until restart. handlePGNFilePickerResult(null) takes SafPickerHelper's
+            //   cancel branch, which clears the slot. (The round-49 note above about
+            //   "nothing to clear" no longer holds for the PGN import chain.)
+            if (stockfishEngine != null && requestCode == StockfishNative.REQUEST_CODE_IMPORT_PGN) {
+                try {
+                    stockfishEngine.handlePGNFilePickerResult(null);
+                } catch (Exception ignored) {}
             }
             return;
         }
         // v1.2.3 round-44 (B4): engine bridge missing — notify JS so the
         //   file-picker UI doesn't hang silently.
+        // v1.2.4 round-108 (B-09): no pending-export release here, by
+        //   construction. SafPickerHelper is owned by stockfishEngine, so it is
+        //   unreachable from this branch — and it also cannot hold a record:
+        //   openCreateDocumentPicker is reached only through the engine bridge,
+        //   so a null engine means no export was ever launched. The real leak
+        //   path was the data == null branch below, which is fixed.
         if (stockfishEngine == null) {
             if (webView != null) {
                 try {
@@ -1495,10 +2092,61 @@ public class MainActivity extends Activity {
         //   of scope this wave), so surface the error to JS here at the
         //   forwarding layer instead of dropping it.
         if (data == null) {
+            // v1.2.4 round-108 (B-09): release the pending export record BEFORE
+            //   returning. This early return used to post the JS error and leave
+            //   the record in SafPickerHelper's per-request-code map forever:
+            //   openCreateDocumentPicker's guard then refused EVERY later export
+            //   of the same kind with "export_already_in_progress" until the
+            //   process restarted, and a PGN record pins up to 10 MB
+            //   (FileIoHelper.PGN_MAX_CHARS) in memory. releasePendingExport()
+            //   drops the record without a cancel receipt, because the
+            //   onFilePickerError below is already the JS-facing report.
+            //   stockfishEngine is non-null here (checked above).
+            // v1.2.4 round-112 (WORK-01): this cleanup is BEST-EFFORT. The
+            //   pending-export record lives in the engine bridge; a failure
+            //   here must NOT abort the handler, because the JS error
+            //   receipt below is what closes the picker UI — swallowing it
+            //   would leave the user staring at a dialog that never
+            //   resolves. The exception is therefore caught and the flow
+            //   continues.
+            //   The log line is STATIC on purpose: no PGN text, no URI, no
+            //   export content and no exception detail (an exception
+            //   message is not content-free by construction) may reach
+            //   logcat from this path.
+            try {
+                stockfishEngine.releasePendingExport(requestCode);
+            } catch (Exception ignored) {
+                Log.w(TAG, "releasePendingExport: best-effort pending-export cleanup failed; continuing");
+            }
             if (webView != null) {
                 try {
                     webView.evaluateJavascript("try{if(typeof onFilePickerError==='function')onFilePickerError('no_data');}catch(e){}", null);
                 } catch (Throwable ignored) {}
+            }
+            // v1.2.4 round-124 (A1 / B6-04): RESULT_OK with null data must also
+            //   release the PGN import slot — releasePendingExport() only clears
+            //   the EXPORT map, so every later import stayed "busy" until the
+            //   process restarted. v1.2.4 round-124 (B7-06): the receipt names
+            //   the cancelled pick so the page can hand the previous id back.
+            if (requestCode == StockfishNative.REQUEST_CODE_IMPORT_PGN) {
+                String cancelledPgnId = null;
+                try {
+                    cancelledPgnId = stockfishEngine.peekPendingPgnRequestId();
+                    if (cancelledPgnId != null && !cancelledPgnId.matches("[A-Za-z0-9_#-]+")) cancelledPgnId = null;
+                    stockfishEngine.handlePGNFilePickerResult(null);
+                } catch (Exception ignored) {
+                    // Best-effort like the export cleanup above: the JS receipt
+                    //   below is what closes the picker UI, so the flow must
+                    //   continue. Static message on purpose — no id, no URI and
+                    //   no export content may reach logcat from this path.
+                    Log.w(TAG, "pending import slot release: best-effort cleanup failed; continuing");
+                }
+                if (webView != null) {
+                    try {
+                        webView.evaluateJavascript("try{if(typeof onImportCancelled==='function')onImportCancelled('pgn',"
+                                + (cancelledPgnId == null ? "null" : "'" + cancelledPgnId + "'") + ");}catch(e){}", null);
+                    } catch (Throwable ignored) {}
+                }
             }
             return;
         }
@@ -1507,7 +2155,9 @@ public class MainActivity extends Activity {
                 stockfishEngine.handleFilePickerResult(data);
             } else if (requestCode == StockfishNative.REQUEST_CODE_EXPORT_SETTINGS
                     || requestCode == StockfishNative.REQUEST_CODE_EXPORT_PGN) {
-                stockfishEngine.handleExportFilePickerResult(data);
+                // v1.2.4 round-87 (T-20): the request code identifies WHICH
+                //   pending export this result belongs to.
+                stockfishEngine.handleExportFilePickerResult(data, requestCode);
             } else if (requestCode == StockfishNative.REQUEST_CODE_IMPORT_PGN) {
                 stockfishEngine.handlePGNFilePickerResult(data);
             }
@@ -1567,10 +2217,10 @@ public class MainActivity extends Activity {
         //   leaking sensors that onDestroy() thought it had stopped.
         //   The lock is fine-grained (_stabilizationLock, not `this`) so
         //   unrelated main-thread entry points (onResume, onPause) aren't
-        //   blocked by a long sensor unregister. isDestroyed is checked
+        //   blocked by a long sensor unregister. _destroyed is checked
         //   inside the lock to short-circuit post-destroy toggles.
         synchronized (_stabilizationLock) {
-            if (isDestroyed) {
+            if (_destroyed) {
                 // Activity is being destroyed — drop the toggle silently.
                 Log.i(TAG, "toggleStabilization ignored — Activity destroyed");
                 return;

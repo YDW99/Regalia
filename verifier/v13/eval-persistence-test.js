@@ -35,9 +35,11 @@ function make(opts={}){
   const timers=new Map();let nextTimer=1;const calls={file:0,legacy:0,local:0};
   const localStorage={getItem:()=>null,setItem:()=>{calls.local++;if(opts.local==='throw')throw new Error('local');}};
   const bridge={loadEvalCacheSync:()=>null,persistentGet:()=>null};
-  if(opts.file!==undefined){bridge.saveEvalCacheSync=()=>{calls.file++;if(opts.file==='throw')throw new Error('file');return opts.file;};}
-  if(opts.legacy!==undefined){bridge.persistentSetSync=()=>{calls.legacy++;if(opts.legacy==='throw')throw new Error('legacy');return opts.legacy;};}
+  if(opts.file!==undefined){bridge.saveEvalCacheSync=(json)=>{calls.file++;calls.fileJson=json;if(opts.file==='throw')throw new Error('file');return opts.file;};}
+  if(opts.legacy!==undefined){bridge.persistentSetSync=(k,json)=>{calls.legacy++;calls.legacyJson=json;if(opts.legacy==='throw')throw new Error('legacy');return opts.legacy;};}
+  if(opts.load!==undefined){bridge.loadEvalCacheSync=()=>opts.load;}
   const ctx=vm.createContext({console:{warn:()=>{}},localStorage,_batchWriteMode:false,_reviewEvalRequestedStep:-1,
+    _reviewGameToken:()=>(opts.token===undefined?'':opts.token),
     setTimeout:fn=>{const id=nextTimer++;timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id)});
   if(opts.bridge!==false)ctx.AndroidBridge=bridge;
   vm.runInContext(closure,ctx,{filename:'ai-bridge-cache.closure.js'});
@@ -46,7 +48,34 @@ function make(opts={}){
 }
 {
   const x=make({file:true,legacy:true});x.cache.clear();check(!x.cache._isDirty(),'file success clears forced dirty');
-  check(x.calls.file===1&&x.calls.legacy===0,'file success skips legacy fallback');
+  // v1.2.4 round-124 (B9): the fallback must carry the SAME record as the primary —
+  //   a failed atomic replace then still leaves a readable newer generation.
+  check(x.calls.file===1&&x.calls.legacy===1&&x.calls.fileJson===x.calls.legacyJson,'B9 the fallback carries the same record even when the primary succeeds');
+  {
+    const w=make({file:true,legacy:true});
+    w.cache.set(1,{eval:12,mate:0,depth:1,seldepth:1});
+    w.cache._flushSync();
+    const rec=JSON.parse(w.calls.fileJson);
+    check(rec.recordSchema===1&&Number.isFinite(rec.generation)&&rec.generation>=1&&typeof rec.checksum==='number'&&Array.isArray(rec.entries)&&rec.entries.length===1&&typeof rec.token==='string','B9 one record carries schema, generation, checksum, token and entries');
+    // A corrupted record is rejected; a valid one loads.
+    const good=w.calls.fileJson;
+    const bad=JSON.parse(good);bad.checksum=(bad.checksum+1)>>>0;
+    const y=make({file:true,legacy:true,load:JSON.stringify(bad)});
+    check(y.cache.peek(1)===undefined,'B9 a record whose checksum does not match is rejected');
+    const z=make({file:true,legacy:true,load:good});
+    check(z.cache.peek(1)!==undefined&&z.cache.recordToken()===rec.token,'B9 a valid record loads with its entries and token');
+  }
+}
+{
+  // v1.2.4 round-139j: a non-empty injected token must survive the persistence boundary —
+  //   comparing rec.token with itself passes even when the writer drops it or the reader
+  //   always returns ''.
+  const w=make({file:true,legacy:true,token:'tok-write-r139j'});
+  w.cache.set(1,{eval:12,mate:0,depth:1,seldepth:1});
+  w.cache._flushSync();
+  const rec=JSON.parse(w.calls.fileJson);
+  const z=make({file:true,legacy:true,load:w.calls.fileJson,token:'tok-read-r139j'});
+  check(rec.token==='tok-write-r139j'&&z.cache.recordToken()==='tok-write-r139j','R139j a non-empty game token survives the write and the reload');
 }
 {
   const x=make({file:false,legacy:true});x.cache.clear();check(!x.cache._isDirty()&&x.calls.legacy===1,'synchronous legacy success clears after file failure');
@@ -98,5 +127,41 @@ function make(opts={}){
 }
 {
   const x=make({file:false,legacy:false});x.cache.clear();x.cache.set(2,{eval:20});x.runTimer();check(x.cache._isDirty()&&x.calls.file===2,'a later mutation retries after forced failure');
+}
+/* --- v1.2.4 round-159 (N35): the review game token must identify the START POSITION.
+ * computeHash() is a 32-bit Zobrist hash that ignores the Chess960 rook-file fields, so two
+ * different starts could share one token and adopt each other's evals. --- */
+{
+  const SRC=path.join(root,'src/main/assets/chess.src');
+  const MODULES=['position-notation.js','evaluation-report.js','game-logic.js','chess960.js','pgn-standard.js','state-store.js','ai-bridge.js','tablebase.js','eco-data.js','ui-gameflow.js','ui-interactions.js','ui.js'];
+  const tctx={console,setTimeout,clearTimeout,setInterval,clearInterval,Date,Math,JSON,Number,String,Array,Object,Boolean,RegExp,Error,Promise,Map,Set,Symbol,parseInt,parseFloat,isNaN,isFinite,encodeURIComponent,decodeURIComponent,TextDecoder,TextEncoder,Uint8Array,Int32Array,Float64Array};
+  tctx.window=tctx;tctx.globalThis=tctx;tctx.self=tctx;
+  tctx.document={getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){},createElement:()=>({style:{},setAttribute(){},appendChild(){},addEventListener(){},classList:{add(){},remove(){}},focus(){}}),body:{appendChild(){},removeChild(){}},documentElement:{style:{}},head:{appendChild(){}}};
+  tctx.addEventListener=()=>{};tctx.matchMedia=()=>({matches:false});tctx.getComputedStyle=()=>({getPropertyValue:()=>''});
+  tctx.innerWidth=1080;tctx.innerHeight=1920;tctx.devicePixelRatio=2;tctx.navigator={userAgent:'node'};
+  tctx.localStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
+  tctx.requestAnimationFrame=(cb)=>setTimeout(cb,0);tctx.cancelAnimationFrame=()=>{};
+  tctx.performance={now:()=>Number(process.hrtime.bigint())/1e6};
+  tctx.crypto={getRandomValues:(a)=>{for(let i=0;i<a.length;i++)a[i]=Math.floor(Math.random()*256);return a;}};
+  vm.createContext(tctx);
+  let combined='';
+  for(const m of MODULES){
+    let c=fs.readFileSync(path.join(SRC,m),'utf8');
+    c=c.replace(/^export\s*\{[^}]*\}\s*;?\s*$/gm,'').replace(/^export\s+default\s+.*$/gm,'');
+    combined+=c+'\n';
+  }
+  vm.runInContext(combined+'\n;globalThis.__tok={tok:_reviewGameToken,parse:_parseReviewGameToken,key:_positionKey,hash:computeHash,init:initState,setBase:(s)=>{reviewBaseState=s;},setMoves:(m)=>{moveRecords=m;}};',tctx,{filename:'chess.src.js'});
+  const T=tctx.__tok;
+  const a=T.init(),b=T.init();
+  b.castlingRights.whiteKingsideRookFile=5; // Chess960: same pieces, different designated rook
+  T.setBase(a);T.setMoves([{notation:'e4'},{notation:'e5'}]);
+  const tokA=T.tok(),parsed=T.parse(tokA);
+  check(!!parsed&&parsed.start===T.key(a)&&parsed.moves.length===2,'N35 the token round-trips with the canonical position key as its start');
+  check(T.hash(a)===T.hash(b)&&T.key(a)!==T.key(b),'N35 two Chess960 starts share one Zobrist hash but not one position key');
+  T.setBase(b);
+  check(T.tok()!==tokA,'N35 a start that differs only in its designated rook yields a different token');
+  const legacy=T.parse(String(T.hash(a))+':1,2');
+  check(!!legacy&&typeof legacy.start==='number'&&legacy.moves.length===2,'N35 a pre-round-159 numeric token still parses (upgrade adoption)');
+  check(T.parse('not-a-token')===null,'N35 an unrecognised start is rejected');
 }
 console.log(`eval-persistence passed=${passed} total=${total}`);

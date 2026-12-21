@@ -103,16 +103,15 @@ cd Regalia
 | 分支 | 用途 | 说明 |
 |------|------|------|
 | `main` | 稳定分支 | 仅通过 PR 合并，直接推送禁止(除非受许绕过规则) |
-| ~~`upload`~~ | （2026-11-21 已删除，PR #56 合并后） | 曾用于搭配 `unzip-folder-optimized.yml` 自动解压上传的 zip 压缩包；该分支已不存在，`main` 为唯一权威恢复源 |
-| `dev` | 开发分支 | 功能开发的集成分支 |
-| `feature/*` | 功能分支 | 从 `dev` 切出，如 `feature/pgn-import` |
-| `fix/*` | 修复分支 | 从 `dev` 切出，如 `fix/engine-crash` |
+| `upload` | 交付分支 | 活跃交付/功能集成分支（自 round-162 起替代 `dev`），供 CI（android-ci.yml、codeql、mobsf、semgrep 等）与发布工作流使用；未删除 |
+| `feature/*` | 功能分支 | 从 `upload` 切出，如 `feature/pgn-import` |
+| `fix/*` | 修复分支 | 从 `upload` 切出，如 `fix/engine-crash` |
 | `hotfix/*` | 紧急修复 | 从 `main` 切出，用于紧急修复 |
 
 ```bash
 # 创建功能分支示例
-git checkout dev
-git pull origin dev
+git checkout upload
+git pull origin upload
 git checkout -b feature/your-feature-name
 ```
 
@@ -174,7 +173,7 @@ refactor(android): 将 BoardActivity 拆分为多个 Fragment
 - [ ] 代码符合项目代码风格（见 [代码风格指南](#-代码风格指南)）
 - [ ] 所有变更在物理 Android 设备上经过测试（见 [测试要求](#-测试要求)）
 - [ ] Commit 历史清晰，遵循 Commit 规范
-- [ ] 分支已同步最新 `dev` 分支（`git rebase dev`）
+- [ ] 分支已同步最新 `upload` 分支（`git rebase upload`）
 - [ ] 无硬编码密钥、密码等敏感信息
 - [ ] 新增第三方库已在 NOTICE 文件中声明
 - [ ] 我理解并同意本项目的 AGPL v3 + GPL v3 双许可
@@ -185,6 +184,22 @@ refactor(android): 将 BoardActivity 拆分为多个 Fragment
 - PR 需要至少 **1 位维护者** 的批准才能合并
 - 根据反馈修改后，请保持耐心，维护者会再次审查
 - 大型变更可能需要更长的审查时间
+
+### 6. AI 代码审查（第三方处理）与退出
+
+本仓库的 `Kimi Code Review` 工作流会在 PR 打开或更新时，将 **PR 标题、描述、完整 diff 以及所有改动文件的全文** 发送至月之暗面开放平台（`https://api.moonshot.cn/v1`）进行自动代码审查。`.kimi-review.yml` 的 `files.exclude` 只收窄逐文件审查范围，**不是**数据发送边界：被排除路径的正文和 diff 片段仍可能随请求发送。请勿在任何 PR 内容中放入个人数据、客户数据、NDA 材料或密钥。
+
+AI 生成的审查内容仅供参考，不构成专业建议，也不是合并门禁。工作流会在 PR review 汇总 body、check-run 输出与 job summary 末尾追加显式的「AI 生成内容声明」；行内评论与行内注解本身不逐条追加该声明。
+
+**退出方式（二选一）：**
+
+1. 在 PR 描述中单独一行加入下面的标记（保留在描述中即可）：
+   ```html
+   <!-- no-ai-review -->
+   ```
+2. 请维护者给 PR 添加 `no-ai-review` 标签。
+
+在触发事件（opened / synchronize / reopened / ready_for_review）发生时命中任一退出方式，`Kimi Code Review` 的 `review` 作业会跳过该 PR，不会把该 PR 的内容发送给月之暗面；已经开始的审查不会因事后追加标签或修改描述而中止。fork PR 本来就不会收到 Secret，因此不会运行审查。
 
 ---
 

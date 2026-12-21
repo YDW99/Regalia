@@ -69,21 +69,58 @@ def read_source(relative: str, revision: str | None) -> str:
     )
 
 
-def method(source: str, signature: str) -> str:
-    start = source.find(signature)
-    if start < 0:
-        raise AssertionError(f"missing production method: {signature}")
-    opening = source.find("{", start)
+def _matching_brace(source: str, opening: int) -> int:
+    """Index of the '}' that closes the '{' at opening, or -1.
+
+    String/char literals and comments are skipped: a naive brace counter terminates
+    early on a brace inside one, which silently truncated the extracted body.
+    """
     depth = 0
-    for index in range(opening, len(source)):
+    index = opening
+    length = len(source)
+    while index < length:
         char = source[index]
-        if char == "{":
+        if char == '"':
+            index += 1
+            while index < length and source[index] != '"':
+                if source[index] == "\\":
+                    index += 1
+                index += 1
+        elif char == "'":
+            index += 1
+            while index < length and source[index] != "'":
+                if source[index] == "\\":
+                    index += 1
+                index += 1
+        elif char == "/" and index + 1 < length and source[index + 1] == "/":
+            while index < length and source[index] != "\n":
+                index += 1
+            continue
+        elif char == "/" and index + 1 < length and source[index + 1] == "*":
+            index += 2
+            while index + 1 < length and not (source[index] == "*" and source[index + 1] == "/"):
+                index += 1
+            index += 1
+        elif char == "{":
             depth += 1
         elif char == "}":
             depth -= 1
             if depth == 0:
-                return source[start : index + 1]
-    raise AssertionError(f"unterminated production method: {signature}")
+                return index
+        index += 1
+    return -1
+
+
+def method(source: str, signature: str) -> str:
+    """Return one method verbatim, skipping string/char literals and comments."""
+    start = source.find(signature)
+    if start < 0:
+        raise AssertionError(f"missing production method: {signature}")
+    opening = source.find("{", start)
+    end = _matching_brace(source, opening)
+    if end < 0:
+        raise AssertionError(f"unterminated production method: {signature}")
+    return source[start : end + 1]
 
 
 def toolchain() -> tuple[str, str]:
@@ -198,6 +235,9 @@ public final class @@CLASS@@ {
   private final Context context;
 
   @@CLASS@@(Context context) { this.context = context; }
+
+@@CANONICAL_TARGET@@
+@@REDACT_PATH@@
 
 @@WRITE_TEXT_FILE@@
 
@@ -336,6 +376,29 @@ public final class @@CLASS@@ {
            !fileDirThrew && !fileDirResult,
            "result=" + fileDirResult + " threw=" + fileDirThrew);
 
+    // ---- v1.2.4 round-185 (C09): canonicalTarget refuses relative paths ----
+    File cwdProbe = new File("r185-relative-probe.txt");
+    if (cwdProbe.exists()) cwdProbe.delete();
+    boolean relativeResult = harness.writeTextFile("r185-relative-probe.txt", "relative-payload");
+    File relativeFallback = new File(new File(filesDir, "export"), "r185-relative-probe.txt");
+    report("a relative target path never writes into the process CWD",
+           !relativeResult && !cwdProbe.exists() && relativeFallback.isFile()
+           && "relative-payload".equals(read(relativeFallback)),
+           "result=" + relativeResult + " cwdExists=" + cwdProbe.exists()
+           + " fallback=" + relativeFallback.isFile());
+
+    // ---- canonicalTarget resolves dot segments before touching disk -------
+    File canonBase = new File(base, "canon");
+    canonBase.mkdirs();
+    File unresolved = new File(canonBase, "missing/../resolved.txt");
+    boolean resolved = harness.writeTextFile(unresolved.getAbsolutePath(), "canonized-payload");
+    File resolvedFile = new File(canonBase, "resolved.txt");
+    report("a path with a non-existent segment and .. resolves canonically",
+           resolved && resolvedFile.isFile() && "canonized-payload".equals(read(resolvedFile))
+           && !new File(canonBase, "missing").exists(),
+           "result=" + resolved + " file=" + resolvedFile.isFile()
+           + " strayDir=" + new File(canonBase, "missing").exists());
+
     System.out.println("@@CLASS@@: passed=" + passed + " failed=" + failed);
     if (failed != 0) throw new AssertionError("round115 FileIo contract failed");
   }
@@ -344,9 +407,15 @@ public final class @@CLASS@@ {
 
 
 def build_harness(class_name: str, helper_source: str, expect_throw: bool) -> str:
+    canonical = ("" if expect_throw else method(
+        helper_source, "private static File canonicalTarget(String path) throws IOException"))
     return (
         HARNESS_HEAD.replace("@@CLASS@@", class_name)
         .replace("@@EXPECT_THROW@@", "true" if expect_throw else "false")
+        .replace("@@CANONICAL_TARGET@@", canonical)
+        .replace("@@REDACT_PATH@@",
+                 method(helper_source, "public static String redactPathForLog(String raw)")
+                 if "public static String redactPathForLog(String raw)" in helper_source else "")
         .replace("@@WRITE_TEXT_FILE@@",
                  method(helper_source, "public boolean writeTextFile(String path, String content)"))
         .replace("@@WRITE_TO_FILE_INTERNAL@@",
@@ -386,6 +455,14 @@ def main() -> int:
         "the null/blank guard disappeared from writeTextFile"
     assert "String fallbackPath = null;" in write_text_file, \
         "the fallback-path computation is no longer defensive"
+    # v1.2.4 round-163 (C1-1): the canonical-exception fallback must stay on
+    # minSdk-23 APIs — java.nio.file.Path#toPath (API 26) is forbidden there.
+    # v1.2.4 round-171 (#10): check the API call itself, not one spelling of the chain
+    #   (a split "path\n  .toPath()\n  .normalize()" slipped past the old substring).
+    assert "toPath(" not in helper_source, \
+        "C1-1: java.nio.file.Path#toPath (API 26) is not allowed (minSdk 23)"
+    assert "toURI().normalize().getPath()" in write_text_file, \
+        "C1-1: fallback normalization must use the java.io.File URI normalizer"
     print("PASS the production method keeps the null/blank guard and the defensive fallback path")
 
     try:
@@ -423,6 +500,7 @@ def main() -> int:
             results.append(subprocess.run(
                 [java, "-cp", str(classes), "com.Regalia." + class_name, str(run_dir)],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
+                cwd=str(run_dir),
             ))
     for result in results:
         print(result.stdout, end="")

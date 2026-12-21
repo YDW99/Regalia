@@ -162,13 +162,12 @@ check(save_eval_code.find('json.length() > MAX_EVAL_CACHE_WRITE_BYTES') >= 0,
 #   the byte cap WHILE writing, so the payload is no longer materialised at all.
 #   The property — the cheap length check first, the cap still enforced, the
 #   atomic publish after the checks — is unchanged; the exact getBytes() probe
-#   is simply gone.
+#   has been replaced by the bounded streaming writer contract.
 _exact = save_eval_code.find('getBytes(')
 check(_exact < 0 or save_eval_code.find('json.length() > MAX_EVAL_CACHE_WRITE_BYTES') < _exact,
       'O-02: the length check runs BEFORE any UTF-8 materialisation')
-check(save_eval_code.count('getBytes(') == 1
-      or 'MAX_EVAL_CACHE_WRITE_BYTES)' in save_eval_code,
-      'O-02: the byte cap is still enforced (exact probe or streaming writer)')
+check(re.search(r'AtomicFileStore\.writeUtf8\(\s*new File\(context\.getFilesDir\(\),\s*EVAL_CACHE_FILE\),\s*json,\s*MAX_EVAL_CACHE_WRITE_BYTES\s*\)', save_eval_code) is not None,
+      'O-02: the byte cap is enforced by the bounded streaming writer')
 check(save_eval_code.find('AtomicFileStore.writeUtf8(') > max(_exact, 0),
       'O-02: the atomic publish still happens after the checks')
 
@@ -178,9 +177,8 @@ check(save_eval_code.find('AtomicFileStore.writeUtf8(') > max(_exact, 0),
 load_asset = extract_method(strip_comments(stats_src), 'public String loadAssetAsBase64(String assetPath)')
 check('MAX_ASSET_BASE64_BYTES' in load_asset,
       'O-08: the size cap is used')
-check(load_asset.startswith('public String loadAssetAsBase64')
-      or 'public String loadAssetAsBase64' in load_asset,
-      'O-08: the production method was extracted')
+check('MAX_ASSET_BASE64_BYTES' in load_asset,
+      'O-08: the size cap is used in the extracted method')
 check(load_asset.find('total + len > MAX_ASSET_BASE64_BYTES') >= 0,
       'O-08: the cap is checked before the chunk is appended')
 check('seg.equals("..")' in load_asset and 'seg.equals(".")' in load_asset,
@@ -190,7 +188,15 @@ asset_cap = re.search(r'private static final int MAX_ASSET_BASE64_BYTES = ([^;]+
 if not asset_cap:
     raise SystemExit('FAIL MAX_ASSET_BASE64_BYTES is not defined in StatsActivity.java')
 asset_cap_expr = asset_cap.group(1).strip()
-check('1024 * 1024' in asset_cap_expr, 'O-08: the cap is a conservative 1 MiB')
+check(re.search(r'\b1024\s*\*\s*1024\b', asset_cap_expr) and not re.search(r'[2-9]\s*\*\s*1024\s*\*\s*1024|1024\s*\*\s*1024\s*\*\s*[2-9]', asset_cap_expr),
+      'O-08: the cap is exactly 1 MiB (1024*1024) and not a multiple')
+
+# v1.2.4 round-191: host-Java behaviour for StatsActivity's cancel path
+#   (round-188 F01/F02 were source-regex assertions only).
+stats_no_comments = strip_comments(stats_src)
+cancel_method = extract_method(stats_no_comments, 'public void statsCancelPendingImports()')
+eval_js_method = extract_method(stats_no_comments, 'private void evalJs(final String js)')
+eval_import_method = extract_method(stats_no_comments, 'private void evalJsForImport(final String js, final int generation)')
 
 if failures:
     raise SystemExit('round112-caps-test: source gate FAILED ' + ', '.join(failures))
@@ -304,7 +310,27 @@ __METHOD__
   }
 }
 '''
-EVAL_HARNESS = EVAL_HARNESS.replace('__METHOD__', save_eval)
+def production_eval_cap(source: str) -> str:
+    """v1.2.4 round-152: read MAX_EVAL_CACHE_WRITE_BYTES from production source
+    so the harness cannot drift from it."""
+    marker = "MAX_EVAL_CACHE_WRITE_BYTES = "
+    at = source.find(marker)
+    if at < 0:
+        raise AssertionError("MAX_EVAL_CACHE_WRITE_BYTES disappeared from StockfishNative")
+    expr = ""
+    for char in source[at + len(marker):]:
+        if char == ';':
+            break
+        expr += char
+    expr = expr.strip()
+    if not expr:
+        raise AssertionError("MAX_EVAL_CACHE_WRITE_BYTES has no value expression")
+    return expr
+
+
+eval_cap_expr = production_eval_cap(stockfish_src)
+EVAL_HARNESS = EVAL_HARNESS.replace('__METHOD__', save_eval).replace(
+    '16L * 1024 * 1024', eval_cap_expr)
 
 ASSET_HARNESS = '''package com.Regalia;
 import android.content.res.AssetManager;
@@ -317,6 +343,7 @@ public final class AssetCapHarness {
   AssetManager getAssets(){ return assets; }
 __METHOD__
   public static void main(String[] args) throws Exception {
+    if(MAX_ASSET_BASE64_BYTES!=1048576) throw new AssertionError("the asset cap must be exactly 1048576 bytes");
     byte[] small=new byte[100];
     java.util.Arrays.fill(small,(byte)65);
     AssetManager.FILES.put("small.bin",small);
@@ -356,6 +383,182 @@ __METHOD__
 '''
 ASSET_HARNESS = ASSET_HARNESS.replace('__METHOD__', load_asset).replace('__CAP__', asset_cap_expr)
 
+STATS_CANCEL_HARNESS = '''package com.Regalia;
+import android.util.Log;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class StatsCancelHarness {
+  static final String TAG = "StatsActivity";
+  final AtomicInteger statsImportGeneration = new AtomicInteger(0);
+  volatile String statsImportToken = "";
+  volatile Thread _pgnReadThread = null;
+
+  static final class WebView {
+    final List<String> scripts = Collections.synchronizedList(new ArrayList<String>());
+    void evaluateJavascript(String js, Object callback) { scripts.add(js); }
+  }
+  volatile WebView webView = new WebView();
+  final List<Runnable> uiQueue = new ArrayList<Runnable>();
+  volatile boolean queueUi = false;
+
+  void runOnUiThread(Runnable r) {
+    if (queueUi) { uiQueue.add(r); } else { r.run(); }
+  }
+  void drainUiQueue() {
+    List<Runnable> copy = new ArrayList<Runnable>(uiQueue);
+    uiQueue.clear();
+    for (Runnable r : copy) { r.run(); }
+  }
+
+  static final class StuckRead extends Thread {
+    final CountDownLatch started = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
+    volatile boolean sawInterrupt = false;
+    public void run() {
+      started.countDown();
+      while (true) {
+        try { release.await(); break; }
+        catch (InterruptedException e) { sawInterrupt = true; }
+      }
+    }
+  }
+
+@@CANCEL@@
+
+@@EVALJS@@
+
+@@EVALIMPORT@@
+
+  static boolean waitFor(java.util.function.BooleanSupplier cond, long timeoutMs) throws Exception {
+    long deadline = System.currentTimeMillis() + timeoutMs;
+    while (System.currentTimeMillis() < deadline) {
+      if (cond.getAsBoolean()) return true;
+      Thread.sleep(5L);
+    }
+    return cond.getAsBoolean();
+  }
+  static boolean mirrorScript(List<String> scripts) {
+    synchronized (scripts) {
+      for (String s : scripts) {
+        if (s.contains("_statsSetImportToken('')")) return true;
+      }
+    }
+    return false;
+  }
+  static boolean hasScript(List<String> scripts, String needle) {
+    synchronized (scripts) {
+      for (String s : scripts) {
+        if (s.contains(needle)) return true;
+      }
+    }
+    return false;
+  }
+
+  public static void main(String[] args) throws Exception {
+    // 1) In-flight worker is interrupted by cancel; the late receipt from the
+    //    superseded generation is dropped, while the new generation still delivers.
+    StatsCancelHarness h = new StatsCancelHarness();
+    h.statsImportGeneration.set(1);
+    h.statsImportToken = "tok1";
+    StuckRead worker = new StuckRead();
+    h._pgnReadThread = worker;
+    worker.start();
+    if (!worker.started.await(2, java.util.concurrent.TimeUnit.SECONDS))
+      throw new AssertionError("stuck worker did not start");
+    h.statsCancelPendingImports();
+    boolean sawInterrupt = waitFor(() -> worker.sawInterrupt, 2000L);
+    boolean genBumped = h.statsImportGeneration.get() == 2;
+    boolean tokenCleared = "".equals(h.statsImportToken);
+    boolean mirrorEmitted = mirrorScript(h.webView.scripts);
+    int beforeStale = h.webView.scripts.size();
+    h.evalJsForImport("STALE_SUCCESS_G1", 1);
+    boolean staleDropped = h.webView.scripts.size() == beforeStale
+        && !hasScript(h.webView.scripts, "STALE_SUCCESS_G1");
+    h.evalJsForImport("CURRENT_SUCCESS_G2", 2);
+    boolean currentDelivered = hasScript(h.webView.scripts, "CURRENT_SUCCESS_G2");
+    worker.release.countDown();
+    worker.join(2000L);
+    boolean ok1 = worker.isAlive() == false && sawInterrupt && genBumped && tokenCleared
+        && mirrorEmitted && staleDropped && currentDelivered;
+    if (!ok1) {
+      throw new AssertionError("cancel/in-flight/late-receipt contract failed: sawInterrupt=" + sawInterrupt
+          + " gen=" + h.statsImportGeneration.get() + " token=" + h.statsImportToken
+          + " mirror=" + mirrorEmitted + " staleDropped=" + staleDropped
+          + " current=" + currentDelivered + " scripts=" + h.webView.scripts);
+    }
+    System.out.println("PASS StatsCancelHarness: cancel interrupts the in-flight worker and drops the superseded success receipt");
+
+    // 2) Failure receipts follow the same generation guard.
+    int beforeFailStale = h.webView.scripts.size();
+    h.evalJsForImport("STALE_FAILURE_G1", 1);
+    boolean failStaleDropped = h.webView.scripts.size() == beforeFailStale
+        && !hasScript(h.webView.scripts, "STALE_FAILURE_G1");
+    h.evalJsForImport("CURRENT_FAILURE_G2", 2);
+    boolean failCurrentDelivered = hasScript(h.webView.scripts, "CURRENT_FAILURE_G2");
+    if (!failStaleDropped || !failCurrentDelivered)
+      throw new AssertionError("failure receipt generation guard failed: staleDropped=" + failStaleDropped
+          + " current=" + failCurrentDelivered + " scripts=" + h.webView.scripts);
+    System.out.println("PASS StatsCancelHarness: a superseded failure receipt is dropped too");
+
+    // 3) Null and already-dead worker references do not fail cancel; mirror still clears.
+    StatsCancelHarness n = new StatsCancelHarness();
+    n.statsImportGeneration.set(5);
+    n.statsImportToken = "tok";
+    n._pgnReadThread = null;
+    n.statsCancelPendingImports();
+    boolean nullOk = n.statsImportGeneration.get() == 6 && "".equals(n.statsImportToken)
+        && mirrorScript(n.webView.scripts);
+    Thread dead = new Thread(new Runnable() { public void run() { } });
+    dead.start();
+    dead.join(2000L);
+    n.statsImportGeneration.set(7);
+    n.statsImportToken = "tok2";
+    n._pgnReadThread = dead;
+    n.statsCancelPendingImports();
+    boolean deadOk = n.statsImportGeneration.get() == 8 && "".equals(n.statsImportToken)
+        && mirrorScript(n.webView.scripts);
+    if (!nullOk || !deadOk)
+      throw new AssertionError("null/dead worker cancel failed: nullOk=" + nullOk + " deadOk=" + deadOk
+          + " gen=" + n.statsImportGeneration.get() + " token=" + n.statsImportToken);
+    System.out.println("PASS StatsCancelHarness: cancel tolerates null and dead worker references");
+
+    // 4) The generation check runs when the queued UI-thread runnable executes.
+    StatsCancelHarness q = new StatsCancelHarness();
+    q.queueUi = true;
+    q.statsImportGeneration.set(5);
+    q.evalJsForImport("STALE_QUEUED_G5", 5);
+    boolean queuedNotDelivered = q.uiQueue.size() == 1 && !hasScript(q.webView.scripts, "STALE_QUEUED_G5");
+    q.statsImportGeneration.set(6);
+    q.drainUiQueue();
+    boolean staleQueuedDropped = !hasScript(q.webView.scripts, "STALE_QUEUED_G5");
+    q.evalJsForImport("FRESH_QUEUED_G6", 6);
+    q.drainUiQueue();
+    boolean freshQueuedDelivered = hasScript(q.webView.scripts, "FRESH_QUEUED_G6");
+    q.statsImportToken = "queued-token";
+    q.statsImportGeneration.set(10);
+    q.evalJsForImport("QUEUED_BEFORE_CANCEL_G10", 10);
+    q.statsCancelPendingImports();
+    q.drainUiQueue();
+    boolean cancelledQueuedDropped = q.statsImportGeneration.get() == 11
+        && !hasScript(q.webView.scripts, "QUEUED_BEFORE_CANCEL_G10")
+        && mirrorScript(q.webView.scripts);
+    if (!queuedNotDelivered || !staleQueuedDropped || !freshQueuedDelivered || !cancelledQueuedDropped)
+      throw new AssertionError("deferred UI-thread generation guard failed: queued=" + queuedNotDelivered
+          + " staleDropped=" + staleQueuedDropped + " fresh=" + freshQueuedDelivered
+          + " cancelledQueuedDropped=" + cancelledQueuedDropped + " scripts=" + q.webView.scripts);
+    System.out.println("PASS StatsCancelHarness: the generation guard is rechecked on the UI thread at execution time");
+  }
+}
+'''
+STATS_CANCEL_HARNESS = (STATS_CANCEL_HARNESS
+                        .replace('@@CANCEL@@', cancel_method)
+                        .replace('@@EVALJS@@', eval_js_method)
+                        .replace('@@EVALIMPORT@@', eval_import_method))
+
 with tempfile.TemporaryDirectory(prefix='regalia-r112-caps-') as tmp:
     base = Path(tmp)
     src = base / 'src'
@@ -385,6 +588,12 @@ with tempfile.TemporaryDirectory(prefix='regalia-r112-caps-') as tmp:
                     str(src / 'android/content/res/AssetManager.java'),
                     str(src / 'com/Regalia/AssetCapHarness.java')], check=True)
     subprocess.run([java, '-Xmx512m', '-cp', str(classes), 'com.Regalia.AssetCapHarness'],
+                   check=True)
+    (src / 'com/Regalia/StatsCancelHarness.java').write_text(STATS_CANCEL_HARNESS, encoding='utf-8')
+    subprocess.run([javac, '-encoding', 'UTF-8', '-nowarn', '-d', str(classes),
+                    str(src / 'android/util/Log.java'),
+                    str(src / 'com/Regalia/StatsCancelHarness.java')], check=True)
+    subprocess.run([java, '-Xmx512m', '-cp', str(classes), 'com.Regalia.StatsCancelHarness'],
                    check=True)
 
 print('round112-caps-test: OK')

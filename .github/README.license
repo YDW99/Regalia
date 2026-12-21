@@ -2,9 +2,10 @@ License classification for this directory (.github/)
 =====================================================
 
 All files in this directory — CI workflows (workflows/*.yml), issue
-templates (ISSUE_TEMPLATE/*.yml) and pull-request templates
-(PULL_REQUEST_TEMPLATE-*.md) — are original Regalia project work,
-licensed under AGPL v3 (see the root LICENSE file for the full text).
+templates (ISSUE_TEMPLATE/*.yml), pull-request templates
+(PULL_REQUEST_TEMPLATE-*.md), the path-adapted README.md mirror and the
+assets/ screenshot copy (see assets/README.license) — are original Regalia
+project work, licensed under AGPL v3 (see the root LICENSE file for the full text).
 
 AI-GEN: AI assisted
 These files were AI-assisted and have been reviewed for AGPL v3
@@ -12,3 +13,14 @@ compliance.
 
 (v1.2.3 round-50: created — this directory previously had no license
 record.)
+
+(v1.2.4 round-185 (2026-12-20): .github/README.md re-synchronised from the root README.md with ../ path adaptation; .github/assets/README.license records the round-185 bundle pin 1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25. No license classification change.)
+
+(v1.2.4 round-186 (2026-12-21): .github/README.md re-synchronised from root README.md with ../ path adaptation; records the round-186 bundle pin 24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7 / 2,106,596 B / 34,286 LF. No license classification change.)
+
+(v1.2.4 round-186b (2026-12-21): .github/README.md re-synchronised from root README.md with ../ path adaptation; records round-186b stats M-1 residual fix, 26 linear-test assertions and 1220 aggregate assertions; bundle pin unchanged. No license classification change.)
+
+(v1.2.4 round-187 (2026-12-21): .github/README.md re-synchronised from root README.md with ../ path adaptation; records the adapted round-187 X-FEN fix on baseline f128785, retained round-186/186b fixes, 22 scripts / 1236 assertions and bundle pin f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c / 2,108,123 B / 34,311 LF. No license classification change.)
+v1.2.4 round-188 (2026-12-21): .github/README.md re-synchronised from root README.md with ../ path adaptation; records round-188 shared Position Notation/Evaluation Report, F-01/F-02/F-04/F-13/F-14/F-17 fixes, 27 scripts / 1299 assertions and bundle pin d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597 / 2,112,746 B / 34,481 LF. No license classification change.
+
+v1.2.4 round-192 (2026-12-22): .github/README.md re-synchronised from root README.md with ../ path adaptation; records V-01 bounded RAV expansion, the omitted-variations bilingual Toast, 28 scripts / 1415 assertions, updated README directory tree and bundle pin f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4 / 2,116,312 B / 34,545 LF. No license classification change.

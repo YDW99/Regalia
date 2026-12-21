@@ -170,11 +170,13 @@ public final class StreamHarness {
     else { failed++; System.out.println("FAIL " + name + " :: " + detail); }
   }
 
-@@TWO_ARG@@
+  static void writeUtf8(File target, String value) throws IOException {
+    AtomicFileStore.writeUtf8(target, value);
+  }
 
-@@THREE_ARG@@
-
-@@FSYNC_DIR@@
+  static void writeUtf8(File target, String value, long maxBytes) throws IOException {
+    AtomicFileStore.writeUtf8(target, value, maxBytes);
+  }
 
   private static int tempsIn(File dir) {
     File[] files = dir.listFiles();
@@ -252,14 +254,14 @@ def main() -> int:
     print("PASS saveEvalCacheSync no longer materialises the payload and passes the cap")
 
     three = method(atomic, "static void writeUtf8(File target, String value, long maxBytes)")
-    assert "CHUNK_CHARS" in three, "the streaming writer lost its chunking"
-    assert "isHighSurrogate" in three, "the streaming writer may split a surrogate pair"
+    assert "prepareUtf8(target, value, maxBytes)" in three, \
+        "the single-shot writer no longer shares prepareUtf8/commit"
+    streaming = method(atomic, "private static void writeTempPayload(File temp, String value, long maxBytes)")
+    assert "CHUNK_CHARS" in streaming, "the streaming writer lost its chunking"
+    assert "isHighSurrogate" in streaming, "the streaming writer may split a surrogate pair"
     print("PASS the streaming writer chunks and never splits a surrogate pair")
 
-    harness = (HARNESS
-               .replace("@@TWO_ARG@@", method(atomic, "static void writeUtf8(File target, String value)"))
-               .replace("@@THREE_ARG@@", three)
-               .replace("@@FSYNC_DIR@@", method(atomic, "static void fsyncDirectoryBestEffort(File dir)")))
+    harness = HARNESS
 
     with tempfile.TemporaryDirectory(prefix="regalia-r116-stream-") as temp:
         root = Path(temp)
@@ -270,6 +272,7 @@ def main() -> int:
         (root / "src" / "android" / "system" / "ErrnoException.java").write_text(ERRNO_STUB, encoding="utf-8")
         (root / "src" / "android" / "system" / "OsConstants.java").write_text(OSCONSTANTS_STUB, encoding="utf-8")
         (root / "src" / "android" / "system" / "Os.java").write_text(OS_STUB, encoding="utf-8")
+        (root / "src" / "com" / "Regalia" / "AtomicFileStore.java").write_text(atomic, encoding="utf-8")
         (root / "src" / "com" / "Regalia" / "StreamHarness.java").write_text(harness, encoding="utf-8")
         classes = root / "classes"
         classes.mkdir()

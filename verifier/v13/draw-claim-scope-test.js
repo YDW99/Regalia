@@ -38,7 +38,7 @@
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const root=path.resolve(__dirname,'../..');
 const SRC=path.join(root,'src/main/assets/chess.src');
-const MODULES=['game-logic.js','chess960.js','pgn-standard.js','state-store.js',
+const MODULES=['position-notation.js','evaluation-report.js','game-logic.js','chess960.js','pgn-standard.js','state-store.js',
   'ai-bridge.js','tablebase.js','eco-data.js','ui-gameflow.js','ui-interactions.js','ui.js'];
 
 let passed=0,total=0;
@@ -142,6 +142,29 @@ check(run("gameOver===null"),'player black: the game continues while white is to
 run("gameState.currentTurn='black';_applyGameOver('claim_repetition');");
 check(run('showDrawClaimPrompt')===true,'player black: the claim prompt is raised on the player to move');
 check(run("gameOver===null"),'player black: the claim prompt does NOT end the game');
+
+// v1.2.4 round-137b: an accepted claim belongs to the occurrence that ENDED the game — an
+//   earlier occurrence of the same position must stay analysable in review.
+{
+  const sb=load(real);
+  const res=vm.runInContext(`
+    gameState=initState();moveRecords=[];stateHistory=[];_redoStack=[];playerColor='white';
+    let s=cloneS(gameState);const states=[cloneS(s)];
+    const plies=[['g1','f3'],['g8','f6'],['f3','g1'],['f6','g8'],['g1','f3'],['g8','f6'],['f3','g1'],['f6','g8']];
+    for(const p of plies){
+      const from=algPos(p[0]),to=algPos(p[1]);
+      const ns=makeMv(s,{from,to,piece:s.board[from.row][from.col],promotion:null});
+      if(!ns)throw new Error('makeMv failed for '+p);
+      s=ns;states.push(cloneS(s));
+    }
+    const pk=_positionKey(s);
+    const step=states.length-1;
+    _setAcceptedDrawClaim(pk,'draw_repetition',s.posCount.get(pk)||0,step);
+    ({step0:gameStatus(states[0]),mid:gameStatus(states[4]),last:gameStatus(states[states.length-1]),live:gameStatus(s)})
+  `,sb);
+  check(!!res&&res.step0==='ongoing'&&res.mid==='ongoing','R137b an earlier occurrence of the accepted position is NOT terminal',res);
+  check(!!res&&res.last==='draw_repetition'&&res.live==='draw_repetition','R137b the occurrence that ended the game still reports the accepted draw',res);
+}
 
 // --- 2) the mutation must be caught ---------------------------------------
 let mutant=null,mutantThrew=null;

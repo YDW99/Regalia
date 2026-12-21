@@ -37,8 +37,8 @@ function harness(){
   const sandbox={console:{warn(){},error(){}},Math,JSON,
     setTimeout(fn){const id=nextTimer++;timers.set(id,fn);return id;},
     clearTimeout(id){timers.delete(id);},
-    AndroidBridge:{attempts:[],delivered:[],failures:0,rejects:0,
-      updateEngineNotification(text){this.attempts.push(text);if(this.failures>0){this.failures--;throw new Error('injected native failure');}if(this.rejects>0){this.rejects--;return false;}this.delivered.push(text);}}
+    AndroidBridge:{attempts:[],delivered:[],failures:0,rejects:0,explicitTrue:false,
+      updateEngineNotification(text){this.attempts.push(text);if(this.failures>0){this.failures--;throw new Error('injected native failure');}if(this.rejects>0){this.rejects--;return false;}this.delivered.push(text);if(this.explicitTrue)return true;}}
   };
   sandbox.globalThis=sandbox;vm.createContext(sandbox);
   vm.runInContext(production,sandbox,{filename:'ai-bridge-notification.js'});
@@ -80,6 +80,32 @@ function harness(){
   h.tick();h.run("_updateEngineNotification('Ready');");
   check(b.attempts.length===2&&b.delivered.length===1,'identical info is retried after the bridge reported a failed delivery');
   check(h.run('_lastNotificationInfo')==='Ready','the successful retry commits the cache');
+}
+{
+  // v1.2.4 round-139j: a native method that reports the outcome with an explicit TRUE must be
+  //   treated as success too — a regression that only accepts `undefined` would never commit
+  //   the cache and keep re-posting the same info.
+  const h=harness(),b=h.sandbox.AndroidBridge;b.explicitTrue=true;
+  h.run("_updateEngineNotification('Ready');");
+  check(h.run('_lastNotificationInfo')==='Ready'&&b.delivered.length===1,'an explicit true receipt commits the delivery cache');
+  h.tick();h.run("_updateEngineNotification('Ready');");
+  check(b.attempts.length===1,'an explicit true receipt deduplicates the identical info');
+  b.rejects=1;
+  h.run("_updateEngineNotification('Busy');");
+  check(h.run('_lastNotificationInfo')==='Ready','a false receipt still does not commit the cache');
+  h.tick();h.run("_updateEngineNotification('Busy');");
+  check(b.delivered.filter(function(x){return x.endsWith(' · Busy');}).length===1&&h.run('_lastNotificationInfo')==='Busy','false then true commits on the retry');
+}
+{
+  // round-169 (#112): explicit true receipt must also dedup a pending value that
+  //   returns to the already-delivered state during the throttle window.
+  const h=harness(),b=h.sandbox.AndroidBridge;b.explicitTrue=true;
+  h.run("_updateEngineNotification('Ready');_updateEngineNotification('Busy');_updateEngineNotification('Ready');");
+  check(b.attempts.length===1&&b.delivered.length===1&&b.delivered[0].endsWith(' · Ready'),
+    'explicit true: Ready -> Busy -> Ready during throttle delivers only the first Ready');
+  h.tick();
+  check(b.attempts.length===1&&b.delivered.length===1&&b.delivered[0].endsWith(' · Ready')&&h.run('_pendingNotificationInfo')==='',
+    'explicit true: flush drops the stale Busy and consumes the pending slot');
 }
 {
   const h=harness(),b=h.sandbox.AndroidBridge;b.failures=1;

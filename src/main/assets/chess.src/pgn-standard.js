@@ -42,11 +42,27 @@
 function normalizeTagValue(v){
   if(v==null)return '?';
   let s=String(v);
+  // v1.2.4 round-168 (B01): EXPORT only encodes. Decoding one PGN escape layer moved
+  //   to the IMPORT boundary (_pgnDecodeTagValue in tablebase.js) and runs exactly
+  //   once there; decoding here corrupted a player-typed value such as A\\B (two
+  //   backslashes) into one layer before re-encoding it. Import -> export -> import
+  //   stays idempotent with the single decode on the import side.
   s=s.replace(/\\/g,'\\\\').replace(/"/g,'\\"');
+  // v1.2.4 round-179 (B-05 / M-20): strip C0 controls (except the whitespace
+  //   ones below) and DEL before collapsing whitespace, so a tag value can
+  //   never carry invisible control bytes into an export or back through import.
+  s=s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,'');
   // v1.1.1 Phase 60 (audit P1-4.16): Also strip tab characters — PGN spec
   //   requires tag values to be single-line, and tab is not allowed.
   s=s.replace(/[\r\n\t]+/g,' '); // single-line, no tabs
   return s;
+}
+
+// v1.2.4 round-179 (B-02 / #8): the imported Result tag is the only string
+//   that reaches the eval bar from an imported file. Only the three PGN result
+//   spellings are legal; anything else collapses to null (rendered as absent).
+function _normalizeImportedResult(v){
+  return (v==='1-0'||v==='0-1'||v==='1/2-1/2')?v:null;
 }
 
 /**
@@ -147,8 +163,15 @@ function normalizeCommentBody(c){
  * @param {Object} cached — {eval:number (centipawns, White POV), mate:number|null}
  * @returns {string} e.g. "[%eval 0.35]" or "" if no eval available
  */
+// v1.2.4 round-160 (N18): ONE terminal guard for both the structured tag and the human
+//   annotation — a terminal draw, or a decisive result the board did not confirm as mate
+//   (resignation / timeout), is a result, not an evaluation; a confirmed mate keeps its score.
+function _isTerminalEvalResult(cached){
+  return cached.result==='1/2-1/2'||!!(cached.result&&cached.mateConfirmed!==true);
+}
 function formatEvalTag(cached){
   if(!cached)return '';
+  if(_isTerminalEvalResult(cached))return '';
   const mateDist=Number(cached.mate)||0;
   const ev=Number(cached.eval)||0;
   if(mateDist!==0||Math.abs(ev)>=90000){
@@ -182,6 +205,7 @@ function formatEvalTag(cached){
  */
 function formatEvalAnnotation(cached){
   if(!cached)return '';
+  if(_isTerminalEvalResult(cached))return '';
   const mateDist=Number(cached.mate)||0;
   const ev=Number(cached.eval)||0;
   const depth=Number(cached.depth)||0;
@@ -327,6 +351,27 @@ function nagToSymbol(nagStr){
  * @param {string} sym — e.g. "!", "+/-"
  * @returns {string|null} e.g. "$1", "$15", or null if no mapping
  */
+/**
+ * The highest STANDARD NAG code (PGN spec §8.2.5: the 140 symbolic
+ * annotations are numbered 0..139).
+ *
+ * v1.2.4 round-112 (O-09): formatNagToken() accepts two different ranges on
+ * purpose, and the contract now lives here instead of being spread over the
+ * two branches of the function:
+ *
+ *   - NUMERIC input is limited to the standard range 1..139. A number
+ *     outside it is rejected (returns ''). 0 (and empty string / null) is
+ *     rejected by the empty check at the top of the function — PGN $0 means
+ *     "no annotation".
+ *   - TEXT input accepts ANY "$<digits>" token verbatim, including the
+ *     extension NAGs above 139 ("$140" and up). The extension support must
+ *     NOT be dropped: other tools write extension NAGs, and the importer
+ *     has to be able to round-trip them.
+ *
+ * Both behaviours are pinned by verifier/v13/pgn-clock-nag-test.js.
+ */
+const NAG_STANDARD_MAX = 139;
+
 function symbolToNag(sym){
   if(!sym)return null;
   return NAG_MAP[sym]||null;
@@ -337,17 +382,32 @@ function symbolToNag(sym){
  * Per spec §8.2.4, NAGs come AFTER the move's SAN and AFTER any suffix
  * annotations (!, ?, !!, ??, !?, ?!) but BEFORE the comment {}.
  *
+ * v1.2.4 round-112 (O-09): the accepted range depends on the INPUT TYPE and
+ * the contract is documented in ONE place -- see NAG_STANDARD_MAX above.
+ *
+ *   - number: the STANDARD range only (1..139). Outside it -> ''.
+ *   - string: any "$<digits>" token is accepted verbatim, extension NAGs
+ *     above 139 included; a non-"$N" string is looked up in the symbolic
+ *     table ("!", "??", ...).
+ *
+ * The asymmetry is intentional and must not be "fixed" by dropping the
+ * extension support -- that would break the import of PGNs written by other
+ * tools.
+ *
  * @param {string|number} nag — NAG code as "$N" string or N as number
  * @returns {string} e.g. "$1" or "" if invalid
  */
 function formatNagToken(nag){
   if(!nag)return '';
   if(typeof nag==='number'){
-    if(nag<0||nag>139)return '';
+    // Standard range only (see NAG_STANDARD_MAX); v1.2.4 round-163 (C2-4):
+    //   non-integers (1.5 / NaN / Infinity) must never leak as "$1.5"/"$NaN".
+    if(!Number.isInteger(nag)||nag<0||nag>NAG_STANDARD_MAX)return '';
     return '$'+nag;
   }
   if(typeof nag==='string'){
-    // Already a $N string?
+    // Already a $N string? Extension NAGs (> 139) are kept verbatim so the
+    // import/export round-trip does not lose them.
     if(/^\$\d+$/.test(nag))return nag;
     // Symbolic form → look up
     const converted=symbolToNag(nag);
@@ -377,7 +437,10 @@ function formatNagToken(nag){
 //     Y = Yellow — mover's piece threatens enemy queen (arrow from attacker to queen)
 //     G = Green  — checked king position → escape square (avoidance paths)
 
-const _CSL_COLOR_CODES={G:'G',R:'R',B:'B',Y:'Y'};
+// v1.2.4 round-174: validate the four PGN annotation colors directly instead
+//   of routing them through an identity lookup table (still case-sensitive and
+//   still silently dropping any other value at the export boundary).
+const _CSL_COLOR_RE=/^[GRBY]$/;
 
 /**
  * Build a [%csl ...] comment annotation for square highlights.
@@ -389,11 +452,10 @@ function formatCslTag(highlights){
   const parts=[];
   for(const h of highlights){
     if(!h||!h.color||!h.square)continue;
-    const code=_CSL_COLOR_CODES[h.color];
-    if(!code)continue;
+    if(typeof h.color!=='string'||!_CSL_COLOR_RE.test(h.color))continue;
     // Validate square format (a-h followed by 1-8)
     if(!/^[a-h][1-8]$/.test(h.square))continue;
-    parts.push(code+h.square);
+    parts.push(h.color+h.square);
   }
   if(!parts.length)return '';
   return '[%csl '+parts.join(',')+']';
@@ -404,18 +466,36 @@ function formatCslTag(highlights){
  * @param {Array} arrows — array of {color:'G'|'R'|'B'|'Y', from:'e2', to:'e4'}
  * @returns {string} e.g. "[%cal Ge2e4,Rg1f3]" or "" if empty
  */
-function formatCalTag(arrows){
-  if(!arrows||!arrows.length)return '';
-  const parts=[];
+// v1.2.4 round-163 (A1 / CR #3): a Blue arrow duplicating a non-Blue arrow on the
+// same directed from->to pair is redundant noise; filter it ONLY on the export
+// boundary (parseCalTag, the visual cache and the renderer are unchanged).
+function _filterDuplicateBlueArrows(arrows){
+  if(!Array.isArray(arrows)||!arrows.length)return [];
+  const valid=[];
+  const nonBluePairs=new Set();
   for(const a of arrows){
     if(!a||!a.color||!a.from||!a.to)continue;
-    const code=_CSL_COLOR_CODES[a.color];
-    if(!code)continue;
+    if(typeof a.color!=='string'||!_CSL_COLOR_RE.test(a.color))continue;
     if(!/^[a-h][1-8]$/.test(a.from)||!/^[a-h][1-8]$/.test(a.to))continue;
-    if(a.from===a.to)continue; // zero-length arrow
-    parts.push(code+a.from+a.to);
+    if(a.from===a.to)continue;
+    valid.push(a);
+    if(a.color!=='B')nonBluePairs.add(a.from+'->'+a.to);
   }
-  if(!parts.length)return '';
+  const seen=new Set();
+  const out=[];
+  for(const a of valid){
+    if(a.color==='B'&&nonBluePairs.has(a.from+'->'+a.to))continue;
+    const key=a.color+a.from+a.to;
+    if(seen.has(key))continue;
+    seen.add(key);
+    out.push(a);
+  }
+  return out;
+}
+function formatCalTag(arrows){
+  const kept=_filterDuplicateBlueArrows(arrows);
+  if(!kept.length)return '';
+  const parts=kept.map(a=>a.color+a.from+a.to);
   return '[%cal '+parts.join(',')+']';
 }
 
@@ -465,44 +545,9 @@ function parseCalTag(tagStr){
 //   "?"         — unknown
 
 /**
- * Parse a [TimeControl] tag value into a structured object.
- * @param {string} tcStr — e.g. "300+3", "40/7200:3600", "?"
- * @returns {Object} {type, baseSec, incrementSec, delaySec, movesPerSession, stages}
- *   type: 'sudden'|'fischer'|'bronstein'|'usdelay'|'staged'|'hourglass'|'unknown'
- */
-function parseTimeControl(tcStr){
-  if(!tcStr||tcStr==='?')return {type:'unknown'};
-  // Hourglass
-  if(tcStr.startsWith('*'))return {type:'hourglass',baseSec:Number.parseInt(tcStr.substring(1),10)||0};
-  // Staged: "40/7200:3600" or "40/7200:20/3600:3600"
-  if(tcStr.includes('/')||tcStr.includes(':')){
-    const stages=[];
-    const parts=tcStr.split(':');
-    for(const p of parts){
-      const sm=p.match(/^(\d+)\/(\d+)$/);
-      if(sm){stages.push({moves:Number.parseInt(sm[1],10),baseSec:Number.parseInt(sm[2],10)});}
-      else{const n=Number.parseInt(p,10);if(!Number.isNaN(n))stages.push({baseSec:n});}
-    }
-    return {type:'staged',stages:stages};
-  }
-  // Fischer increment
-  const fm=tcStr.match(/^(\d+)\+(\d+)$/);
-  if(fm)return {type:'fischer',baseSec:Number.parseInt(fm[1],10),incrementSec:Number.parseInt(fm[2],10)};
-  // Bronstein delay
-  const bm=tcStr.match(/^(\d+)d(\d+)$/i);
-  if(bm)return {type:'bronstein',baseSec:Number.parseInt(bm[1],10),delaySec:Number.parseInt(bm[2],10)};
-  // US delay
-  const um=tcStr.match(/^(\d+)i(\d+)$/i);
-  if(um)return {type:'usdelay',baseSec:Number.parseInt(um[1],10),delaySec:Number.parseInt(um[2],10)};
-  // Sudden death
-  const sm=tcStr.match(/^(\d+)$/);
-  if(sm)return {type:'sudden',baseSec:Number.parseInt(sm[1],10)};
-  return {type:'unknown'};
-}
-
-/**
  * Format a [TimeControl] tag value from a structured object.
- * @param {Object} tc — output of parseTimeControl()
+ * @param {Object} tc — structured time-control object with fields
+ *   {type, baseSec, incrementSec, delaySec, movesPerSession, stages}
  * @returns {string} PGN-compliant TimeControl tag value
  */
 function formatTimeControl(tc){
@@ -673,7 +718,7 @@ export {
   _pgnWhitePerspectiveLabel,
   NAG_MAP, nagToSymbol, symbolToNag, formatNagToken,
   formatCslTag, formatCalTag, parseCslTag, parseCalTag,
-  parseTimeControl, formatTimeControl,
+  formatTimeControl,
   composePGN,
   buildSupplementaryTagsObject
 };

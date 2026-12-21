@@ -1,4 +1,464 @@
+> **交付轮次**：本文件已同步至 **round-192**（2026-12-22），最近新增披露条目为下方 round-192、round-189、round-188 与 round-186；2026-12-08 已实施 round-122 的文档口径收口；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
+
 # Privacy Policy — Regalia
+
+## v1.2.4 round-192 (2026-12-22)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** The bounded PGN variation-tree expansion and its success Toast are
+entirely local.
+
+- **Bounded PGN parsing.** On the main page, nested PGN variations are expanded
+  with hard limits of 1000 levels, 20,000 copied tokens and 200,000 characters
+  (same implementation in the synchronous and Worker paths). If any limit is
+  exceeded, all variations are discarded, the complete main line is retained,
+  and the game imports locally; a five-second Chinese/English Toast explains
+  that variations were omitted. No PGN text, diagnostics or device data leave
+  the app, and no new preference is stored.
+- **Round-192 bundle pin.** `chess.html` SHA-256
+  `f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4` /
+  2,116,312 bytes / 34,545 LF; `stats.html` is unchanged at 7,825 LF /
+  415,052 bytes. Version remains `1.2.4` / `10204`; no Android permission,
+  manifest, dependency or network-security configuration changed.
+
+## v1.2.4 round-189 (2026-12-21)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** This is a post-submission correctness audit of round-188: X-FEN
+designated-rook handling, Statistics-page castling rights and opening-header
+parsing, and cancellation of a superseded background PGN read are local fixes.
+
+- **Round-189 bundle pin.** `chess.html` SHA-256
+  `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d` /
+  2,113,606 bytes / 34,491 LF; `stats.html` is generated from
+  `stats.html.tpl` and the two shared modules (7,825 LF / 415,052 bytes). No
+  Android device test was claimed for this round; host-Java/Node contracts are
+  recorded in the delivery report. No signed or unsigned release APK was
+  produced for this round and no signing key was replaced or created.
+
+## v1.2.4 round-188 (2026-12-21)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** All product changes remain local to the device; the only network path
+is still the optional Lichess tablebase lookup.
+
+- **Shared local position/evaluation modules.** The main page and the
+  Statistics page now use one local strict FEN/X-FEN parser and one local
+  evaluation-report model. These operate only on the FEN/PGN and evaluation
+  data already on the device; nothing is transmitted and no new preference is
+  stored.
+- **FEN-derived Chess960 identity.** A PGN without `[Variant "Chess960"]` is
+  checked locally against its `[FEN]` tag. If Shredder castling notation is
+  needed, the game is switched to Chess960 before replay and a local Toast is
+  shown. Export remains on-device; no file is uploaded.
+- **Statistics Activity theme.** `StatsActivity` now uses the same
+  non-Fullscreen `Theme.NoTitleBar` as `MainActivity`. This is a local layout
+  change only and does not read or transmit additional device information.
+- **Statistics summary.** The new Player Evaluation block uses the existing
+  `_payload.playerColor` and local evaluation cache. The numeric score stays
+  White-POV; emoji/wording follow the player's colour. No new data source is
+  collected.
+- **CI-only credential and trust changes.** `publish-wiki.yml` no longer keeps
+  a wiki token in `.git/config`, and the upload verifier takes `build-chess.py`
+  from a fixed trusted object. These changes affect the build/gate process, not
+  the installed app, and add no runtime permission or network access.
+- **Round-188 bundle pin.** `chess.html` SHA-256
+  `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597` /
+  2,112,746 bytes / 34,481 LF; `stats.html` is generated from
+  `stats.html.tpl` and the two shared modules. No Android device test was
+  claimed for this round; host-Java/Node contracts are recorded in the delivery
+  report. A local unsigned release validation package was built, but the host
+  safety policy blocked reading the uploaded `.keystore`; no signed release APK
+  was produced and no signing key was replaced or created.
+
+## v1.2.4 round-186 (2026-12-21)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** All processing remains local to the device; the only network path is
+still the optional Lichess tablebase lookup.
+
+- **High-contrast switch layout.** The existing `◒ 高对比度 / High contrast`
+  control (previously `◐`) moves next to the language button on the main page
+  and keeps storing only the local preference `Regalia_a11y_contrast`; the
+  Statistics page keeps its toolbar switch with the synchronised glyph. Nothing
+  is transmitted and no new preference is collected.
+- **Shared WebView hardening.** `WebViewHardening.apply()` centralises the
+  existing WebSettings hardening already used by both pages (Safe Browsing,
+  file/content access restrictions, text zoom, force-dark off and reflection
+  fallback on newer Android versions). It reads no new user data; logs carry
+  only the existing `mobsf-ignore: android_logging` markers.
+- **Reduced diagnostic path detail.** File and cache diagnostics now pass
+  through `FileIoHelper.redactPathForLog()`, which logs only a basename plus
+  `(len=N)` (and neutralises control/line-separator characters) instead of a
+  full local path. Crash diagnostics remain on-device as before.
+- **Local cache and MediaStore lookups.** `PgnCacheManager` caches the
+  canonical private cache directory at construction and keeps candidate-parent
+  containment checks; `FileIoHelper.listFiles()` queries MediaStore with the
+  canonical absolute path of the existing app-visible directory. No external
+  storage location, permission or remote service is added.
+- **Round-186 bundle pin.** `chess.html` SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7` /
+  2,106,596 bytes / 34,286 LF; documentation and manual figures were
+  synchronised in the same local delivery. Verification used host-Java,
+  Node/Chromium DOM checks and static gates; no Android device or release APK
+  was produced locally in this round.
+
+- **Round-187 Chess960 X-FEN import fix.** `K/Q/k/q` castling rights are
+  resolved to the outermost rook on the requested side of the king instead of
+  a fixed h/a file, in both the main page and the local Statistics page; no
+  data-flow, permission, network or telemetry change.
+- **Round-187 bundle pin.** `chess.html` SHA-256 `f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c` / 2,108,123 bytes /
+  34,311 LF; documentation and manual digests were synchronised on top of the
+  round-186/186b fixes in the same adapted delivery.
+
+## v1.2.4 round-180–185 (2026-12-20)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** All changes remain local to the device; the only network path is still
+the optional Lichess tablebase lookup described in earlier entries.
+
+- **Round-180 accessibility preferences and font scale.** The app follows the
+  Android system font scale (`setTextZoom`) and exposes accessibility labels for
+  the board, dialogs and Statistics page. No new device data is read beyond the
+  existing WebView settings; all accessibility state stays in memory.
+- **Round-182/185 high-contrast preference.** The new `◐ 高对比度 / High contrast`
+  switch stores only `on` or `off` under the local key
+  `Regalia_a11y_contrast` (SharedPreferences KV `kv_Regalia_a11y_contrast` and
+  `localStorage`). It is not transmitted. Toggling on the Statistics page now
+  also shows a local bilingual Toast; no clipboard or network write occurs.
+- **Round-183/185 local file writes.** `AtomicFileStore` two-phase publish and
+  the round-185 reused UTF-8 encoder/canonical-path checks operate only on local
+  app files; canonical containment checks for PGN cache children and file I/O
+  paths prevent path aliases from escaping the cache/files roots. No new
+  external storage location is accessed.
+- **Round-184/185 diagnostics and bridge hardening.** URL logs are redacted to
+  `scheme://host` before logging; SAF and statistics logs keep the existing
+  redaction markers; six unreferenced JavaScript bridge methods were removed.
+  The Statistics PGN hand-off now travels in-process as Base64 through the
+  existing Binder/locally hosted page boundary and is decoded with
+  `TextDecoder('utf-8')`; no PGN or move history is sent off-device.
+- **Round-185 chess rules.** Chess960 castling legality is routed through the
+  single local `isChess960CastlingLegal` check; no data-flow or privacy change.
+- **Round-185 bundle pin.** `chess.html` SHA-256 `1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25` / 2,104,905 bytes /
+  34,254 LF; documentation and manual figures were synchronised in the same
+  local delivery.
+
+## v1.2.4 round-179 (2026-12-19)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** All changes stay local to the device.
+
+- **No automatic clipboard writes on stats-page failure.** The stats hand-off
+  (payload over the Binder budget, bridge missing, or a Java-side failure
+  receipt) now only shows a toast; copying the PGN or move history remains an
+  explicit user action. Previously that failure path silently wrote the game to
+  the system clipboard.
+- **Crash diagnostics stay on-device and are now redacted.** The background
+  exception file (`files/crash/last-bg-exception.txt`) records only the
+  exception type and up to three stack frames — no exception message, absolute
+  path, FEN or engine text.
+- **WebView Safe Browsing boundary.** `MainActivity` enables the WebView's Safe
+  Browsing switch (`setSafeBrowsingEnabled(true)`); the app itself collects
+  nothing, but the platform WebView may consult its Safe Browsing service when a
+  page is checked. App content is entirely local (`file:///android_asset/`),
+  and external links open in the user's browser rather than inside the app.
+- **Cached engine integrity.** When root detection itself fails, the cached
+  engine SHA-256 check now runs (fail-closed) instead of being skipped; no data
+  leaves the device.
+
+## v1.2.4 round-162 (2026-12-16)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** All changes stay local to the device.
+
+- **Crash-recovery snapshot schema v3** keeps the same local-only storage as
+  v2. It adds one field: whether review mode was open and at which step
+  (an integer index). Old v2 snapshots are still accepted. Snapshots may be
+  written on exit and the save result is now checked so a failed dual write
+  asks the user before leaving.
+- **PGN game library**: saved games stay on the device and are no longer
+  auto-deleted by a total-size cap; only the per-file write/read safety limit
+  remains. No data leaves the device, and the UI wording changes from "cache"
+  to "game library" without changing storage paths or files.
+- **Engine settings hydration** reads the already-stored strength pair from
+  the local engine settings; nothing is uploaded.
+- **Engine-unavailable state**: when the engine file is missing, the app
+  shows a local notice and disables AI entry points; no network request is
+  made. Settings-export cancellation callbacks only release local page state.
+
+## v1.2.4 round-116 (2026-12-07)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** This round is performance and maintenance only: no dialog, toast or
+screen was added or changed.
+
+- **The eval cache is still local and now bounded at load.** An over-cap
+  persisted file is trimmed to the 2000-entry cap when it is loaded, in LRU
+  order, and the trimmed cache is saved to disk in the same step (round-151
+  restored that write). If that write fails, the over-cap file on disk stays
+  until the next successful flush. Nothing is transmitted.
+- **Writes stay atomic and local.** The eval cache is written in bounded chunks
+  with the byte cap enforced while writing; a refused write leaves the previous
+  file untouched and removes its temporary file.
+- **Audio nodes are released locally.** Web Audio chains are disconnected when
+  their last source ends; no audio data leaves the device.
+
+## v1.2.4 round-115 (2026-12-07)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** This round is internal robustness only: no dialog, toast or screen was
+added or changed.
+
+- **Preference flushing stays on-device and now survives the fallback UI.** A
+  flush-only engine reference keeps the existing local `SharedPreferences`
+  commit path working after the fallback screen drops the engine reference, so
+  pending local writes (the recovery snapshot among them) still reach disk
+  before the process can be killed. Nothing is transmitted.
+- **Crash residue is reclaimed locally.** Stale `.regalia-*.tmp` files in the
+  app-private PGN cache and files directories are swept at startup (age
+  threshold plus a byte budget). Only app-private temporary files are touched.
+- **Rename durability is local and best-effort.** The PGN cache fsyncs its
+  directory after a rename, but a directory-fsync failure is only logged and the
+  rename can still roll back after a crash; no new storage location is used.
+- **Temporary-file cleanup is best-effort.** An over-cap write tries to delete its
+  temporary file but only logs a failed delete, and the startup sweep deliberately
+  keeps up to 8 MiB of stale temporaries **per directory** (the PGN cache directory,
+  the files directory and the settings-export directory each have their own budget,
+  so the target is roughly 24 MiB in total — not a hard cap: a failed delete keeps the
+  file, so more can remain), so some cached bytes can remain on the device.
+- **Flushing is best-effort, not a durability guarantee.** `flushAllState()` waits
+  for a JavaScript callback or a 300 ms timeout before committing preferences, and
+  `persistentFlush()` may return failure while its caller does not check the
+  result, so a process killed before that point can lose the pending snapshot.
+
+## v1.2.4 round-114 (2026-12-06)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** The Manifest and network-security configuration are unchanged. This
+round does add or complete local Toast/receipt paths and changes the contents of
+the existing local recovery snapshot, so it is not described as a no-UI or
+no-storage change.
+
+- **Recovery remains on-device, with a broader local schema.** Schema v2 uses
+  the existing `Regalia_recovery` local/persistent-store key and existing legacy
+  fallback. In addition to the current position, it can encode `stateHistory`,
+  `redoStack`, clocks and time control, setup FEN, Chess960 variant/SP-ID,
+  repetition counts and setup castling markers so a restored game continues
+  consistently. These are game-state fields already used by the app; no account,
+  contact, location, device identifier, analytics identifier or new data category
+  is introduced. Restore, discard, timeout, a new game and failed validation do
+  not transmit the snapshot. Declining the multi-choice recovery prompt follows
+  the negative path and clears the pending snapshot on a best-effort basis.
+  A timeout also clears the snapshot **unless** it is an exit-save snapshot
+  (`exitSave === true`, round-146): those survive timeout to avoid silently
+  deleting a game the user never answered. The delete can fail, and a snapshot
+  that has not expired yet (within 1 hour for crash snapshots) and is still in
+  local persistent storage will be offered for recovery again by `_tryRecovery()`
+  on the next launch.
+- **New/completed feedback is local-only.** Localized Toasts/receipts cover
+  file-picker unavailable or empty results, statistics HTML export success or
+  failure, clipboard fallback failure, and engine initialization/recovery
+  errors. Native exception text, `content://` URIs, provider details and tokens
+  are not interpolated into those messages. A cancelled SAF picker is treated as
+  an intentional no-op rather than a failed export. Engine-status notification
+  updates are local, throttled and coalesced; a failed bridge call is not marked
+  as successfully delivered.
+- **Worker and dialog changes create no new egress.** PGN Worker cancellation,
+  timeout, error, Blob-URL revocation and Promise settlement operate on the
+  user's existing local PGN input. Modal focus ownership, themed confirmation
+  dialogs and top-to-bottom Android BACK handling do not add a form, remote
+  endpoint or persistence mechanism. Multi-choice BACK selects only the negative
+  action (cancel/discard/later/do-not-restore).
+- **The existing `INTERNET` permission remains.** The Lichess tablebase probe
+  still has exactly two trigger paths: an explicit user query, and the automatic
+  pre-AI-move probe only when the dispatch AI level is 7 — either the EFFECTIVE
+  level is 7 (the Elo limit is switched off — independent of the last explicitly
+  selected level, so a later configuration change can re-enable the probe), or a
+  just-selected level 7 is still awaiting its native settings callback (the
+  stored Elo limit may still be on during that short window) — with seven or
+  fewer pieces on a cache miss. **Both automatic sub-cases require the native
+  strength to be already known**: the probe only runs once the native strength
+  has been hydrated, so a pending level 7 by itself is NOT sufficient to
+  trigger it — a hydration reset followed by a failed read leaves the strength
+  unknown (no probe), and only after the strength is known does a pending
+  level 7 satisfy the condition. Its request still contains only the position FEN, including side to move,
+  castling rights, en-passant square and both move counters. External HTTP(S)
+  links remain user-initiated and are handed to the system browser.
+- **Manual figures are static documentation, not telemetry.** Each current
+  manual embeds 30 PNG figures rendered from local `chess.html`/`stats.html`
+  DOM states in desktop Chromium at a 412×915 CSS-pixel viewport, with explicitly
+  labelled example data. All 60 embedded images passed strict Base64/PIL checks,
+  byte comparison with the current disk captures and Chromium `img.decode()`;
+  neither manual has an external image dependency or a browser `pageerror`.
+  Element captures retain real rendered pixels only; the recovery card uses a
+  CSS-scale capture cropped below its last genuine control, not a redesigned or
+  synthetic screen. The images contain no harvested user data, Android system
+  status bar or physical-device claim, and the self-contained HTML adds no app
+  storage or network behavior.
+- **AI code-review third-party processing remains unchanged.** The Kimi review
+  workflow may send PR metadata, the full unified diff and full changed-file text
+  to Moonshot AI. `files.exclude` limits review findings, not the source text or
+  diff hunks that may be sent; it is not a data-boundary guarantee.
+
+## v1.2.4 round-113 (2026-12-06)
+
+**No new app permissions, network endpoints, data collection, telemetry, Toast
+or dialog were added.** Round-113 changes only local evaluation presentation,
+review-cache consistency and statistics attribution in the authoritative web
+sources and their generated bundle. It does not change Java, C++, the Manifest,
+network-security configuration or the version (10204 / `1.2.4`).
+
+- **Evaluation processing remains local.** White-POV scores/deltas, player-POV
+  emoji and text, mate labels, CPL, Key Moments, selection truncation and chart
+  alignment are computed from the existing review cache and parsed PGN data.
+  The fixes add no persistent store, export destination, account identifier or
+  transmission of evaluation data.
+- **The existing `INTERNET` permission remains.** The Lichess tablebase probe
+  still has exactly two trigger paths: (a) an explicit user query; and (b) the
+  automatic pre-AI-move probe only at AI difficulty level 7, with seven or fewer
+  pieces, when the position is absent from the local tablebase cache. A cache
+  hit makes no request. The request still carries the position as FEN, including
+  piece placement, side to move, castling rights, en-passant square and both move
+  counters, not an account or user identifier. See "Network Access" below.
+- **External HTTP(S) links remain user-initiated** and are handed to the system
+  browser through `Intent.ACTION_VIEW`; Regalia does not itself fetch those link
+  destinations.
+- **Manual figures are static documentation, not telemetry.** Each language
+  manual now embeds 26 PNG figures rendered from the current `chess.html` or
+  `stats.html` DOM in desktop Chromium. The six new figures per language use
+  legal moves, real rendering and explicitly labelled illustrative evaluation
+  caches/statistics; they are not Stockfish measurements or harvested user data.
+  All 52 embedded images passed strict Base64/PIL checks, byte comparison with
+  the current disk captures and Chromium `img.decode()`; neither manual has an
+  external image dependency or a browser `pageerror`. The images contain no
+  Android system status bar and are not physical-device evidence.
+- **AI code-review third-party processing remains unchanged.** As detailed in
+  the final section below, the Kimi review workflow may send PR metadata, the
+  full unified diff and full changed-file text to Moonshot AI. `files.exclude`
+  limits review findings, not which source text or diff hunks may be included in
+  that request; it is not a data-boundary guarantee.
+- **UI review outcome:** no concrete missing-feedback case requiring a new Toast
+  or dialog was established for these evaluation-contract fixes, so no new UI,
+  bilingual string surface or Android BACK navigation behavior was introduced.
+
+## v1.2.4 documentation/release-material sync (2026-12-06)
+
+**No new app permissions, network endpoints, data collection, telemetry, Toast
+or dialog were added.** This delivery changes documentation, license-ledger
+pointers, verifier header comments and release material; it does not change the
+app's production JavaScript, Java, C++, Manifest or network-security behavior.
+Rebuilding and signing the release APK does not change the privacy data flow.
+
+- **The existing `INTERNET` permission remains.** Regalia must not be described
+  as having no network permission. The existing Lichess tablebase probe still
+  has exactly two trigger paths: (a) an explicit user query; and (b) the
+  automatic pre-AI-move probe only at AI difficulty level 7, with seven or fewer
+  pieces, when the position is absent from the local tablebase cache. A cache
+  hit makes no request. The request carries the position as FEN, including piece
+  placement, side to move, castling rights, en-passant square and both move
+  counters, not an account or user identifier. See "Network Access" below.
+- **External HTTP(S) links remain user-initiated** and are handed to the system
+  browser through `Intent.ACTION_VIEW`; Regalia does not itself fetch those link
+  destinations.
+- **Manual figures are static documentation, not telemetry.** Each language
+  manual now embeds 20 PNG figures rendered from the current `chess.html` or
+  `stats.html` DOM in desktop Chromium. Evaluation values, engine progress,
+  PGN cache names/tags/sizes/dates/selection state and statistics are explicitly
+  labelled examples. They are not harvested user data and introduce no app
+  storage or network behavior. The images contain no Android system status bar
+  and are not physical-device evidence.
+- **The PGN cache location description was narrowed to the code facts:** it is
+  app-private internal storage, not an Android cache directory. The manual no
+  longer guarantees that a particular HyperOS cleaner can never affect it;
+  system cleanup, user actions and uninstallation depend on actual OS behavior.
+- **AI code-review third-party processing remains unchanged.** As detailed in
+  the final section below, the Kimi review workflow may send PR metadata, the
+  full unified diff and full changed-file text to Moonshot AI. `files.exclude`
+  limits review findings, not which source text or diff hunks may be included in
+  that request; it is not a data-boundary guarantee.
+- **UI review outcome:** no concrete missing-feedback case requiring a new Toast
+  or dialog was established in this documentation-only scope, so no production
+  UI was added merely to satisfy a formal checklist.
+
+## v1.2.4 round-100 changes (2026-12-03)
+
+**No new permissions, no new network endpoints, no new data collection.**
+**No new toast, dialog or prompt carries data off the device.**
+
+round-100 is a same-version refinement on top of v1.2.4 (versionCode 10204 /
+versionName "1.2.4" unchanged). It changes the following; the three network
+disclosures below are re-stated here so that they stay in step with the code.
+
+- **The tablebase probe still has exactly TWO trigger paths**, unchanged:
+  (a) the explicit tablebase query button — sent only on user request; and
+  (b) the automatic probe before an AI move — only when the AI difficulty
+  level is 7 AND the position has 7 or fewer pieces AND the position is not
+  already in the local tablebase cache. A cache hit makes no request.
+  (The third egress, an external hyperlink tapped in the app, is handed to
+  the system browser via `Intent.ACTION_VIEW`; Regalia itself makes no
+  request for it.) See "Network Access" below.
+- **What the tablebase request carries is unchanged**: the board position as
+  a FEN string — the piece placement, the side to move, the castling rights,
+  the en-passant square **and the two move counters** (the half-move clock
+  since the last capture or pawn move, and the full-move number). Those
+  counters are part of the position description the API needs; they reveal
+  nothing about the player. No personal data, no account, no identifiers and
+  no game metadata are sent.
+- **Certificate pinning is unchanged**: `network_security_config.xml` is
+  byte-identical to the round-99 file. The platform pin-set is honoured by
+  Android from API 24 (Android 7.0) and the pins expire on 2028-12-31; on
+  API 23 the device's own trusted CA store decides (and
+  `usesCleartextTraffic="false"` blocks cleartext traffic entirely). The
+  tablebase domain is additionally pinned to the Let's Encrypt E7 / ISRG
+  X1 / X2 SPKI hashes.
+- **The manifest is byte-identical** to the round-99 file: the same eight
+  permissions (INTERNET, WAKE_LOCK, VIBRATE, WRITE_EXTERNAL_STORAGE with
+  maxSdkVersion 28, READ_EXTERNAL_STORAGE with maxSdkVersion 32,
+  FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE,
+  POST_NOTIFICATIONS). No permission was added, removed or changed.
+- **Three new user-visible status messages, none of which transmits
+  anything**: "Engine did not respond; retrying…" and "Engine did not
+  respond; the request was cancelled" (the bounded engine-go acknowledgement
+  watchdog), and "Import failed; the previous game could NOT be restored"
+  (a PGN import whose rollback itself failed — it replaces the previous
+  unconditional "previous game restored" message, which could announce a
+  restore that had not happened). All three are local strings rendered by the
+  on-device UI.
+- **No changed code path reaches the network**: the round-100 work touches
+  the engine re-initialisation retry, the PGN import / rollback, the SAF
+  export slot handling and the engine go-ack watchdog — all of them operate
+  on on-device state only.
+
+## v1.2.4 round-86 changes (2026.11.30)
+
+**No new permissions, no new network endpoints, no new data collection.**
+
+round-86 is a same-version refinement on top of v1.2.4 (versionCode 10204 /
+versionName "1.2.4" unchanged). It changes the following:
+
+- **A new in-game modal** appears when a threefold repetition or the
+  fifty-move rule is reached: the player may "Claim Draw" or "Continue
+  Playing". The claim state is held **in memory only** — it is not written to
+  disk, not shared, and not sent anywhere. Declining a claim is remembered
+  for the current position only (by position hash) and disappears when the
+  game ends.
+- **The engine now receives the live remaining clock** instead of the value
+  committed at the last move. This is a local value passed to the on-device
+  engine process; it is not transmitted over the network and not persisted.
+- **PGN import** now reports a truncated file or a multi-game file to the
+  user. The truncation marker that used to be appended to the PGN payload is
+  gone, so imported games carry no synthetic annotation. The PGN cache
+  eviction now uses a locally stored access time, so **which cached game is
+  evicted first may differ** from previous versions. No cached content
+  leaves the device.
+- **Statistics-page variation rendering** changed: nested variations in an
+  imported PGN are flattened for display. The file on disk is unchanged; the
+  import/export round-trip of a nested PGN is unaffected.
+- **No permission, manifest, or network change.** The eight Manifest
+  permissions are byte-identical to the v1.2.4 baseline. The only network
+  access remains the optional, certificate-pinned (the platform pin-set in `network_security_config.xml` — honoured by Android from API 24 / Android 7.0, with the pins expiring on 2028-12-31; on API 23 the platform trust anchors are used) Lichess tablebase probe
+  (explicit manual query, plus the automatic AI-level-7 endgame probe for
+  positions of 7 or fewer pieces that are not already cached); a cache hit
+  makes no network request. See "Network Access" below.
 
 ## v1.2.4 changes (2026-11-29)
 
@@ -10,7 +470,7 @@ current UI), README directory tree corrected, NOTICE/README.license
 ledgers completed (AtomicFileStore.java GPL v3 listing, dependabot.yml
 coverage), `gradlew` executable bit restored. The eight Manifest
 permissions are byte-identical to the v1.2.3 baseline; the only network
-access remains the optional, certificate-pinned Lichess tablebase probe
+access remains the optional, certificate-pinned (the platform pin-set in `network_security_config.xml` — honoured by Android from API 24 / Android 7.0, with the pins expiring on 2028-12-31; on API 23 the platform trust anchors are used) Lichess tablebase probe
 (see Network Access below for BOTH trigger paths: the explicit manual
 query button, and the automatic AI-level-7 endgame probe that sends the
 current position's FEN when 7 or fewer pieces remain and the position is
@@ -33,13 +493,18 @@ robustness, dead-code removal, documentation). Privacy-relevant notes:
   device and is never read in the background.
 - **Tablebase FEN (unchanged, restated; round-85 accuracy note):** the
   only network access remains the optional Lichess tablebase probe
-  (`tablebase.lichess.ovh`, certificate-pinned). It is triggered in TWO
+  (`tablebase.lichess.ovh`, certificate-pinned (the platform pin-set in `network_security_config.xml` — honoured by Android from API 24 / Android 7.0, with the pins expiring on 2028-12-31; on API 23 the platform trust anchors are used)). It is triggered in TWO
   ways: (a) the explicit user request (the tablebase query button), and
   (b) automatically before an AI move when the AI difficulty level is 7,
   the position has 7 or fewer pieces and the position is NOT already in
   the local tablebase cache (a cache hit makes no network request). In
-  both paths only the board position (FEN string) is sent — no account,
-  no identifiers, no game metadata. See Network Access below.
+  both paths only the board position is sent, as a FEN string. A FEN carries
+  the piece placement, the side to move, the castling rights, the en-passant
+  square **and the two move counters** (the half-move clock since the last
+  capture or pawn move, and the full-move number). Those counters are part of
+  the position description the API needs to answer the query; they reveal
+  nothing about the player. No account, no identifiers and no game metadata
+  are sent. See Network Access below.
 - Settings-file reads are now capped at 1 MB with an explicit
   `too_large` error (robustness; the file browser's path gates are
   unchanged from round-54).
@@ -580,7 +1045,7 @@ v1.0.4). All other features remain fully offline.
 -->
 # Privacy Policy — Regalia
 
-Regalia is a fully offline chess application. This policy applies to the Regalia Android application (current version: **v1.2.4**, versionCode 10204).
+Regalia's core features — playing, analysing, the statistics page, PGN import/export and the PGN cache — work entirely offline. The app is **offline-first, not offline-only**: the optional Lichess endgame tablebase probe is the single feature that uses the network (see "Network-Dependent Features" below), and it is the only outbound request the app ever makes. This policy applies to the Regalia Android application (current version: **v1.2.4**, versionCode 10204).
 
 ## Data Collection
 
@@ -593,16 +1058,21 @@ Regalia is a fully offline chess application. This policy applies to the Regalia
 
 ## Network Access
 
-Regalia's core features work entirely offline. The only network-dependent features are:
+Regalia's core features work entirely offline. The only network-dependent feature is:
 
-- **Syzygy Endgame Tablebase**: Queries the public Lichess Tablebase API (`tablebase.lichess.ovh`) for positions with 7 or fewer pieces. This is optional and automatically disabled when offline. Two trigger paths (v1.2.4 round-85, PR #64 review): (a) the explicit tablebase query button — sent only on user request; (b) the automatic endgame probe that runs before an AI move when the AI difficulty level is 7, the position has 7 or fewer pieces and the position is not already in the local tablebase cache — this path sends the current position's FEN without a separate user action (a cache hit makes no network request; entering the endgame with level 7 effectively opts into it). No personal data is sent in these queries — only chess position data (FEN
+- **Syzygy Endgame Tablebase**: Queries the public Lichess Tablebase API (`tablebase.lichess.ovh`) for positions with 7 or fewer pieces. This is optional and automatically disabled when offline. Two trigger paths (v1.2.4 round-85, PR #64 review): (a) the explicit tablebase query button — sent only on user request; (b) the automatic endgame probe that runs before an AI move when the dispatch AI difficulty level is 7 — the EFFECTIVE level is 7 (the Elo limit is switched off — independent of the last explicitly selected level, so a later configuration change can re-enable it), or a just-selected level 7 is still awaiting its native settings callback (the stored Elo limit may still be on during that short window) — both automatic sub-cases require the native strength to be already KNOWN: while it is unhydrated a pending level 7 alone does not trigger the probe (and a hydration reset followed by a failed read leaves it unknown), and only once the strength is known does a pending level 7 satisfy the condition — the position has 7 or fewer pieces and the position is not already in the local tablebase cache — this path sends the current position's FEN without a separate user action (a cache hit makes no network request; entering the endgame with an effective level of 7 effectively opts into it). No personal data is sent in these queries — only chess position data (FEN
   strings). All network traffic is forced over HTTPS by
   `network_security_config.xml` (cleartext traffic blocked entirely;
-  `usesCleartextTraffic="false"` covers API 23), and the tablebase domain
-  is additionally pinned to the Let's Encrypt E7/ISRG X1/X2 SPKI hashes
-  (expiration 2028-12-31). (`TlsSecurityHelper.java` is an advisory
-  reference class — its pins mirror the config for static-analysis
-  documentation; it performs no runtime enforcement.)
+  `usesCleartextTraffic="false"` covers API 23). The tablebase host is
+  additionally certificate-pinned by the platform pin-set to the Let's
+  Encrypt E7/ISRG X1/X2 SPKI hashes, which Android honours from API 24
+  in RELEASE builds and which expires on 2028-12-31 — after that date, and
+  on API 23 today, the device's own trusted CA store decides. DEBUG builds
+  also trust user-added CAs via `<debug-overrides>` with `overridePins` at
+  its default `true`, so a chain validated by a system or user CA skips the
+  pin-set. (`TlsSecurityHelper.java` is
+  an advisory reference class — its pins mirror the config for
+  static-analysis documentation; it performs no runtime enforcement.)
 - **External hyperlinks (v1.0.4 Rev27+)**: When the user taps a hyperlink in the About dialog (e.g. the GitHub source code link, AGPL v3 / GPL v3 license links) or anywhere else in the app, the URL is handed to the system default browser via `Intent.ACTION_VIEW`. Regalia itself does not make any HTTP request — the browser app handles the URL fetch. Only http(s) URLs are allowed; other schemes are silently rejected. No Regalia data is sent to the browser; the URL itself is the only datum transmitted.
 
 All other features, including AI gameplay, review analysis, PGN import/export, and engine configuration, work without any network connection.
@@ -642,7 +1112,7 @@ This data:
 - Can be cleared by uninstalling the app or clearing app data
 - Is not shared with any third party
 - The PGN cache entries contain only chess game records (PGN format) — no personal or device-identifying information. They are never uploaded.
-- The eval cache (`eval_cache.json`) contains per-move Stockfish evaluation scores (centipawn values, mate distances, search depths, WDL probabilities) keyed by review step index. It contains no personal or position-identifying information beyond the chess evaluation data itself. (v1.0.7+: capped at 2000 entries via LRU eviction — the currently-viewed step is never evicted; eviction order is preserved across app restarts.)
+- The eval cache (`eval_cache.json`) contains per-move Stockfish evaluation scores (centipawn values, mate distances, search depths, WDL probabilities) keyed by review step index. It contains no personal or position-identifying information beyond the chess evaluation data itself. (v1.0.7+: capped at 2000 entries via LRU eviction — the currently-viewed step is never evicted; eviction order is preserved across app restarts.) Since v1.2.4 the cache record and the separate key `Regalia_reviewEvalCacheGame` also carry a per-game identity token — a hash of the starting position plus one hash per move — used only to detect that cached evaluations belong to the current game: a different starting position purges the cache, a different move list keeps the common prefix and drops only the entries after the first divergence. The token is derived from the game's own moves; it contains no personal or device-identifying information and never leaves the device.
 - The tag files contain user-defined tag strings (e.g., "opening", "tactics") for organizing PGN cache entries. They contain no personal or device-identifying information.
 
 ### v1.2.3 round-30: First-principles per-file review + robustness/perf optimizations (pure code change)
@@ -1131,3 +1601,9 @@ For questions about this privacy policy, please open an issue on the GitHub repo
 
 ---
 *AI-GEN*
+
+## AI code review — third-party processing (round-98)
+
+When a pull request is opened or updated, the repository's `Kimi Code Review` workflow may send the PR title, description, the **full unified diff of the PR** and the **full text of every changed file** to the Moonshot AI open platform (`https://api.moonshot.cn/v1`) for automated code review. **Important (round-99 / CodeRabbit C3):** the `files.exclude` patterns in `.kimi-review.yml` narrow only which changed files receive line-level review findings in the pinned upstream Action (`v2` / `460ade8b…`); they do **NOT** prevent the excluded paths' text or their diff hunks from being included in the request sent to the provider. The upstream v2 release has no fix for this, so treat the exclusion as a review-scope control, not a data-boundary guarantee. Do not put personal data, customer data, NDA material or credentials anywhere in a PR. The API key is a pay-as-you-go open-platform key stored only as an encrypted GitHub Secret; it is never written to the repository, logs or PR comments.
+
+The provider's open-platform privacy policy says personal information is stored within the PRC and is not transferred abroad without separate consent. Its service agreement grants a free licence to use input/output content for model-service optimisation (a help-centre page says API data is not used for training; we take the more conservative agreement-level position). Data retention obligations remain with the repository owner. **Opt-out:** a contributor can skip the workflow for a PR by adding the `no-ai-review` label (maintainers) or by including the HTML comment `<!-- no-ai-review -->` in the PR description; the `review` job then skips that PR when the workflow is triggered (opened / synchronize / reopened / ready_for_review); a review already in progress is not cancelled. The workflow also skips the review entirely when changed paths look credential-bearing (for example `.env*`, `*.pem`, `*.key`, `*.keystore`, `*.jks`, `*.p12`, `*.pfx`, `id_rsa*`), so those files are not sent. **AI-generated content:** the generated PR review body, check-run output and job summary receive an explicit "AI 生成内容声明" label; the review is advisory and must be verified by a human before it influences a merge decision. Do not put personal data, customer data, NDA material or credentials in a PR. Official clauses and verification date: `docs/kimi-code-reviewer-setup.md` §8 (re-verified 2026-12-19).

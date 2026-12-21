@@ -303,17 +303,23 @@ function toShredderCastling(cr,board){
 }
 
 /**
- * Parse a Shredder-FEN (X-FEN) castling string into our internal castlingRights
- * object. Also accepts the standard KQkq notation (X-FEN backward-compatibility
- * mode: K maps to file h, Q maps to file a, k -> h, q -> a).
+ * Parse a Shredder-FEN / X-FEN castling string into our internal castlingRights
+ * object. In X-FEN, K/Q/k/q denote the OUTERMOST rook on the h-side/a-side of
+ * the king, not a literal h/a-file rook: for example "KQkq" is valid for every
+ * Chess960 starting position even though the rooks are usually not on a/h.
  *
  * v1.0.7 PHASE 4 (Chess960 / X-FEN correctness fix):
  *   - The X-FEN spec allows MIXED notation: e.g. "KQah" is legal (White uses
  *     traditional KQ because its rooks are on a1/h1; Black uses Shredder "ah"
  *     because its rooks are NOT on a8/h8). The previous parser only handled
  *     pure-Shredder OR pure-KQkq, not mixed. Now it handles each character
- *     independently: K/Q/k/q are mapped to file h/a respectively and treated
- *     as Shredder file letters.
+ *     independently: K/Q/k/q select the outermost rook on the corresponding
+ *     side of the king, while explicit file letters select that exact rook.
+ *   - v1.2.4 round-187: K/Q/k/q used to be treated as literal h/a-file
+ *     rooks. That silently dropped castling rights when importing a legal
+ *     X-FEN Chess960 FEN/PGN whose rooks were not on a/h (python-chess and
+ *     many Chess960 tools emit such "KQkq" positions). The selection now
+ *     follows the X-FEN definition the app already documents.
  *   - Validates that the indicated file actually has a same-color rook (defensive
  *     against malformed FENs). If not, the right is silently dropped instead
  *     of producing an inconsistent state that would later break move generation.
@@ -323,54 +329,12 @@ function toShredderCastling(cr,board){
  * @returns {Object} {whiteKingside, whiteQueenside, blackKingside, blackQueenside}
  */
 function parseShredderCastling(str,board){
-  // v1.2.3 round-20 (known-issue A-1): the four *RookFile fields record the
-  //   EXACT rook file designated by the FEN castling field (Shredder letters
-  //   AND the KQkq compat mapping — K always means the h-file rook). They
-  //   disambiguate the case of two same-color rooks on the SAME side of the
-  //   king, where the closest-rook heuristic alone could pick the wrong rook.
-  const cr={whiteKingside:false,whiteQueenside:false,blackKingside:false,blackQueenside:false,
-    whiteKingsideRookFile:null,whiteQueensideRookFile:null,blackKingsideRookFile:null,blackQueensideRookFile:null};
-  if(!str||str==='-')return cr;
-  // v1.2.1 round-9: defensive null guard on board (matches toShredderCastling
-  // at line ~228 which already has the same guard). Without this, a null/undefined
-  // board would throw TypeError at line 307's board[7][c] access.
-  if(!board||!board[7]||!board[0])return cr;
-  // Locate kings (required to map a file letter -> kingside/queenside).
-  let wKing=-1,bKing=-1;
-  for(let c=0;c<8;c++){
-    if(board[7][c]&&board[7][c].type==='king'&&board[7][c].color==='white')wKing=c;
-    if(board[0][c]&&board[0][c].type==='king'&&board[0][c].color==='black')bKing=c;
-  }
-  // Helper: does `color` have a rook on `file` of its home rank?
-  function _hasRookOn(color,file){
-    const row=color==='white'?7:0;
-    const p=board[row]&&board[row][file];
-    return !!(p?.type==='rook'&&p.color===color);
-  }
-  for(const ch of str){
-    // X-FEN backward compatibility: K/Q/k/q map to file h/a respectively.
-    let file=-1,isWhite=false;
-    if(ch==='K'){file=7;isWhite=true;}
-    else if(ch==='Q'){file=0;isWhite=true;}
-    else if(ch==='k'){file=7;isWhite=false;}
-    else if(ch==='q'){file=0;isWhite=false;}
-    else if(ch>='A'&&ch<='H'){file=ch.charCodeAt(0)-65;isWhite=true;}
-    else if(ch>='a'&&ch<='h'){file=ch.charCodeAt(0)-97;isWhite=false;}
-    else continue; // ignore unknown chars (e.g. '-')
-    // Defensive: drop the right if no same-color rook on the indicated file.
-    if(!_hasRookOn(isWhite?'white':'black',file))continue;
-    if(isWhite){
-      if(wKing<0)continue;
-      if(file>wKing){cr.whiteKingside=true;cr.whiteKingsideRookFile=file;}
-      else if(file<wKing){cr.whiteQueenside=true;cr.whiteQueensideRookFile=file;}
-      // file === wKing is illegal (rook on king's square) -- silently drop.
-    }else{
-      if(bKing<0)continue;
-      if(file>bKing){cr.blackKingside=true;cr.blackKingsideRookFile=file;}
-      else if(file<bKing){cr.blackQueenside=true;cr.blackQueensideRookFile=file;}
-    }
-  }
-  return cr;
+  // v1.2.4 round-188 (F-02): the shared Position Notation implementation is
+  // the single X-FEN parser for both pages. K/Q/k/q select the outermost rook
+  // on the requested side of the king; a missing rook on that side never
+  // creates a right for the other side. The returned shape (four flags and
+  // four *RookFile fields) is unchanged.
+  return positionNotationParseCastling(str, board);
 }
 
 // ===== III. Chess960 castling rule helpers =====
@@ -719,7 +683,7 @@ function initChess960State(spid){
     spid:spid
   };
   syncHash(s);
-  s.posCount.set(s.hash,1);
+  s.posCount.set(s.posKey,1);
   return s;
 }
 

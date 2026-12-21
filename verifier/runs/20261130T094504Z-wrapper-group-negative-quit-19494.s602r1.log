@@ -1,0 +1,8 @@
+timestamp_start=2026-11-30T09:45:04Z
+timestamp_end=2026-11-30T09:45:06Z
+cwd=/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/Regalia
+command=sh -c printf\ \'child-before-QUIT\\n\'\;\ printf\ \'%s\'\ \"\$\$\"\ \>\ \"\$1\"\;\ printf\ ready\ \>\ \"\$2\"\;\ exec\ sleep\ 30 sh /tmp/v11-group-quit-rv5c3vks/child.pid /tmp/v11-group-quit-rv5c3vks/ready 
+exit_code=131
+interrupted_by=QUIT
+--- output ---
+child-before-QUIT

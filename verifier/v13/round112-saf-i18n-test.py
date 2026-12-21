@@ -37,6 +37,7 @@ The test has two halves:
 Run:  JAVA_HOME=<jdk> python3 verifier/v13/round112-saf-i18n-test.py
 """
 from pathlib import Path
+import json
 import os
 import re
 import subprocess
@@ -118,6 +119,112 @@ check('T(' in source and '_i18n[' in source,
       'the helper goes through the existing T() bridge and registers the key in _i18n')
 check('showLocalizedToast(I18N_ACTIVITY_UNAVAILABLE' in source,
       'the new helper follows the export_already_in_progress pattern')
+
+# v1.2.4 round-163 (C3-5): the SAF import callback must remove ONLY its own
+# overlay by id; the generic first-dialog selector deleted unrelated modals.
+check("document.querySelector('.dov[role=\"dialog\"]')" not in source,
+      'C3-5 the import callback no longer deletes the first generic .dov dialog')
+check("document.getElementById('_engineConfigOverlay')" in source,
+      'C3-5 the import callback removes the engine-config overlay by its exact id')
+check("if(d)d.remove();var fb=document.getElementById('_fileBrowserOverlay')" in source,
+      'C3-5 the engine-config overlay removal stays null-safe and keeps the file-browser cleanup')
+
+
+# v1.2.4 round-167 (K82): the checks above only prove the string exists. Run the callback's
+#   own JS against a page that holds the engine-config overlay, the file-browser overlay and
+#   an unrelated dialog: only the two named overlays may disappear.
+def _strip_java_comments(java):
+    """v1.2.4 round-171 (#27): drop // and /* */ comments while keeping string literals."""
+    out = []
+    i = 0
+    n = len(java)
+    state = None
+    while i < n:
+        c = java[i]
+        nxt = java[i + 1] if i + 1 < n else ''
+        if state == 'line':
+            if c == '\n':
+                state = None
+                out.append(c)
+            i += 1
+            continue
+        if state == 'block':
+            if c == '*' and nxt == '/':
+                state = None
+                i += 2
+            else:
+                i += 1
+            continue
+        if state in ('str', 'chr'):
+            out.append(c)
+            if c == '\\' and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if (state == 'str' and c == '"') or (state == 'chr' and c == "'"):
+                state = None
+            i += 1
+            continue
+        if c == '/' and nxt == '/':
+            state = 'line'
+            i += 2
+            continue
+        if c == '/' and nxt == '*':
+            state = 'block'
+            i += 2
+            continue
+        out.append(c)
+        if c == '"':
+            state = 'str'
+        elif c == "'":
+            state = 'chr'
+        i += 1
+    return ''.join(out)
+
+
+def _c35_script(text):
+    # round-169 (#89): scope the dispatch to handleImportResult() BEFORE the read
+    #   worker starts, so moving the overlay cleanup into the read-failure catch
+    #   can no longer satisfy the extraction.
+    # v1.2.4 round-171 (#27): a commented-out postJsCallback() must not satisfy the
+    #   regex — scan the comment-stripped copy of the dispatch slice.
+    entry = text.find('public void handleImportResult(')
+    if entry < 0:
+        return ''
+    read_start = text.find('new Thread', entry)
+    dispatch = text[entry:read_start] if read_start >= 0 else text[entry:]
+    dispatch = _strip_java_comments(dispatch)
+    match = re.search(r'callbacks\.postJsCallback\(\s*"((?:[^"\\]|\\.)*_engineConfigOverlay(?:[^"\\]|\\.)*)"\s*\)',
+                      dispatch)
+    return bytes(match.group(1), 'utf-8').decode('unicode_escape') if match else ''
+
+
+def _run_c35(ids):
+    page = ('var showEngineConfig=true;var __present=new Set(' + json.dumps(ids) + ');'
+            'var __removed=[];'
+            'var document={getElementById:function(id){return __present.has(id)?'
+            '{remove:function(){if(__present.delete(id))__removed.push(id);}}:null;}};'
+            + _c35_script(source) +
+            '\nconsole.log(JSON.stringify({removed:__removed.slice().sort(),'
+            'left:Array.from(__present).sort(),shown:showEngineConfig}));\n')
+    with tempfile.TemporaryDirectory(prefix='regalia-r112-c35-') as tmp:
+        jsfile = Path(tmp) / 'page.js'
+        jsfile.write_text(page, encoding='utf-8')
+        res = subprocess.run(['node', str(jsfile)], capture_output=True, text=True)
+        if res.returncode != 0:
+            raise SystemExit('FAIL the C3-5 callback script did not run: ' + res.stderr)
+        return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+check(bool(_c35_script(source)), 'C3-5 the import callback JS expression can be extracted from the Java source')
+c35_all = _run_c35(['_engineConfigOverlay', '_fileBrowserOverlay', '_setupStartConfirm'])
+check(c35_all == {'removed': ['_engineConfigOverlay', '_fileBrowserOverlay'],
+                  'left': ['_setupStartConfirm'], 'shown': False},
+      'C3-5 the callback deletes both overlays and leaves an unrelated dialog open')
+c35_no_engine = _run_c35(['_fileBrowserOverlay', '_setupStartConfirm'])
+check(c35_no_engine == {'removed': ['_fileBrowserOverlay'],
+                        'left': ['_setupStartConfirm'], 'shown': False},
+      'C3-5 the file-browser overlay is cleaned up even when the engine-config overlay is absent')
 
 if failures:
     raise SystemExit('round112-saf-i18n-test: source gate FAILED')

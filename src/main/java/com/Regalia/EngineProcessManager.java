@@ -124,19 +124,24 @@ public class EngineProcessManager {
                     Thread.currentThread().interrupt();
                 } catch (Exception e2) {
                     // v1.2.3 round-44 (C3, evaluated — fallback KEPT): the array
-                    //   form above is already a shell-free invocation, and this
-                    //   sh -c fallback has no injection surface (the path comes
-                    //   from getAbsolutePath() of an engine file inside the
-                    //   app-private directory). It DOES have genuine rescue
-                    //   value: on ROMs where /system/bin/chmod is not symlinked
-                    //   (toybox applet only reachable via the shell's PATH or
-                    //   builtin), the absolute-path exec throws while the
-                    //   shell-resolved `chmod` still succeeds.
+                    //   form above is already a shell-free invocation.
+                    //   round-97 (ROB-10 / RED-04): the old "no injection
+                    //   surface" claim holds ONLY for today's CONSTANT engine
+                    //   path inside the app-private directory. v1.2.4 round-179
+                    //   (A-03 / M-07): the path is now single-quote escaped
+                    //   (' -> '\''), so a future user-supplied name or a
+                    //   space/$/backtick can no longer be interpreted by `sh -c`.
+                    //   The fallback keeps its rescue value: on ROMs where
+                    //   /system/bin/chmod is not symlinked (toybox applet only
+                    //   reachable via the shell's PATH or builtin), the
+                    //   absolute-path exec throws while the shell-resolved
+                    //   `chmod` still succeeds.
                     Process p2 = null;
                     try {
+                        String quotedPath = "'" + file.getAbsolutePath().replace("'", "'\\''") + "'";
                         p2 = Runtime.getRuntime().exec(
                                 new String[]{"/system/bin/sh", "-c",
-                                        "chmod 700 " + file.getAbsolutePath()});
+                                        "chmod 700 " + quotedPath});
                         // round-54 (PR56 CR#6): same API-26 guard as above.
                         waitForBounded(p2);
                     } catch (InterruptedException e3) {

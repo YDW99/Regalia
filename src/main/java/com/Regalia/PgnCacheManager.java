@@ -36,6 +36,7 @@ import org.json.JSONArray;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
@@ -62,28 +63,25 @@ import java.util.Map;
  *     读取字符上限（写前检查、读取循环内追加前检查）；
  *   - MAX_TAGS_FILE_BYTES: 标签文件对称上限（getTags 文件级 + 读取循环级，
  *     setTags 序列化字节级 — 超限保留旧文件并返回 false）；
- *   - evictIfNeeded 的预算只统计受管文件（.pgn 与 .tags.json），孤儿
- *     .tags.json 成为第二优先淘汰候选，杂散文件受控忽略（不统计、不淘汰）。
+ *   - v1.2.4 round-162 (D2): there is NO automatic total-size eviction — PGN entries
+ *     are removed only by explicit user deletion; orphan .tags.json sidecars are
+ *     cleaned on explicit reuse/rename paths, and stray files are ignored.
  *   读取循环一律使用 sw.getBuffer().length() —— java.io.StringWriter 没有
  *   size() 方法（round-78 曾误用，属编译阻断级错误）。
  */
 public class PgnCacheManager {
     private static final String TAG = "PgnCacheManager";
 
-    private static final String PGN_CACHE_DIR = "pgn_cache";
+    static final String PGN_CACHE_DIR = "pgn_cache";
 
-    // v1.2.3 round-44 (E9): LRU 淘汰上限。PGN 缓存此前无界增长（用户长期
-    //   使用后 pgn_cache/ 可占数百 MB）。超过上限时按 lastModified 升序
-    //   删除最旧的 .pgn 及其关联 .tags.json，直到回到上限以内。
-    private static final long MAX_CACHE_BYTES = 50L * 1024 * 1024; // 50MB
 
     // v1.2.3 round-79 (ROB-03): 单个 PGN 条目的写上限（UTF-8 字节，写前检查）。
-    //   32MB = 预算上限的 64%；足以容纳预算内最大合法 PGN，同时阻止超大
-    //   输入在"写完才淘汰"的窗口里绕过预算语义。
+    //   32MB covers any legitimate single PGN while keeping oversized input rejected
+    //   before it can bypass the per-file cap.
     private static final long MAX_PGN_WRITE_BYTES = 32L * 1024 * 1024; // 32MB
 
     // v1.2.3 round-79 (ROB-03): 单个 PGN 条目的读取字符上限（读取循环内、
-    //   追加前检查）。64M chars 覆盖 50MB 预算内所有合法 PGN 的 UTF-8 解码。
+    //   追加前检查）。64M chars covers UTF-8 decoding of any PGN up to the 32MB cap.
     private static final int MAX_PGN_READ_CHARS = 64 * 1024 * 1024;
 
     // v1.2.3 round-79 (ROB-03): 标签文件的对称上限（1 MiB）。getTags 在
@@ -121,14 +119,43 @@ public class PgnCacheManager {
     //   缓存字段（该方法在 save/get/delete/rename/setTags/getTags 每次调用
     //   都会走一到两遍）。
     private final File cacheDir;
+    // v1.2.4 round-186 (P3-3): cacheDir is private final and never changes, so its
+    //   canonical form is computed once in the constructor. cacheFile() still
+    //   canonicalizes each candidate and requires its parent to equal this field
+    //   (symlink escape defence preserved). null = cache disabled (fail-closed).
+    private final File canonicalCacheDir;
+
+    // round-160 (N32): an Activity recreate (or a deferred cleanup from an old WebView) keeps two
+    //   managers alive on the SAME cache directory. With per-instance monitors one manager's
+    //   file operations interleaved with the other's save/setTags/rename/delete and deleted a
+    //   just-saved sidecar. Every manager in the process shares this one monitor.
+    private static final Object CACHE_LOCK = new Object();
 
     public PgnCacheManager(Context context) {
         this.context = context.getApplicationContext();
-        this.cacheDir = new File(this.context.getFilesDir(), PGN_CACHE_DIR);
-        // v1.2.3 round-45 (PR53 R4, java:S1066): collapsed nested if.
-        if (!cacheDir.exists() && !cacheDir.mkdirs()) {
-            Log.w(TAG, "PgnCacheManager: mkdirs failed for " + cacheDir.getAbsolutePath()); // mobsf-ignore: android_logging
+        File base = this.context.getFilesDir();
+        if (base == null) {
+            Log.e(TAG, "getFilesDir() returned null — PGN cache disabled"); // mobsf-ignore: android_logging
+            this.cacheDir = null;
+            this.canonicalCacheDir = null;
+        } else {
+            this.cacheDir = new File(base, PGN_CACHE_DIR);
+            File canonical = null;
+            try {
+                canonical = this.cacheDir.getCanonicalFile();
+            } catch (IOException | SecurityException e) {
+                Log.w(TAG, "PgnCacheManager: canonical cache dir unavailable"); // mobsf-ignore: android_logging
+            }
+            this.canonicalCacheDir = canonical;
         }
+        // v1.2.3 round-45 (PR53 R4, java:S1066): collapsed nested if.
+        if (cacheDir != null && !cacheDir.exists() && !cacheDir.mkdirs()) {
+            Log.w(TAG, "PgnCacheManager: mkdirs failed for "
+                    + FileIoHelper.redactPathForLog(cacheDir.getAbsolutePath())); // mobsf-ignore: android_logging
+        }
+        // v1.2.4 round-138: the crash-residue sweep is PROCESS-level and owned by the engine
+        //   constructor (AtomicFileStore.sweepStartupResidue). A per-instance sweep here could
+        //   delete a temp file an older instance in the same process is still writing.
     }
 
     /** 获取 PGN 缓存目录（构造时已创建；v1.2.3 round-44 (E10) 返回缓存字段） */
@@ -137,8 +164,45 @@ public class PgnCacheManager {
     }
 
     /**
+     * v1.2.4 round-185 (CodeQL js/path-injection): single canonical boundary for every
+     * PGN-cache child path. All callers pass a sanitized name and a fixed suffix; the
+     * candidate must still canonicalize directly under cacheDir (no traversal/symlink escape).
+     * Returns null when the cache directory/name/canonical parent check fails.
+     */
+    private File cacheFile(String safeName, String suffix) {
+        if (canonicalCacheDir == null || safeName == null || safeName.isEmpty()
+                || ".".equals(safeName) || "..".equals(safeName)
+                || safeName.indexOf('/') >= 0 || safeName.indexOf('\\') >= 0
+                || safeName.indexOf('\0') >= 0) return null;
+        try {
+            File candidate = new File(canonicalCacheDir, safeName + suffix).getCanonicalFile();
+            if (!canonicalCacheDir.equals(candidate.getParentFile())) {
+                Log.w(TAG, "cacheFile rejected a path outside pgn_cache"); // mobsf-ignore: android_logging
+                return null;
+            }
+            return candidate;
+        } catch (IOException | SecurityException e) {
+            Log.w(TAG, "cacheFile canonicalization failed"); // mobsf-ignore: android_logging
+            return null;
+        }
+    }
+
+    /**
      * 净化缓存名称：剥离路径分隔符、控制字符，限制长度。
      * @return 净化后的名称，或 null（输入无效）
+     *
+     * round-99 (Sonar S8491): two consecutive Javadoc comment blocks left the
+     *   first one dangling; they are now ONE block.
+     *
+     * round-97 (SIM-04): this is the DEFENCE-IN-DEPTH layer only. ui.js
+     *   _pgnCacheSaveCurrent() already REJECTS `/ \ : * ? " < > |`, control
+     *   characters and names longer than 60 before calling the bridge, so the
+     *   "a/b vs ab" silent-collision scenario reported as BUG-05 is NOT
+     *   reachable from the UI (see the round-97 triage). Do not replace this
+     *   stripping semantics casually: get/delete/rename/setTags pass names
+     *   that may have been written by older builds. A future
+     *   validateName() + normalizeName() unification must keep BOTH layers
+     *   in sync and migrate existing cache entries, not just change one side.
      */
     public String sanitizeName(String name) {
         if (name == null) return null;
@@ -147,50 +211,77 @@ public class PgnCacheManager {
         s = ILLEGAL_CHARS.matcher(s).replaceAll("");
         // 移除控制字符
         s = CONTROL_CHARS.matcher(s).replaceAll("");
-        // 限制长度，避免文件系统问题
-        if (s.length() > 100) s = s.substring(0, 100);
+        // 限制长度，避免文件系统问题（round-181 B04: 不得切断代理对）
+        s = truncateDisplayName(s);
         return s.isEmpty() ? null : s;
     }
 
-    /** 列出所有 PGN 缓存条目（按修改时间倒序），返回 JSON 数组字符串 */
+    /** 截断到 100 个 UTF-16 码元；若第 100 个码元是代理对前半则回退一位。 */
+    private static String truncateDisplayName(String value) {
+        if (value == null || value.length() <= 100) return value;
+        if (Character.isHighSurrogate(value.charAt(99))) return value.substring(0, 99);
+        return value.substring(0, 100);
+    }
+
+    /** 列出所有 PGN 缓存条目（按修改时间倒序）；成功返回 JSON 数组字符串，目录或读取失败返回 null */
     public String listCaches() {
         try {
             File dir = getCacheDir();
-            File[] files = dir.listFiles();
-            if (files == null) return "[]";
-            // 按修改时间倒序排序
-            Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-            JSONArray arr = new JSONArray();
-            // 预加载所有标签文件到 Map，实现 O(1) 查询
-            Map<String, JSONArray> tagMap = new HashMap<>();
-            for (File f : files) {
-                String fn = f.getName();
-                if (fn.endsWith(".tags.json")) {
-                    String baseName = fn.substring(0, fn.length() - ".tags.json".length());
-                    try {
-                        String content = getTags(baseName);
-                        tagMap.put(baseName, new JSONArray(content));
-                    } catch (Throwable ignored) {
-                        // 标签文件损坏不影响列表
+            if (dir == null) return null;
+            // v1.2.4 round-168 (B05): the .pgn metadata (size/mtime) and its tags are collected
+            //   under the SAME CACHE_LOCK as save()/setTags()/delete(). Reading the tag sidecars
+            //   outside the lock let a save() that reused a name pair the NEW .pgn with an OLD
+            //   (or missing) tag file. Sorting and JSON encoding run after the lock is released.
+            // v1.2.4 round-169 (J66): the directory LISTING is taken under that lock too — a
+            //   listFiles() taken before the lock could return a newer .pgn's size/mtime while
+            //   its tag sidecar did not exist yet, so the entry dropped tags the version had.
+            java.util.List<Object[]> rows = new java.util.ArrayList<Object[]>();
+            synchronized (CACHE_LOCK) {
+                File[] files = dir.listFiles();
+                if (files == null) return null;
+                // 预加载所有标签文件到 Map，实现 O(1) 查询
+                Map<String, JSONArray> tagMap = new HashMap<>();
+                for (File f : files) {
+                    String fn = f.getName();
+                    if (fn.endsWith(".tags.json")) {
+                        String baseName = fn.substring(0, fn.length() - ".tags.json".length());
+                        try {
+                            String content = getTags(baseName);
+                            tagMap.put(baseName, new JSONArray(content));
+                        } catch (Throwable ignored) {
+                            // 标签文件损坏不影响列表
+                        }
                     }
                 }
+                for (File f : files) {
+                    if (!f.isFile()) continue;
+                    String fn = f.getName();
+                    if (fn.endsWith(".tags.json")) continue; // 跳过标签文件
+                    // v1.2.3 round-44 (E2): 只列出 .pgn 条目 —— 目录中的杂散文件
+                    //   （备份、半成品临时文件）不应作为缓存条目暴露给 JS。过滤后
+                    //   fn 必然以 .pgn 结尾，displayName 直接截尾。
+                    if (!fn.endsWith(".pgn")) continue;
+                    String displayName = fn.substring(0, fn.length() - 4);
+                    JSONArray tags = tagMap.get(displayName);
+                    rows.add(new Object[] { displayName, Long.valueOf(f.length()),
+                            Long.valueOf(f.lastModified()), tags != null ? tags : new JSONArray() });
+                }
             }
-            for (File f : files) {
-                if (!f.isFile()) continue;
-                String fn = f.getName();
-                if (fn.endsWith(".tags.json")) continue; // 跳过标签文件
-                // v1.2.3 round-44 (E2): 只列出 .pgn 条目 —— 目录中的杂散文件
-                //   （备份、半成品临时文件）不应作为缓存条目暴露给 JS。过滤后
-                //   fn 必然以 .pgn 结尾，displayName 直接截尾。
-                if (!fn.endsWith(".pgn")) continue;
-                String displayName = fn.substring(0, fn.length() - 4);
+            // 按修改时间倒序排序（稳定排序，与原 Arrays.sort(files) 的并列顺序一致）
+            java.util.Collections.sort(rows, new java.util.Comparator<Object[]>() {
+                @Override
+                public int compare(Object[] a, Object[] b) {
+                    return Long.compare(((Long) b[2]).longValue(), ((Long) a[2]).longValue());
+                }
+            });
+            JSONArray arr = new JSONArray();
+            for (Object[] row : rows) {
                 try {
                     org.json.JSONObject obj = new org.json.JSONObject();
-                    obj.put("name", displayName);
-                    obj.put("size", f.length());
-                    obj.put("mtime", f.lastModified());
-                    JSONArray tags = tagMap.get(displayName);
-                    obj.put("tags", tags != null ? tags : new JSONArray());
+                    obj.put("name", row[0]);
+                    obj.put("size", row[1]);
+                    obj.put("mtime", row[2]);
+                    obj.put("tags", row[3]);
                     arr.put(obj);
                 } catch (Throwable ignored) {
                     // 单条目损坏不影响整体列表
@@ -199,37 +290,62 @@ public class PgnCacheManager {
             return arr.toString();
         } catch (Throwable e) {
             Log.w(TAG, "listCaches failed", e);
-            return "[]";
+            return null;
         }
     }
 
-    /** 保存 PGN 缓存。返回 true 表示成功 */
+    /**
+     * 保存 PGN 缓存。返回 true 表示成功。
+     *
+     * v1.2.4 round-158 (N84): save() / setTags() share a monitor so file operations cannot
+     *   observe a half-updated entry — the orphan-tags recheck before delete is only sound
+     *   while no save/setTags can run in between.
+     * round-160 (N32): that monitor is the static CACHE_LOCK, so it also holds across the
+     *   two managers an Activity recreate (or a deferred old-WebView cleanup) keeps alive.
+     */
     public boolean save(String name, String pgn) {
         if (name == null || pgn == null) return false;
         String safe = sanitizeName(name);
         if (safe == null) return false;
+        // v1.2.4 round-154 (N85): with no directory every new File(null, name) would be a
+        //   CWD-relative path — no such file can be created, so fail before touching one.
+        if (cacheDir == null) return false;
         try {
-            // v1.2.3 round-79 (ROB-03): 单文件写上限 —— 写前检查 UTF-8 字节数，
-            //   超限拒绝写入（旧文件保持原样），避免超大输入直接绕过预算语义。
-            long pgnBytes = pgn.getBytes(StandardCharsets.UTF_8).length;
-            if (pgnBytes > MAX_PGN_WRITE_BYTES) {
-                Log.w(TAG, "save refused: content exceeds per-file write cap (" + pgnBytes + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
+            // v1.2.3 round-79 (ROB-03): cheap char-count guard. The UTF-8 byte cap is
+            //   enforced by the single streaming encoding pass (prepareUtf8 on the new
+            //   path; the legacy helper below keeps its original byte pre-check).
+            if (pgn.length() > MAX_PGN_WRITE_BYTES) {
+                Log.w(TAG, "save refused: content exceeds per-file write cap (" + pgn.length() + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
                 return false;
             } // mobsf-ignore: android_logging
-            File file = new File(getCacheDir(), safe + ".pgn");
-            AtomicFileStore.writeUtf8(file, pgn);
+            File file = cacheFile(safe, ".pgn");
+            if (file == null) return false;
+            if (!AtomicFileStore.isTwoPhasePublishEnabled()) {
+                return saveLegacy(file, safe, pgn);
+            }
+            // v1.2.4 round-183 (R2/P1): two-phase atomic publish (review report 9.1).
+            //   prepareUtf8() encodes once, writes the temp file and fsyncs it OUTSIDE
+            //   CACHE_LOCK; the lock protects only the orphan-tag decision and the
+            //   atomic rename. A crash before commit leaves a temp for the startup
+            //   sweep, while the target keeps its previous content throughout prepare.
+            AtomicFileStore.PreparedWrite prepared = null;
+            try {
+                prepared = AtomicFileStore.prepareUtf8(file, pgn, MAX_PGN_WRITE_BYTES);
+                // v1.2.4 round-87 (T-18) / round-112 (F-03): the shared orphan-sidecar
+                //   rule is checked under the SAME lock as the commit rename, so a
+                //   reused name whose .tags.json is an unremovable orphan is refused
+                //   before the new .pgn becomes visible.
+                synchronized (CACHE_LOCK) {
+                    if (!clearOrphanTagsIfPresent(safe)) {
+                        Log.w(TAG, "save refused: orphan tags for a reused name could not be removed: " + safe); // mobsf-ignore: android_logging
+                        return false;
+                    } // mobsf-ignore: android_logging
+                    prepared.commit();
+                }
+            } finally {
+                if (prepared != null) prepared.abort();
+            }
             Log.i(TAG, "PGN cache saved: " + safe + " (" + pgn.length() + " chars)"); // mobsf-ignore: android_logging
-            // v1.2.4 round-84 (R77 BUG-06/P1): pass the JUST-SAVED file into the
-            //   LRU eviction so it can never be the file this save deletes.
-            //   Previously a fresh entry could be evicted in the same call when
-            //   the budget was already exhausted (or the entry itself exceeded
-            //   it): the API reported success and the file the user JUST saved
-            //   vanished from disk — the exact "successful save, missing file"
-            //   R77 charged. The over-budget warning at the end of
-            //   evictIfNeeded is the honest outcome for an oversized fresh
-            //   entry (the old comment already promised this behavior; the
-            //   LRU order only delivered it by luck).
-            evictIfNeeded(file); // v1.2.3 round-44 (E9): 保存成功后做 LRU 淘汰
             return true;
         } catch (Throwable e) {
             Log.w(TAG, "save failed for name=" + safe, e); // mobsf-ignore: android_logging
@@ -237,14 +353,40 @@ public class PgnCacheManager {
         } // mobsf-ignore: android_logging
     }
 
+    /**
+     * v1.2.4 round-183: legacy single-shot save path retained behind the
+     * AtomicFileStore.setTwoPhasePublishEnabled(false) rollback switch. It keeps
+     * the pre-round-183 in-lock write (including the byte pre-check) byte-for-byte
+     * in behavior so a regression can revert without a code change.
+     */
+    private boolean saveLegacy(File file, String safe, String pgn) throws Exception {
+        // v1.2.4 round-158 (N82/N83): pre-check in BYTES so an over-cap payload is
+        //   refused before an orphan sidecar can be removed for a save that never happens.
+        if (utf8ByteLength(pgn) > MAX_PGN_WRITE_BYTES) {
+            Log.w(TAG, "save refused: content exceeds per-file write cap (" + pgn.length() + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
+            return false;
+        } // mobsf-ignore: android_logging
+        synchronized (CACHE_LOCK) {
+            if (!clearOrphanTagsIfPresent(safe)) {
+                Log.w(TAG, "save refused: orphan tags for a reused name could not be removed: " + safe); // mobsf-ignore: android_logging
+                return false;
+            } // mobsf-ignore: android_logging
+            AtomicFileStore.writeUtf8(file, pgn, MAX_PGN_WRITE_BYTES);
+        }
+        Log.i(TAG, "PGN cache saved: " + safe + " (" + pgn.length() + " chars)"); // mobsf-ignore: android_logging
+        return true;
+    }
+
     /** 读取 PGN 缓存内容。返回 null 表示不存在或读取失败 */
     public String get(String name) {
         if (name == null) return null;
         String safe = sanitizeName(name);
         if (safe == null) return null;
+        // round-159 (N69): no cache directory — never fall back to a CWD-relative path.
+        if (cacheDir == null) return null;
         try {
-            File file = new File(getCacheDir(), safe + ".pgn");
-            if (!file.exists() || !file.isFile()) return null;
+            File file = cacheFile(safe, ".pgn");
+            if (file == null || !file.exists() || !file.isFile()) return null;
             try (FileInputStream fis = new FileInputStream(file);
                  InputStreamReader reader = new InputStreamReader(fis, "UTF-8");
                  StringWriter sw = new StringWriter()) {
@@ -269,37 +411,49 @@ public class PgnCacheManager {
         } // mobsf-ignore: android_logging
     }
 
+
+    /** v1.2.4 round-181 (P2): caller must hold CACHE_LOCK. */
+    private boolean deleteLocked(String safe) {
+        if (safe == null) return false;
+        if (cacheDir == null) return false; // round-154 (N85): never delete on a relative path
+        File file = cacheFile(safe, ".pgn");
+        File tagsFile = cacheFile(safe, ".tags.json");
+        if (file == null || tagsFile == null) return false;
+        // v1.2.3 round-13 (P2): track any deletion so orphan tags cleanup
+        //   is reported as success. Previously the method returned only
+        //   pgnDeleted, so a successful tags-only cleanup (e.g. after a
+        //   previous save() for the PGN failed mid-write, or the PGN was
+        //   deleted out-of-band) returned false, misleading deleteBatch's
+        //   count and hiding partial-success states.
+        boolean anyDeleted = false;
+        if (file.exists()) {
+            boolean pgnDeleted = file.delete();
+            if (!pgnDeleted) {
+                Log.w(TAG, "delete: failed to delete PGN file " + safe); // mobsf-ignore: android_logging
+            }
+            anyDeleted = anyDeleted || pgnDeleted;
+        }
+        // 同时删除关联的标签文件
+        if (tagsFile.exists()) {
+            boolean tagsDeleted = tagsFile.delete();
+            if (!tagsDeleted) {
+                Log.w(TAG, "delete: failed to delete tags file " + safe); // mobsf-ignore: android_logging
+            }
+            anyDeleted = anyDeleted || tagsDeleted;
+        }
+        return anyDeleted;
+    }
+
     /** 删除单个 PGN 缓存条目（同时删除关联的标签文件）。返回 true 表示至少一项删除成功 */
     public boolean delete(String name) {
         if (name == null) return false;
         String safe = sanitizeName(name);
         if (safe == null) return false;
+        if (cacheDir == null) return false; // round-154 (N85): never delete on a relative path
         try {
-            File file = new File(getCacheDir(), safe + ".pgn");
-            // v1.2.3 round-13 (P2): track any deletion so orphan tags cleanup
-            //   is reported as success. Previously the method returned only
-            //   pgnDeleted, so a successful tags-only cleanup (e.g. after a
-            //   previous save() for the PGN failed mid-write, or the PGN was
-            //   deleted out-of-band) returned false, misleading deleteBatch's
-            //   count and hiding partial-success states.
-            boolean anyDeleted = false;
-            if (file.exists()) {
-                boolean pgnDeleted = file.delete();
-                if (!pgnDeleted) {
-                    Log.w(TAG, "delete: failed to delete PGN file " + safe); // mobsf-ignore: android_logging
-                }
-                anyDeleted = anyDeleted || pgnDeleted;
+            synchronized (CACHE_LOCK) {
+                return deleteLocked(safe);
             }
-            // 同时删除关联的标签文件
-            File tagsFile = new File(getCacheDir(), safe + ".tags.json");
-            if (tagsFile.exists()) {
-                boolean tagsDeleted = tagsFile.delete();
-                if (!tagsDeleted) {
-                    Log.w(TAG, "delete: failed to delete tags file " + safe); // mobsf-ignore: android_logging
-                }
-                anyDeleted = anyDeleted || tagsDeleted;
-            }
-            return anyDeleted;
         } catch (Throwable e) {
             Log.w(TAG, "delete failed for name=" + safe, e); // mobsf-ignore: android_logging
             return false;
@@ -310,11 +464,22 @@ public class PgnCacheManager {
     public int deleteBatch(String namesJson) {
         if (namesJson == null) return 0;
         int deleted = 0;
+        int total = 0;
         try {
             JSONArray arr = new JSONArray(namesJson);
-            for (int i = 0; i < arr.length(); i++) {
-                String name = arr.optString(i, "");
-                if (delete(name)) deleted++;
+            total = arr.length();
+            // v1.2.4 round-181 (P2): take the cache monitor once for the whole batch.
+            synchronized (CACHE_LOCK) {
+                for (int i = 0; i < arr.length(); i++) {
+                    String name = arr.optString(i, "");
+                    if (name == null) continue;
+                    String safe = sanitizeName(name);
+                    if (safe == null) continue;
+                    if (deleteLocked(safe)) deleted++;
+                }
+            }
+            if (total > 0) {
+                Log.i(TAG, "deleteBatch deleted " + deleted + "/" + total); // mobsf-ignore: android_logging
             }
         } catch (Throwable e) {
             Log.w(TAG, "deleteBatch failed", e);
@@ -351,40 +516,152 @@ public class PgnCacheManager {
      *   旧布尔返回把 PARTIAL 与 FAILED 折叠为同一个 false，JS 只能报
      *   “重命名失败”——而此时新名字其实已经在磁盘上。结构化状态让
      *   UI 能准确告知“已改名但标签丢失”并刷新列表。
+     *
+     * v1.2.4 round-112 (F-03): 两条 sidecar 不变量在改名「之前」落地 ——
+     *   1) 源无标签 + 目标存在孤儿 <newSafe>.tags.json → 先删孤儿；
+     *      删不掉则在改名发生前返回 FAILED（旧名原样保留，可重试）。
+     *      否则孤儿标签会被永久绑定到新名字上（没有自动淘汰会清理孤儿，
+     *      且此时同名 .pgn 已经存在）。
+     *   2) 源有标签时，目标标签必须被源标签完整替换（孤儿先删，再迁移）。
+     *   另：外层 catch 不再谎报 FAILED —— 若异常发生时改名已提交
+     *      （newFile 存在且 oldFile 已消失），返回 PARTIAL。
      */
     public String renameWithStatus(String oldName, String newName) {
         if (oldName == null || newName == null) return STATUS_FAILED;
         String oldSafe = sanitizeName(oldName);
         String newSafe = sanitizeName(newName);
         if (oldSafe == null || newSafe == null) return STATUS_FAILED;
-        if (oldSafe.equals(newSafe)) return STATUS_OK; // 空操作
+        if (cacheDir == null) return STATUS_FAILED; // round-154 (N85): no directory, no rename
+        // v1.2.4 round-112 (F-03): declared OUTSIDE the try block so the
+        //   catch block below can tell whether the rename already happened
+        //   (the file is on disk under the NEW name) or not.
+        File oldFile = cacheFile(oldSafe, ".pgn");
+        File newFile = cacheFile(newSafe, ".pgn");
+        if (oldFile == null || newFile == null) return STATUS_FAILED;
         try {
-            File oldFile = new File(getCacheDir(), oldSafe + ".pgn");
-            File newFile = new File(getCacheDir(), newSafe + ".pgn");
-            if (!oldFile.exists()) return STATUS_FAILED;
-            if (newFile.exists()) return STATUS_FAILED; // 拒绝覆盖
-            if (!oldFile.renameTo(newFile)) {
-                Log.w(TAG, "rename: renameTo failed " + oldSafe + " -> " + newSafe);
-                return STATUS_FAILED;
+            synchronized (CACHE_LOCK) {
+                if (!oldFile.exists()) return STATUS_FAILED;
+                // round-167 (K67): a same-name no-op is only OK when the source entry exists.
+                if (oldSafe.equals(newSafe)) return STATUS_OK; // 空操作
+                if (newFile.exists()) return STATUS_FAILED; // 拒绝覆盖
+                // v1.2.4 round-112 (F-03): the SHARED sidecar invariant — a
+                //   <name>.tags.json must never outlive its <name>.pgn. The new
+                //   name has no .pgn (checked above), so a <newSafe>.tags.json
+                //   found here is an ORPHAN: left in place it would be bound to
+                //   the renamed game and show the WRONG tag set (there is no automatic
+                //   eviction to clear it — once the .pgn exists it is no longer an orphan).
+                //   The orphan is removed BEFORE the rename commits; if it cannot
+                //   be removed the rename is REFUSED while the old name is still
+                //   intact — a refused rename is recoverable, a rename that binds
+                //   the wrong tags is not. This is the SAME rule save() applies
+                //   to a reused name (clearOrphanTagsIfPresent), so the two
+                //   paths cannot drift apart again.
+                if (!clearOrphanTagsIfPresent(newSafe)) {
+                    Log.w(TAG, "rename refused: orphan tags for the target name could not be removed: " + newSafe); // mobsf-ignore: android_logging
+                    return STATUS_FAILED;
+                }
+                if (!oldFile.renameTo(newFile)) {
+                    Log.w(TAG, "rename: renameTo failed " + oldSafe + " -> " + newSafe);
+                    return STATUS_FAILED;
+                }
+                // v1.2.4 round-115 (P2-38): make the rename itself durable. File.renameTo()
+                //   only updates the directory entry; without a directory fsync a crash
+                //   right after it can lose the entry (the old name reappears, the new one
+                //   vanishes). AtomicFileStore already fsyncs the parent for its own
+                //   tmp+rename writes — the cache rename path did not.
+                AtomicFileStore.fsyncDirectoryBestEffort(getCacheDir());
+                // 同时重命名标签文件（v1.2.4 round-85/SonarCloud S3776: 迁移逻辑
+                //   抽取到 migrateTagsOnRename，返回标签是否丢失）
+                File oldTags = cacheFile(oldSafe, ".tags.json");
+                boolean tagsLost = false;
+                if (oldTags == null) {
+                    tagsLost = true;
+                } else if (oldTags.exists()) {
+                    File newTags = cacheFile(newSafe, ".tags.json");
+                    if (newTags == null) {
+                        tagsLost = true;
+                    } else {
+                        tagsLost = migrateTagsOnRename(oldTags, newTags, oldSafe);
+                    }
+                }
+                if (tagsLost) {
+                    Log.w(TAG, "PGN renamed but tags lost/failed: " + oldSafe + " -> " + newSafe); // mobsf-ignore: android_logging
+                    return STATUS_PARTIAL;
+                }
+                Log.i(TAG, "PGN cache renamed: " + oldSafe + " -> " + newSafe);
+                return STATUS_OK;
             }
-            // 同时重命名标签文件（v1.2.4 round-85/SonarCloud S3776: 迁移逻辑
-            //   抽取到 migrateTagsOnRename，返回标签是否丢失）
-            File oldTags = new File(getCacheDir(), oldSafe + ".tags.json");
-            boolean tagsLost = false;
-            if (oldTags.exists()) {
-                File newTags = new File(getCacheDir(), newSafe + ".tags.json");
-                tagsLost = migrateTagsOnRename(oldTags, newTags, oldSafe);
-            }
-            if (tagsLost) {
-                Log.w(TAG, "PGN renamed but tags lost/failed: " + oldSafe + " -> " + newSafe); // mobsf-ignore: android_logging
-                return STATUS_PARTIAL;
-            }
-            Log.i(TAG, "PGN cache renamed: " + oldSafe + " -> " + newSafe);
-            return STATUS_OK;
         } catch (Throwable e) {
             Log.w(TAG, "rename failed: " + oldSafe + " -> " + newSafe, e);
+            // v1.2.4 round-112 (F-03): the rename may ALREADY have committed
+            //   before the exception (the tags migration is the only step
+            //   after it that can throw). Reporting FAILED then would be a
+            //   lie: the game IS on disk under the NEW name. PARTIAL is the
+            //   honest status — renamed, tags uncertain — and it is the same
+            //   status the tags-lost path reports.
+            if (newFile.exists() && !oldFile.exists()) {
+                return STATUS_PARTIAL;
+            }
             return STATUS_FAILED;
         } // mobsf-ignore: android_logging
+    }
+
+    /**
+     * v1.2.4 round-158 (N82/N83): UTF-8 encoded length without allocating the encoded
+     *   bytes, matching the atomic writer's per-chunk UTF-8 encoding (a lone
+     *   surrogate is replaced by '?', i.e. one byte).
+     */
+    private static long utf8ByteLength(String value) {
+        long bytes = 0L;
+        final int length = value.length();
+        for (int i = 0; i < length; i++) {
+            char c = value.charAt(i);
+            if (c < 0x80) {
+                bytes += 1;
+            } else if (c < 0x800) {
+                bytes += 2;
+            } else if (Character.isHighSurrogate(c) && i + 1 < length
+                    && Character.isLowSurrogate(value.charAt(i + 1))) {
+                bytes += 4;
+                i++;
+            } else if (Character.isSurrogate(c)) {
+                bytes += 1;
+            } else {
+                bytes += 3;
+            }
+        }
+        return bytes;
+    }
+
+    /**
+     * v1.2.4 round-112 (F-03): the SHARED sidecar invariant — a
+     *   &lt;name&gt;.tags.json belongs to &lt;name&gt;.pgn and to nothing else.
+     *   When the .pgn is absent but the .tags.json is still there, the
+     *   tags file is an ORPHAN and must be removed before the name can be
+     *   (re)used; if it cannot be removed the caller must REFUSE the
+     *   operation instead of binding the orphan's tags to another game.
+     *
+     *   Both callers share this one implementation so the rule cannot drift
+     *   apart again:
+     *     - save(): a name whose .pgn was deleted out of band (or whose
+     *       rename left the sidecar behind) is reused — the orphan tags are
+     *       removed first, and the save is REFUSED if they cannot be.
+     *     - renameWithStatus(): the TARGET name has no .pgn (the overwrite
+     *       is refused earlier), so a &lt;newSafe&gt;.tags.json found there is
+     *       an orphan as well — removed BEFORE the rename commits.
+     *
+     * @param safeName sanitized cache name (without extensions)
+     * @return true when no orphan sidecar blocks the name (nothing to do,
+     *         or the orphan was removed); false when the orphan could NOT
+     *         be removed and the caller must refuse the operation.
+     */
+    private boolean clearOrphanTagsIfPresent(String safeName) {
+        File tagsFile = cacheFile(safeName, ".tags.json");
+        File pgnFile = cacheFile(safeName, ".pgn");
+        if (tagsFile == null || pgnFile == null) return false;
+        if (!tagsFile.exists()) return true;              // 没有标签文件 —— 无孤儿
+        if (pgnFile.exists()) return true;                // 标签属于一个活着的条目 —— 不是孤儿
+        return tagsFile.delete();
     }
 
     /**
@@ -398,12 +675,15 @@ public class PgnCacheManager {
      *   old-file cleanup result are recorded SEPARATELY — a copy that
      *   succeeded while the old-file delete failed is a SUCCESSFUL migration
      *   (the new-name tags file is complete; the leftover old-name file is an
-     *   orphan that evictIfNeeded eventually reclaims), NOT a lost-tags
+     *   orphan left on disk for explicit cleanup — there is no automatic eviction),
+     *   NOT a lost-tags
      *   PARTIAL. PARTIAL is reported only when the new-name tags file is
      *   genuinely unavailable.
      */
     private boolean migrateTagsOnRename(File oldTags, File newTags, String oldSafe) {
         if (oldTags.renameTo(newTags)) {
+            // v1.2.4 round-115 (P2-38): same rename durability for the sidecar.
+            AtomicFileStore.fsyncDirectoryBestEffort(newTags.getParentFile());
             return false;
         }
         // v1.2.3 round-44 (E1): renameTo 失败 → 复制-删除回退；
@@ -413,11 +693,18 @@ public class PgnCacheManager {
         //   正常迁移（返回 false），残留旧文件按孤儿处理；只有新名 tags
         //   确实不可用才返回 true（PARTIAL）。
         if (copyTags(oldTags, newTags)) {
-            if (oldTags.delete()) {
+            // v1.2.4 round-115 (P2-38): the copy is already durable (AtomicFileStore).
+            // v1.2.4 round-119 (R119-18): fsync AFTER the delete attempt so the
+            //   directory-entry change made by the deletion is covered too — the
+            //   round-115 order only made the NEW name durable, so a power loss
+            //   could resurrect the old tags file as an orphan.
+            final boolean oldTagsDeleted = oldTags.delete();
+            AtomicFileStore.fsyncDirectoryBestEffort(newTags.getParentFile());
+            if (oldTagsDeleted) {
                 Log.i(TAG, "rename: tags moved via copy-delete fallback " + oldSafe); // mobsf-ignore: android_logging
             } else {
                 // v1.2.3 round-79 (ROB-09): 旧名 tags 残留成为孤儿；
-                //   evictIfNeeded 的孤儿候选最终会回收。
+                //   round-162 (D2) 起无自动淘汰，保留在磁盘等待显式清理/复用路径。
                 Log.w(TAG, "rename: tags copied, old-file cleanup failed (orphan retained) " + oldSafe); // mobsf-ignore: android_logging
             }
             return false;
@@ -425,7 +712,7 @@ public class PgnCacheManager {
         Log.w(TAG, "rename: tags copy-delete failed, deleting original tags " + oldSafe); // mobsf-ignore: android_logging
         if (!oldTags.delete()) {
             // v1.2.3 round-79 (ROB-09): 旧名 tags 残留成为孤儿；
-            //   evictIfNeeded 的孤儿候选最终会回收。
+            //   round-162 (D2) 起无自动淘汰，保留在磁盘等待显式清理/复用路径。
             Log.w(TAG, "rename: failed to delete original tags file (orphan retained) " + oldSafe); // mobsf-ignore: android_logging
         }
         // v1.2.3 round-79 (ROB-09) → v1.2.4 round-84 (BUG-10):
@@ -446,8 +733,10 @@ public class PgnCacheManager {
         if (name == null) return false;
         String safe = sanitizeName(name);
         if (safe == null) return false;
+        if (cacheDir == null) return false; // round-154 (N85): no directory, no sidecar path
         try {
-            File tagsFile = new File(getCacheDir(), safe + ".tags.json");
+            File tagsFile = cacheFile(safe, ".tags.json");
+            if (tagsFile == null) return false;
             JSONArray arr;
             if (tagsJson == null || tagsJson.trim().isEmpty()) {
                 arr = new JSONArray();
@@ -455,17 +744,40 @@ public class PgnCacheManager {
                 arr = new JSONArray(tagsJson);
             }
             if (arr.length() == 0) {
-                // 无标签 - 删除文件（失败回退空数组写，见 clearTagsFile）
-                return clearTagsFile(tagsFile, safe);
+                // 无标签 - 删除文件（失败回退空数组写，见 clearTagsFile）；删除/回退
+                //   仍与 rename/delete 在同一把锁下串行化。
+                synchronized (CACHE_LOCK) {
+                    return clearTagsFile(tagsFile, safe);
+                }
             }
             String serialized = arr.toString();
-            long serializedBytes = serialized.getBytes(StandardCharsets.UTF_8).length;
+            // v1.2.4 round-179 (B-09 / M-25) + round-183 (S2): compare the UTF-8 BYTE
+            //   length the writer enforces via the shared utf8ByteLength() counter.
+            //   This avoids allocating a second full byte[] for up to 1 MiB of tags;
+            //   the streaming writer later performs the one real UTF-8 encode.
+            long serializedBytes = utf8ByteLength(serialized);
             if (serializedBytes > MAX_TAGS_FILE_BYTES) {
                 // 超限：保留旧文件并返回 false（getTags 之后仍能读到旧标签）
                 Log.w(TAG, "setTags refused: serialized tags exceed per-file cap (" + serializedBytes + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
                 return false;
             } // mobsf-ignore: android_logging
-            AtomicFileStore.writeUtf8(tagsFile, serialized);
+            if (!AtomicFileStore.isTwoPhasePublishEnabled()) {
+                synchronized (CACHE_LOCK) {
+                    AtomicFileStore.writeUtf8(tagsFile, serialized, MAX_TAGS_FILE_BYTES);
+                }
+                return true;
+            }
+            // v1.2.4 round-183 (R2): encode/write/fsync the tag temp file outside
+            //   CACHE_LOCK; only the atomic publish rename happens under the lock.
+            AtomicFileStore.PreparedWrite prepared = null;
+            try {
+                prepared = AtomicFileStore.prepareUtf8(tagsFile, serialized, MAX_TAGS_FILE_BYTES);
+                synchronized (CACHE_LOCK) {
+                    prepared.commit();
+                }
+            } finally {
+                if (prepared != null) prepared.abort();
+            }
             return true;
         } catch (Throwable e) {
             Log.w(TAG, "setTags failed for name=" + safe, e); // mobsf-ignore: android_logging
@@ -508,18 +820,19 @@ public class PgnCacheManager {
      */
     private static boolean copyTags(File src, File dst) {
         try {
-            byte[] buf = new byte[8192];
-            try (FileInputStream fis = new FileInputStream(src);
-                 FileOutputStream fos = new FileOutputStream(dst)) {
+            // v1.2.4 round-94 (P1-26 / I4): this rename-fallback path was the
+            //   LAST non-atomic write in the PGN cache layer. fsync alone does
+            //   not prevent a truncated .tags.json when the process dies
+            //   mid-copy; getTags()/listCaches() then parse a fragment and the
+            //   entry's tags vanish. Read fully, then publish atomically.
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            try (FileInputStream fis = new FileInputStream(src)) {
+                byte[] buf = new byte[8192];
                 int n;
-                while ((n = fis.read(buf)) > 0) {
-                    fos.write(buf, 0, n);
-                }
-                fos.flush();
-                try { fos.getFD().sync(); } catch (Exception ignored) {
-                    // best-effort
-                }
+                while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
             }
+            AtomicFileStore.writeUtf8(dst,
+                    new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
             return true;
         } catch (Exception e) {
             Log.w(TAG, "copyTags failed: " + src + " -> " + dst, e);
@@ -535,191 +848,6 @@ public class PgnCacheManager {
     }
 
     /**
-     * v1.2.3 round-44 (E9): LRU 淘汰 —— 缓存目录的受管文件（.pgn 与
-     *   .tags.json）总大小超过 MAX_CACHE_BYTES 时，按 lastModified 升序删除
-     *   最旧的 .pgn（含关联 .tags.json），直到回到上限以内；若仍超限，
-     *   继续淘汰最旧的孤儿 .tags.json（其 .pgn 已不存在的残留标签）。
-     *   在 save() 成功后调用；best-effort，失败仅记录日志。
-     *
-     * v1.2.3 round-79 (ROB-03): 预算语义修正 —— 此前统计**全部**文件总量
-     *   （含杂散文件）却只淘汰 .pgn，杂散文件（备份、半成品临时文件）会让
-     *   总量永远降不回预算。现在：受管文件计入预算并参与淘汰（孤儿标签为
-     *   第二优先候选）；杂散文件显式"受控忽略"（不计入预算、不被本方法
-     *   删除——清理策略属用户决策，见 listCaches 的 E2 过滤注释）。淘汰排空
-     *   后仍超限（单个受管文件超过预算自身）输出警告。
-     *
-     * v1.2.4 round-84 (R77 BUG-06/P1): LRU eviction with an EXEMPTION for the
-     *   file that was just saved by the caller. A fresh entry has the newest
-     *   lastModified, so plain LRU order only deletes it LAST — but when the
-     *   budget is already exhausted (or the new entry alone exceeds it), the
-     *   loop would still reach it within the same save() call: the API
-     *   reported success and the file the user JUST saved vanished from disk.
-     *   With the exemption, an oversized fresh entry survives over budget
-     *   and the trailing warning tells the truth (the old comment already
-     *   promised exactly this outcome — the code just never guaranteed it).
-     *
-     * v1.2.4 round-85 (SonarCloud S3776 + S1144, PR #64): the unused no-arg
-     *   wrapper (it only forwarded to evictIfNeeded(null)) was removed, and
-     *   the monolithic body was decomposed into collectManagedBudget() /
-     *   evictOldestPgns() / evictOldestOrphanTags() — identical behavior and
-     *   ordering, each helper under the cognitive-complexity ceiling.
-     */
-    private void evictIfNeeded(File justSaved) {
-        try {
-            File dir = getCacheDir();
-            File[] files = dir.listFiles();
-            if (files == null) return;
-            java.util.List<File> pgns = new java.util.ArrayList<>();
-            java.util.List<File> orphanTags = new java.util.ArrayList<>();
-            long total = collectManagedBudget(files, dir, pgns, orphanTags);
-            if (total <= MAX_CACHE_BYTES) return;
-            // v1.2.3 round-81 (CodeRabbit PR#60 outside-diff Minor): sort via
-            //   Collections.sort() — List.sort() is a java.util.List DEFAULT
-            //   interface method added in API 24; on minSdk 23 devices the call
-            //   raises NoSuchMethodError at runtime. The round-80 S9412 cleanup
-            //   swapped Collections.sort for List.sort here, silently raising
-            //   the floor above minSdk. Collections.sort works on every API
-            //   level; the S9412 finding is accepted as a deliberate
-            //   false positive for this project while minSdk is 23
-            //   (bootclasspath default methods are never desugared).
-            Collections.sort(pgns, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
-            total = evictOldestPgns(dir, pgns, justSaved, total);
-            if (total > MAX_CACHE_BYTES) {
-                // v1.2.3 round-79 (ROB-03): 受管 PGN 已排空仍超限 —— 淘汰最旧
-                //   的孤儿标签（其 .pgn 已不存在的残留）。
-                // v1.2.3 round-81 (CodeRabbit PR#60 outside-diff Minor): same
-                //   Collections.sort() reasoning as the pgns sort above —
-                //   List.sort() needs API 24, minSdk is 23.
-                Collections.sort(orphanTags, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
-                total = evictOldestOrphanTags(orphanTags, total);
-            }
-            if (total > MAX_CACHE_BYTES) {
-                // 单个受管文件超过预算自身（或删除全部失败）—— 无法靠淘汰回到
-                //   上限，输出警告供用户察觉；新保存的巨型条目会保留在预算外。
-                Log.w(TAG, "evictIfNeeded: still over budget after LRU drain (total=" + total + " bytes); a single managed entry exceeds the budget"); // mobsf-ignore: android_logging
-            }
-        } catch (Throwable e) {
-            Log.w(TAG, "evictIfNeeded failed", e);
-        }
-    }
-
-    /**
-     * v1.2.4 round-85 (SonarCloud S3776, PR #64): budget/classification pass —
-     *   sums MANAGED files (.pgn + .tags.json) into the budget, collects the
-     *   LRU candidates (pgns) and the orphan tags (a .tags.json whose .pgn is
-     *   gone). Stray files are deliberately "controlled-ignored" (ROB-03):
-     *   not budgeted, never deleted by eviction — user files are the user's
-     *   to clean (see listCaches's E2 filter note), and budgeting them would
-     *   deadlock LRU above the cap forever.
-     */
-    private long collectManagedBudget(File[] files, File dir,
-                                      java.util.List<File> pgns, java.util.List<File> orphanTags) {
-        long total = 0;
-        for (File f : files) {
-            if (!f.isFile()) continue;
-            String fn = f.getName();
-            if (fn.endsWith(".pgn")) {
-                // 受管：计入预算，作为第一优先淘汰候选
-                total += f.length();
-                pgns.add(f);
-            } else if (fn.endsWith(".tags.json")) {
-                // 受管：计入预算；是否孤儿稍后判定（其 .pgn 可能存在）
-                total += f.length();
-            }
-            // 其余杂散文件：ROB-03 受控忽略 —— 不计入预算、不被本方法
-            //   删除（避免删除用户自置文件，同时杜绝杂散体积使 LRU 永远
-            //   超预算的死锁）。
-        }
-        if (total <= MAX_CACHE_BYTES) return total;
-        // 收集孤儿标签（.tags.json 存在而同名 .pgn 不存在）——第二优先候选
-        for (File f : files) {
-            if (!f.isFile()) continue;
-            String fn = f.getName();
-            if (fn.endsWith(".tags.json")) {
-                String base = fn.substring(0, fn.length() - ".tags.json".length());
-                File pgn = new File(dir, base + ".pgn");
-                if (!pgn.exists()) {
-                    orphanTags.add(f);
-                }
-            }
-        }
-        return total;
-    }
-
-    /**
-     * v1.2.4 round-85 (SonarCloud S3776, PR #64): LRU drain of managed .pgn
-     *   entries (caller has already sorted pgns oldest-first). Deletes the
-     *   .pgn and its companion .tags.json, budget first, until the total is
-     *   back under the cap. The just-saved entry is exempt (BUG-06). Returns
-     *   the updated total.
-     */
-    private long evictOldestPgns(File dir, java.util.List<File> pgns, File justSaved, long total) {
-        for (File f : pgns) {
-            if (total <= MAX_CACHE_BYTES) break;
-            // v1.2.4 round-84 (R77 BUG-06): the just-saved entry is exempt —
-            //   a save() must never delete the very file it just wrote.
-            if (justSaved != null && f.getAbsolutePath().equals(justSaved.getAbsolutePath())) {
-                Log.w(TAG, "evictIfNeeded: just-saved entry exempt from LRU eviction (kept over budget): " + f.getName()); // mobsf-ignore: android_logging
-                continue;
-            }
-            // v1.2.4 round-85 review-2 (SonarCloud S3776): the per-entry
-            //   delete+companion-tags accounting moved to evictOnePgn so this
-            //   loop only walks the LRU list and guards budget/exemption —
-            //   both methods stay under the cognitive-complexity cap.
-            total = evictOnePgn(dir, f, total);
-        }
-        return total;
-    }
-
-    /**
-     * v1.2.4 round-85 review-2 (SonarCloud S3776): evicts ONE managed .pgn
-     *   entry plus its companion .tags.json (best-effort; a failed delete of
-     *   the tags companion only skips its byte accounting). Returns the
-     *   updated running total.
-     */
-    private long evictOnePgn(File dir, File f, long total) {
-        String fn = f.getName();
-        String base = fn.substring(0, fn.length() - 4);
-        long len = f.length();
-        File tags = new File(dir, base + ".tags.json");
-        long tagsLen = tags.exists() ? tags.length() : 0;
-        if (f.delete()) {
-            total -= len;
-        } else {
-            Log.w(TAG, "evictIfNeeded: failed to delete " + fn); // mobsf-ignore: android_logging
-            return total;
-        } // mobsf-ignore: android_logging
-        if (tags.exists()) {
-            if (tags.delete()) {
-                total -= tagsLen;
-            } else {
-                Log.w(TAG, "evictIfNeeded: failed to delete tags " + base); // mobsf-ignore: android_logging
-            }
-        } // mobsf-ignore: android_logging
-        Log.i(TAG, "evictIfNeeded: evicted LRU cache entry " + base); // mobsf-ignore: android_logging
-        return total;
-    }
-
-    /**
-     * v1.2.4 round-85 (SonarCloud S3776, PR #64): second-priority drain —
-     *   oldest-first orphan tags (caller has already sorted). Returns the
-     *   updated total.
-     */
-    private long evictOldestOrphanTags(java.util.List<File> orphanTags, long total) {
-        for (File tags : orphanTags) {
-            if (total <= MAX_CACHE_BYTES) break;
-            long tagsLen = tags.length();
-            if (tags.delete()) {
-                total -= tagsLen;
-                Log.i(TAG, "evictIfNeeded: evicted orphan tags " + tags.getName()); // mobsf-ignore: android_logging
-            } else {
-                Log.w(TAG, "evictIfNeeded: failed to delete orphan tags " + tags.getName()); // mobsf-ignore: android_logging
-            } // mobsf-ignore: android_logging
-        }
-        return total;
-    }
-
-    /**
      * 获取 PGN 缓存条目的标签。返回 JSON 字符串数组（无标签时返回 "[]"）。
      *
      * v1.2.3 round-79 (ROB-03): 双级读取上限 —— 文件级（File.length() 快速
@@ -732,9 +860,11 @@ public class PgnCacheManager {
         if (name == null) return "[]";
         String safe = sanitizeName(name);
         if (safe == null) return "[]";
+        // round-159 (N69): no cache directory — never fall back to a CWD-relative path.
+        if (cacheDir == null) return "[]";
         try {
-            File tagsFile = new File(getCacheDir(), safe + ".tags.json");
-            if (!tagsFile.exists() || !tagsFile.isFile()) return "[]";
+            File tagsFile = cacheFile(safe, ".tags.json");
+            if (tagsFile == null || !tagsFile.exists() || !tagsFile.isFile()) return "[]";
             if (tagsFile.length() > MAX_TAGS_FILE_BYTES) {
                 Log.w(TAG, "getTags refused: file exceeds per-file read cap (" + tagsFile.length() + CAP_REFUSAL_BYTES_SUFFIX + safe); // mobsf-ignore: android_logging
                 return "[]";

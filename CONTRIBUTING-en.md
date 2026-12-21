@@ -103,16 +103,15 @@ cd Regalia
 | Branch | Purpose | Note |
 |--------|---------|------|
 | `main` | Stable branch | Only merge via PR, direct push is prohibited(Unless permitted to bypass the rules) |
-| ~~`upload`~~ | (deleted 2026-11-21, after PR #56 merged) | Was used with `unzip-folder-optimized.yml` to unzip uploaded ZIP archives; the branch no longer exists — `main` is the sole authoritative source |
-| `dev` | Development branch | Integration branch for feature development |
-| `feature/*` | Feature branches | Branched from `dev`, e.g. `feature/pgn-import` |
-| `fix/*` | Fix branches | Branched from `dev`, e.g. `fix/engine-crash` |
+| `upload` | Delivery branch | Active delivery/integration branch (replaces `dev` since round-162), used by CI (android-ci.yml, codeql, mobsf, semgrep, etc.) and release workflows; not deleted |
+| `feature/*` | Feature branches | Branched from `upload`, e.g. `feature/pgn-import` |
+| `fix/*` | Fix branches | Branched from `upload`, e.g. `fix/engine-crash` |
 | `hotfix/*` | Emergency fixes | Branched from `main`, for urgent fixes |
 
 ```bash
 # Example: creating a feature branch
-git checkout dev
-git pull origin dev
+git checkout upload
+git pull origin upload
 git checkout -b feature/your-feature-name
 ```
 
@@ -175,7 +174,7 @@ Improve code maintainability and lay groundwork for tablet layouts.
 - [ ] Code follows the project code style (see [Code Style Guide](#code-style-guide))
 - [ ] All changes have been tested on a physical Android device (see [Testing Requirements](#testing-requirements))
 - [ ] Commit history is clear and follows the commit convention
-- [ ] Branch is synced with the latest `dev` branch (`git rebase dev`)
+- [ ] Branch is synced with the latest `upload` branch (`git rebase upload`)
 - [ ] No hardcoded keys, passwords, or other sensitive information
 - [ ] New third-party libraries are declared in the NOTICE file
 - [ ] I understand and agree to the project's AGPL v3 + GPL v3 dual license
@@ -186,6 +185,22 @@ Improve code maintainability and lay groundwork for tablet layouts.
 - A PR requires approval from **at least 1 maintainer** before merging
 - Please be patient when revising based on feedback; maintainers will review again
 - Large changes may require a longer review period
+
+### 6. AI code review (third-party processing) and opt-out
+
+The repository's `Kimi Code Review` workflow sends the **PR title, description, full unified diff and the full text of every changed file** to the Moonshot open platform (`https://api.moonshot.cn/v1`) when a PR is opened or updated. The `files.exclude` patterns in `.kimi-review.yml` narrow only which files receive line-level findings; they are **not** a sending boundary, and excluded paths' text or diff hunks may still be included in the request. Do not put personal data, customer data, NDA-covered material or credentials in any PR content.
+
+AI-generated review content is advisory, not professional advice, and is not a merge gate. The workflow appends an explicit "AI 生成内容声明" label to the generated PR review summary body, the check-run output and the job summary; inline review comments and inline check annotations are not individually labelled.
+
+To opt out, use either method:
+
+1. Add the following marker on its own line in the PR description (keep it in the description):
+   ```html
+   <!-- no-ai-review -->
+   ```
+2. Ask a maintainer to add the `no-ai-review` label to the PR.
+
+When either opt-out is present at trigger time (opened / synchronize / reopened / ready_for_review), the `Kimi Code Review` `review` job skips the PR and does not send its content to Moonshot; a review already in progress is not cancelled by adding the label or editing the description afterwards. Fork PRs never receive repository Secrets and therefore never run the review.
 
 ---
 

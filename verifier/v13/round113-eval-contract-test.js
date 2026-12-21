@@ -20,6 +20,30 @@
 /* v1.2.4 round-113 — one evaluation contract across review and statistics.
  * Loads the real production bundle and the real stats.html inline script. */
 'use strict';
+
+// v1.2.4 round-185 (round-185): scan for the first
+// inline <script> block without a backtracking HTML-parsing regexp.
+function _extractFirstInlineScript(html){
+  const source=String(html||'');
+  const lower=source.toLowerCase();
+  let cursor=0;
+  while(cursor<lower.length){
+    const open=lower.indexOf('<script',cursor);
+    if(open<0)return null;
+    const boundary=lower.charAt(open+7);
+    if(boundary && !' \t\r\n\f>/'.includes(boundary)){cursor=open+7;continue;}
+    const tagEnd=lower.indexOf('>',open+7);
+    if(tagEnd<0)return null;
+    const attrs=lower.slice(open+7,tagEnd).replace(/\s+/g,'');
+    if(attrs.includes('src=')){cursor=tagEnd+1;continue;}
+    const close=lower.indexOf('</script',tagEnd+1);
+    if(close<0)return null;
+    const closeEnd=lower.indexOf('>',close+8);
+    if(closeEnd<0)return null;
+    return source.slice(tagEnd+1,close);
+  }
+  return null;
+}
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const H=require('./bundle-harness.js');
 const root=H.root;
@@ -137,15 +161,14 @@ check(mainMateChart.includes('>#+1</text>')&&mainMateChart.includes('>#-1</text>
 
 // Load stats.html without running its Android init callback.
 const statsHtml=fs.readFileSync(path.join(root,'src/main/assets/stats.html'),'utf8');
-// codeql[js/bad-html-filtering-regexp] this extracts the project's OWN inline
-//   script from stats.html into a Node vm context; there is no HTML sink to XSS.
-const scriptMatch=statsHtml.match(/<script>([\s\S]*?)<\/script>/);
+// Extract the project's own inline stats script for the Node vm context.
+const scriptMatch=_extractFirstInlineScript(statsHtml);
 if(!scriptMatch)throw new Error('stats inline script not found');
 const stats=H.makeSandbox();
 stats.addEventListener=()=>{};stats.window.addEventListener=()=>{};
 const contentEl=H.makeSandbox().document.createElement();
 stats.document.getElementById=id=>id==='content'?contentEl:null;
-vm.runInContext(scriptMatch[1],stats,{filename:'stats.html'});
+vm.runInContext(scriptMatch,stats,{filename:'stats.html'});
 const sr=code=>vm.runInContext(code,stats,{filename:'stats.html'});
 sr("_lang='en';");
 const blackStartFEN='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1';
@@ -180,11 +203,42 @@ if(sr("typeof _statsMoveEvalPair")==='function'){
 const chart=sr("renderEvalChart([{eval:100,mate:0},null,{eval:-100,mate:0}])");
 check((chart.match(/<polyline/g)||[]).length===2,'eval chart preserves holes as separate segments instead of compressing move positions');
 check(chart.includes('20,52')&&chart.includes('580,68'),'eval chart keeps first/last original x positions and White-positive above zero');
+// v1.2.4 round-136: a terminal draw carries no cp score — it must stay a hole, not a 0 cp point.
+const drawChart=sr("renderEvalChart([{eval:500,mate:0},{eval:0,kind:'terminal',result:'1/2-1/2'}])");
+check((drawChart.match(/<polyline/g)||[]).length===1&&!drawChart.includes('580,'),'R136 a terminal draw is a hole in the eval chart, not a 0 cp point');
+// v1.2.4 round-139j: the case above catches a draw drawn as 0 cp, but not an implementation that
+//   simply DROPS the trailing draw sample — put a real eval after it.
+const drawMidChart=sr("renderEvalChart([{eval:100,mate:0},{eval:0,kind:'terminal',result:'1/2-1/2'},{eval:-100,mate:0}])");
+check((drawMidChart.match(/<polyline/g)||[]).length===2,'R139j a terminal draw between two evals keeps two segments');
+check(drawMidChart.includes('20,')&&drawMidChart.includes('580,'),'R139j the two segments still end at the first and third move positions');
+check((drawMidChart.match(/<circle /g)||[]).length===2&&drawMidChart.includes('<circle cx="20" ')&&drawMidChart.includes('<circle cx="580" '),'R139j both sides of the draw breakpoint render a visible dot at their own x');
 
 // Exercise actual selection rendering: the second real move is White and must
 // retain evalData[tokenIdx] even though it is moves[1] after placeholder removal.
 sr("_selectedMoveIdx=1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_parsedCacheKey=null;_parsedCacheResult=null;render();");
 check(contentEl.innerHTML.includes('Move Quality')&&contentEl.innerHTML.includes('>90</div>')&&!contentEl.innerHTML.includes('>130</div>'),'stats selection render retains only the selected White move and its correctly mapped 90cp loss');
+
+// v1.2.4 round-168 (C07): behaviour assertions replace the former source-string regex
+//   assertions for the ELO domain (round-165 B03). JS clamp first; the Java side runs in
+//   round115-engine-teardown-test.py's host-Java EloClampHarness.
+run("engineSettingsData={elo:2800,limitStrength:true};window.__eloSent=[];_bridgeCall=function(f){f({setEngineLimitElo:function(en,elo){window.__eloSent.push(elo);}});};renderEngineConfigAndUpdate=function(){};");
+for(const [input,want] of [[0,1320],[500,1320],[1320,1320],[3190,3190],[3500,3190],[2800.7,2800],[NaN,2800],[Infinity,2800]]){
+  const lit=Number.isNaN(input)?'NaN':(input===Infinity?'Infinity':String(input));
+  // round-169 (#91): reset the bridge log per call and require exactly one new call
+  //   with the expected value, so an early return cannot reuse the previous result.
+  // v1.2.4 round-171 (#26): start from a non-default value (3190) so the non-finite
+  //   fallback cannot pass by accidentally being the initial 2800.
+  run('window.__eloSent=[];engineSettingsData.elo=3190;_applyConfigElo('+lit+');window.__r165Calls=__eloSent.slice();');
+  check(run('__r165Calls.length===1&&__r165Calls[0]==='+want+'&&engineSettingsData.elo==='+want),
+    'B03 JS _applyConfigElo('+lit+') clamps to '+want,run('__r165Calls'));
+}
+// round-167 (K84): the field goes through _commitEloInput(); emptying it must keep the
+//   committed 3190, not fall back to the helper's 2800 default.
+// round-169 (#92): a real <input> stores value as a string; model that setter.
+run("engineSettingsData={elo:3190,limitStrength:true};window.__eloSent=[];window.__eloInput={_v:'',valueAsNumber:NaN,get value(){return this._v;},set value(v){this._v=String(v);}};");
+run("_commitEloInput(window.__eloInput);window.__r167Calls=__eloSent.slice();");
+check(run('__eloInput.value')==='3190'&&run('engineSettingsData.elo')===3190&&run('__r167Calls.length===1&&__r167Calls[0]===3190'),
+  'K84 _commitEloInput() on an emptied field keeps the committed 3190 in the field, the config and the bridge',run('__r167Calls'));
 
 console.log(`round113-eval-contract: passed=${passed} total=${total}`);
 if(passed!==total)process.exitCode=1;

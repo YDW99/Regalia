@@ -34,6 +34,7 @@ Run:  JAVA_HOME=<jdk> python3 verifier/v13/round112-run-all.py
 """
 from pathlib import Path
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -48,7 +49,24 @@ CHECKS = [
     ('WORK-01/O-10 export cleanup + daemon', 'round112-export-cleanup-test.py'),
     ('WORK-04     progress payload equivalence', 'round112-progress-snapshot-test.py'),
     ('WORK-04     progress hot-path benchmark', 'round112-progress-benchmark.py'),
+    ('C06b        SAF PGN read generation receipts', 'round166-saf-read-generation-test.py'),
 ]
+
+def stop_check(proc):
+    """Kill the check's whole session and reap it.
+
+    start_new_session=True detaches the check (and its JVM) from the terminal, so
+    Ctrl+C never reaches them; leaving the aggregator without this would strand a
+    hung engine for the rest of the run.
+    """
+    try:
+        # start_new_session=True makes proc.pid the group id itself; looking it up
+        # again fails once the direct child has been reaped while its JVM lives on.
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    return proc.communicate()
+
 
 failed = []
 for label, script in CHECKS:
@@ -58,9 +76,26 @@ for label, script in CHECKS:
         failed.append(label)
         continue
     started = time.time()
-    proc = subprocess.run([sys.executable, str(path)], capture_output=True, text=True)
+    # Each check owns a process group: a hung JVM is a child of the check, and
+    # killing only the direct child would leave it holding the box for the rest
+    # of the run. Same exit-code / PASS rules as before on a normal exit.
+    proc = subprocess.Popen([sys.executable, str(path)], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        stdout, stderr = proc.communicate(timeout=300)
+    except subprocess.TimeoutExpired:
+        stdout, stderr = stop_check(proc)
+        elapsed = time.time() - started
+        print('TIMEOUT %-42s (%s, %.1fs)' % (label, script, elapsed))
+        sys.stdout.write((stdout or '')[-4000:])
+        sys.stderr.write((stderr or '')[-4000:])
+        failed.append(label)
+        continue
+    except KeyboardInterrupt:
+        stop_check(proc)
+        raise
     elapsed = time.time() - started
-    passes = proc.stdout.count('PASS ')
+    passes = sum(1 for line in stdout.splitlines() if line.startswith('PASS '))
     if proc.returncode == 0 and passes > 0:
         print('PASS %-42s (%s, %d checks, %.1fs)'
               % (label, script, passes, elapsed))
@@ -70,8 +105,8 @@ for label, script in CHECKS:
                   else 'zero assertions' if proc.returncode == 0
                   else 'exit code %d' % proc.returncode)
         print('%s %-42s (%s, %s, %.1fs)' % (state, label, script, reason, elapsed))
-        sys.stdout.write(proc.stdout[-4000:])
-        sys.stderr.write(proc.stderr[-4000:])
+        sys.stdout.write(stdout[-4000:])
+        sys.stderr.write(stderr[-4000:])
         failed.append(label)
 
 if failed:

@@ -22,13 +22,19 @@
   is the platform-side exemption (recorded in round68-audit.md §T13) so the
   finding class stops re-reporting every round.
 
-  ACTIVATION (one-time, user web edit — .github/workflows/ is a protected
-  path the zip upload channel cannot deliver): in pmd.yml change the
-  "Run PMD" step's rulesets input from
-      rulesets: "rulesets/java/quickstart.xml,rulesets/java/errorprone.xml,rulesets/java/bestpractices.xml"
-  to
-      rulesets: "config/pmd-ruleset.xml"
-  (The two dead references are removed in the same edit; they never loaded.)
+  STATUS: ACTIVE since v1.2.4 round-68 — pmd.yml already references this
+  file (rulesets: "config/pmd-ruleset.xml"); the two dead PMD-6 alias
+  references (errorprone/bestpractices) were removed in the same edit and
+  never loaded.
+
+  v1.2.4 round-108 (C-07): this block used to be an ACTIVATION instruction
+  telling the next maintainer to go edit pmd.yml. That activation was
+  completed in round-68, so the instruction described a finished historical
+  action while reading like a pending one. It also pointed at a protected
+  path: editing pmd.yml needs RANGE REGISTRATION and would hand out a
+  verified workflow change for no reason. PMD reads this file on every run
+  and the header is its most-read part, so the misleading instruction is
+  replaced by a status statement.
 -->
 <ruleset name="regalia-pmd"
          xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"

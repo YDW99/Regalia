@@ -91,6 +91,7 @@ const Store = (function() {
         theme: 'dark',             // 主题: 'dark' | 'light'
         lang: 'zh',                // 语言: 'zh' | 'en'
         soundOn: true,             // 音效开关
+        a11yContrastOn: true,      // v1.2.4 round-182 (F3): 高对比度开关
         boardFlipped: false,       // 棋盘是否翻转
         chess960Mode: false,       // Chess960 模式
         chess960SPID: -1,          // Chess960 SP-ID (-1 表示未设置)
@@ -162,8 +163,14 @@ const Store = (function() {
         // never pass it.
         if (typeof _depth !== 'number') _depth = 0;
         if (_depth > DEEP_CLONE_MAX_DEPTH) {
+            // v1.2.4 round-112 (O-05): the warning used to say "returning
+            // shallow copy", but the branch returns the ORIGINAL object --
+            // there is no copy at all. The message now describes what the
+            // code actually does. The behaviour itself is unchanged on
+            // purpose: this is a depth guard, not a rejection contract, and
+            // no cycle detection (WeakMap) was introduced.
             if (typeof console !== 'undefined' && console.warn) {
-                console.warn('[Store] _deepClone exceeded max depth, returning shallow copy');
+                console.warn('[Store] _deepClone exceeded max depth, returning the original object (no copy)');
             }
             return obj;
         }
@@ -436,6 +443,10 @@ const Store = (function() {
     }));
     registerReducer('TOGGLE_SOUND', (state, payload) => ({
         soundOn: payload
+    }));
+    // v1.2.4 round-182 (F3): visible high-contrast preference.
+    registerReducer('SET_A11Y_CONTRAST', (state, payload) => ({
+        a11yContrastOn: !!payload
     }));
     registerReducer('FLIP_BOARD', (state, payload) => ({
         boardFlipped: payload

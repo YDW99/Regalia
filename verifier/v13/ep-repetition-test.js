@@ -37,7 +37,7 @@
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const root=path.resolve(__dirname,'../..');
 const SRC=path.join(root,'src/main/assets/chess.src');
-const MODULES=['game-logic.js','chess960.js','pgn-standard.js','state-store.js','tablebase.js'];
+const MODULES=['position-notation.js','evaluation-report.js','game-logic.js','chess960.js','pgn-standard.js','state-store.js','tablebase.js'];
 
 let passed=0,total=0;
 function check(ok,label,extra){total++;if(!ok){console.log('FAIL '+label+(extra?'  '+extra:''));process.exitCode=1;}else{passed++;console.log('PASS '+label+(extra?'  '+extra:''));}}
@@ -117,12 +117,15 @@ for(let i=0;i<50;i++)G._repetitionEpKey(afterPush);
 check(before===JSON.stringify([...(afterPush.posCount||new Map())]),'trial does not pollute posCount');
 
 /* --- D. incremental == full, and unmakeMv is exact --- */
-const s2=structuredClone(free);
+// round-169 (#87): clone afterFree (the real en-passant-right state produced by
+//   the double push); the old fixture wrote a non-existent epTarget field.
+const s2=structuredClone(afterFree);
+check(G._repetitionEpKey(s2)!==null,'D fixture carries a legal en-passant right');
 const mv=G.allLegalMoves(s2)[0];
 const h0=G.computeHash(s2);
 const undo=G.makeMvInPlace(s2,mv);
 const hInc=G.computeHash(s2);
-const ns=G.makeMv(structuredClone(free),mv);
+const ns=G.makeMv(structuredClone(afterFree),mv);
 check(hInc===G.computeHash(ns),'makeMvInPlace hash == makeMv hash');
 // v1.2.4 round-117 (R117-13): the assertions above compare RECOMPUTED hashes, so
 //   a wrong incremental value stored in s2.hash would still pass them — and
