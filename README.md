@@ -322,7 +322,7 @@ Regalia/
 ├── LICENSE-AGPL v3             # AGPL v3 full text (application)
 ├── LICENSE-GPL v3              # GPL v3 full text (engine + DroidFish-derived components)
 ├── LICENSE-Apache v2.0         # Apache v2.0 full text + LLVM Exception appendix (Gradle; libc++_shared.so)
-├── LICENSE&NOTICE.zip          # Combined license/notice archive (maintainer-updated; never auto-reverted)
+├── LICENSE&NOTICE.zip          # Combined license/notice archive (maintainer-updated 2026-12-22; v13 pin follows current bytes; never auto-reverted)
 ├── PRIVACY.md                  # Privacy policy
 ├── BUILDING.md                 # Build instructions
 ├── PATCH-NOTES.md              # Delivery/patch notes (append-only; current-status index at the top, latest detailed entries at the end)

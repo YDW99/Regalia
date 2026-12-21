@@ -2702,3 +2702,10 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **Bundle**：`chess.html` **34,545 LF / 2,116,312 B / SHA-256 `f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4`**；`stats.html` 不变（7,825 LF / 415,052 B）；v11/v13 pin 与 v13 helper pin 同步。
 - **文档/审计**：逐个检查全部含 README/LICENSE/NOTICE 的文件；未新增目录/第三方组件，15 份 README.license 不变，许可分类不变；更新 8 处台账摘要、README 与 `.github/README.md` 目录树、BUILDING、PRIVACY、NOTICE 审计说明、wiki Architecture/Known-Issues/Security-Posture/Verification/License、中英文手册（新增真实 Chromium 深色主题 Toast 图、补全全部 alt、更新日志新→旧、预算说明）。
 - **交付**：根 `upload.zip`、受保护文件直推补丁包、使用用户上传 release keystore 签名的 v1/v2/v3 release APK；签名材料仅存于隔离临时目录、未入库。
+
+## post-round-192（2026-12-22）— 维护者人工更新 LICENSE&NOTICE.zip，v13 pin 与文档同步
+
+- **归档**：维护者人工替换 `LICENSE&NOTICE.zip`：58,601 B / SHA-256 `3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01`；10 个 ZIP 条目（9 个文件 + `LICENSE&NOTICE/` 目录项）全部 `0x0800`，CRC 全部通过。仅 `LICENSE&NOTICE/NOTICE` 自上版变化（10,679 → 16,621 B / SHA-256 `9382837210ef22c44abbb3307b2bcfa9b7df94337c1e03a8dbb01bb80973c5cd`），现与根 `NOTICE` 逐字节一致；其余 8 个文件与目录项未变。
+- **v13 pin**：`verifier/v13/source-gate.py` 的 `EXPECTED_LICENSE_SHA256` 跟随新字节；旧 round-87 pin `6deebe3a…` 仅保留在 provenance 注释中；未改 `source_archive.py`、helper pin、版本号、bundle pin 或 legacy 验证器。
+- **文档同步**：`LICENSES/README.md`、`BUILDING.md`、`docs/wiki/License.md`、`verifier/README.license`、`README.md` 与 `.github/README.md` 目录树注释、`PATCH-NOTES.md`、`worklog.md`；历史日志不改写，根 `NOTICE` 未动（与归档内 NOTICE 保持逐字节一致），许可分类不变。
+- **校验**：归档 CRC/成员/标志位、SHA-256 与 v13 pin 一致、旧 pin 仅存历史；无 Android 构建与 bundle 变更。
