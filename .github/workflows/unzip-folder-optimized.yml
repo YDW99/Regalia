@@ -230,6 +230,16 @@ on:
     paths:
       - 'upload.zip'
       - '.github/workflows/unzip-folder-optimized.yml'
+      # v1.2.4 round-188 (F-05): direct pushes of build inputs or verifier
+      # programs must run the same battery; otherwise a direct push bypasses
+      # the candidate-tree verification path that upload.zip uses.
+      - 'build-chess.py'
+      - 'proguard-rules.pro'
+      - 'src/main/**'
+      - 'verifier/v11/**'
+      - 'verifier/v13/**'
+      - 'verifier/runs/r67-bench.js'
+      - 'verifier/runs/round96-behavior-checks.js'
     branches:
       - upload
       - main
@@ -247,7 +257,6 @@ on:
         options:
           - 'false'
           - 'true'
-
 # FIX-7: 顶层只读；写权限只给真正推送的 job。fork PR 也能跑门禁。
 permissions:
   contents: read
@@ -541,6 +550,17 @@ jobs:
             echo "::error::bundle-harness object $BUNDLE_HARNESS_SHA has no verifier/v13/bundle-harness.js"
             exit 1
           fi
+          # v1.2.4 round-188 (F-05): the JS harness and concurrent-build stress
+          # test execute build-chess.py. Take the builder from the SAME fixed
+          # trusted object instead of executing the candidate copy (a malformed
+          # or malicious upload must not run its own builder while claiming a
+          # green gate). Candidate sources remain the read-only data; the
+          # builder reads them through REGALIA_SOURCE_ROOT.
+          if ! git show "$TRUSTED_SHA:build-chess.py" > /tmp/trusted-verifier/build-chess.py; then
+            echo "::error::trusted object $TRUSTED_SHA has no build-chess.py"
+            exit 1
+          fi
+          test -f /tmp/trusted-verifier/build-chess.py
           test -f /tmp/trusted-verifier/v11/source-gate.py
           test -f /tmp/trusted-verifier/v13/source-gate.py
           test -f /tmp/trusted-verifier/v13/bundle-harness.js
@@ -978,8 +998,8 @@ jobs:
           cp -a /tmp/trusted-verifier/v11 verifier/v11
           cp -a /tmp/trusted-verifier/v13 verifier/v13
           # v1.2.4 round-167 (N08): the battery executes these two from the gate
-          #   tree, so they come from the trusted snapshot too. Path and ROOT
-          #   (__dirname/../..) stay unchanged, so the battery call shape does not.
+          # tree, so they come from the trusted snapshot too. Path and ROOT
+          # (__dirname/../..) stay unchanged, so the battery call shape does not.
           mkdir -p verifier/runs
           cp -a /tmp/trusted-verifier/runs/r67-bench.js verifier/runs/r67-bench.js
           cp -a /tmp/trusted-verifier/runs/round96-behavior-checks.js verifier/runs/round96-behavior-checks.js
@@ -1133,6 +1153,10 @@ jobs:
           #   archive directory so every consumer uses one fixed baseline.
           export REGALIA_R77_BASE=/tmp/r77base
           export REGALIA_R112_BASELINE=5d2fdce4a12449397c58654e26110840ce1df01f
+          # v1.2.4 round-188 (F-05): every verifier-side build must use the
+          # trusted builder, never the candidate copy. The candidate sources are
+          # still the data under test (REGALIA_SOURCE_ROOT).
+          export REGALIA_TRUSTED_BUILD_SCRIPT=/tmp/trusted-verifier/build-chess.py
           cd /tmp/gate
           # FIX-34: give the gate program the EXACT staged path set from the frozen
           #   gated.tar (the SAME manifest the commit job restores). This makes the
