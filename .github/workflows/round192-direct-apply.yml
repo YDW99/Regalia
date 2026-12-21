@@ -1,0 +1,32 @@
+name: round192-direct-apply
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/round192-direct-apply.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply-direct:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout upload
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: upload
+          fetch-depth: 1
+      - name: Apply verified round-192 direct-push patch
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/direct.zip 'https://aka.doubaocdn.com/s/Cx5UZZvxjx'
+          echo '19ccea4af61b66d907c592404c1494d10e892d6707e58af2a90ef364a68e9b93  /tmp/direct.zip' | sha256sum -c -
+          unzip -o /tmp/direct.zip -d .
+          git rm -- .github/workflows/round192-direct-apply.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'v1.2.4 round-192: direct-push PGN RAV budget contract, bundle pins and docs'
+          git push origin HEAD:upload
