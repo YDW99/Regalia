@@ -257,6 +257,7 @@ on:
         options:
           - 'false'
           - 'true'
+
 # FIX-7: 顶层只读；写权限只给真正推送的 job。fork PR 也能跑门禁。
 permissions:
   contents: read
@@ -998,8 +999,8 @@ jobs:
           cp -a /tmp/trusted-verifier/v11 verifier/v11
           cp -a /tmp/trusted-verifier/v13 verifier/v13
           # v1.2.4 round-167 (N08): the battery executes these two from the gate
-          # tree, so they come from the trusted snapshot too. Path and ROOT
-          # (__dirname/../..) stay unchanged, so the battery call shape does not.
+          #   tree, so they come from the trusted snapshot too. Path and ROOT
+          #   (__dirname/../..) stay unchanged, so the battery call shape does not.
           mkdir -p verifier/runs
           cp -a /tmp/trusted-verifier/runs/r67-bench.js verifier/runs/r67-bench.js
           cp -a /tmp/trusted-verifier/runs/round96-behavior-checks.js verifier/runs/round96-behavior-checks.js
