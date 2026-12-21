@@ -28,9 +28,9 @@ is still the optional Lichess tablebase lookup.
   a wiki token in `.git/config`, and the upload verifier takes `build-chess.py`
   from a fixed trusted object. These changes affect the build/gate process, not
   the installed app, and add no runtime permission or network access.
-- **Round-188 bundle pin.** `chess.html` SHA-256
-  `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597` /
-  2,112,746 bytes / 34,481 LF; `stats.html` is generated from
+- **Round-188 + post-submission audit bundle pin.** `chess.html` SHA-256
+  `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d` /
+  2,113,606 bytes / 34,491 LF; `stats.html` is generated from
   `stats.html.tpl` and the two shared modules. No Android device test was
   claimed for this round; host-Java/Node contracts are recorded in the delivery
   report. A local unsigned release validation package was built, but the host

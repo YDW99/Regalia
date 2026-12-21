@@ -2442,24 +2442,26 @@ function executeMove(state,move,notation){
   // for the captured piece) so it works even when the rook has already moved
   // away in newState.
   if(piece.type==='king'){
-    if(piece.color==='white'){newState.castlingRights.whiteKingside=false;newState.castlingRights.whiteQueenside=false;}
-    else{newState.castlingRights.blackKingside=false;newState.castlingRights.blackQueenside=false;}
+    if(piece.color==='white'){newState.castlingRights.whiteKingside=false;newState.castlingRights.whiteQueenside=false;newState.castlingRights.whiteKingsideRookFile=null;newState.castlingRights.whiteQueensideRookFile=null;}
+    else{newState.castlingRights.blackKingside=false;newState.castlingRights.blackQueenside=false;newState.castlingRights.blackKingsideRookFile=null;newState.castlingRights.blackQueensideRookFile=null;}
   }
   if(piece.type==='rook'){
     const _hr=piece.color==='white'?7:0;
     if(move.from.row===_hr){
-      if(move.from.col===0)newState.castlingRights[piece.color==='white'?'whiteQueenside':'blackQueenside']=false;
-      if(move.from.col===7)newState.castlingRights[piece.color==='white'?'whiteKingside':'blackKingside']=false;
-      // round-100 (T-34): Chess960 — the castling rook is NOT necessarily on
-      //   a1/h1, so the DESIGNATED rook file recorded when the FEN was parsed
-      //   must be checked too. Without this the stats page kept a stale
-      //   castling right and its FEN panel disagreed with the main app
-      //   (which clears the rights via findCastlingRooks). In standard chess
-      //   the designated files are h/a (7/0), so the two checks above already
-      //   cover it and these are redundant-but-harmless.
+      // v1.2.4 round-189: the DESIGNATED rook file wins; the a/h corner check
+      //   is only the fallback when none was recorded (null/undefined), same
+      //   precedence as the captured-rook branch below and the main app's
+      //   findCastlingRooks. Previously the unconditional 0/7 clear dropped a
+      //   Chess960 right (e.g. right F on f1) when a DIFFERENT rook on h1
+      //   moved, making stats.html disagree with the main page and export a
+      //   FEN without the still-legal castling right.
       const _pf=piece.color==='white'?'white':'black';
-      if(move.from.col===newState.castlingRights[_pf+'KingsideRookFile'])newState.castlingRights[_pf+'Kingside']=false;
-      if(move.from.col===newState.castlingRights[_pf+'QueensideRookFile'])newState.castlingRights[_pf+'Queenside']=false;
+      const _kf=newState.castlingRights[_pf+'KingsideRookFile'];
+      const _qf=newState.castlingRights[_pf+'QueensideRookFile'];
+      if(_kf!=null){if(move.from.col===_kf){newState.castlingRights[_pf+'Kingside']=false;newState.castlingRights[_pf+'KingsideRookFile']=null;}}
+      else if(move.from.col===7)newState.castlingRights[_pf+'Kingside']=false;
+      if(_qf!=null){if(move.from.col===_qf){newState.castlingRights[_pf+'Queenside']=false;newState.castlingRights[_pf+'QueensideRookFile']=null;}}
+      else if(move.from.col===0)newState.castlingRights[_pf+'Queenside']=false;
     }
   }
   if(captured&&captured.type==='rook'){
@@ -2476,9 +2478,9 @@ function executeMove(state,move,notation){
       //   exported a FEN claiming a castling right it could not perform. This
       //   mirrors the moved-rook branch above, which already used the
       //   designated file only.
-      if(_kf!=null){if(move.to.col===_kf)newState.castlingRights[_cf+'Kingside']=false;}
+      if(_kf!=null){if(move.to.col===_kf){newState.castlingRights[_cf+'Kingside']=false;newState.castlingRights[_cf+'KingsideRookFile']=null;}}
       else if(move.to.col===7)newState.castlingRights[_cf+'Kingside']=false;
-      if(_qf!=null){if(move.to.col===_qf)newState.castlingRights[_cf+'Queenside']=false;}
+      if(_qf!=null){if(move.to.col===_qf){newState.castlingRights[_cf+'Queenside']=false;newState.castlingRights[_cf+'QueensideRookFile']=null;}}
       else if(move.to.col===0)newState.castlingRights[_cf+'Queenside']=false;
     }
   }
@@ -2918,7 +2920,13 @@ function stateToFEN(state){
 // v1.2.4 round-166 (R-01): linear [FEN ...] header scanner — quoted value with
 //   backslash escapes, unquoted value up to ']', trim by caller. Replaces the
 //   nested-quantifier regex that backtracked on long malformed [FEN inputs.
-function _statsFindFenHeader(text){
+// v1.2.4 round-189: the scan is restricted to the opening PGN tag section and
+//   mirrors parsePGN's header scanner — comments between tags are skipped, the
+//   tag syntax is parsed (so [FEN ...] inside a { } / ; comment or another
+//   tag's value can no longer hijack the starting side), and the scan stops at
+//   the first movetext token. The LAST matching tag wins, like parsePGN's
+//   headers[name] assignment.
+function _statsFindHeaderValue(text, wantName){
   let i=0;
   const n=text.length;
   // v1.2.4 round-168 (A02): monotonic caches for the next ']' and next '\n' (same
@@ -2934,44 +2942,70 @@ function _statsFindFenHeader(text){
     if(from<_nlFrom||(_nl>=0&&_nl<from)){_nlFrom=from;_nl=text.indexOf('\n',from);}
     return _nl;
   };
+  const _badTagEnd=(from)=>{
+    const e=_nextClose(from);
+    const ln=_nextNl(from);
+    if(e>=0&&(ln<0||e<ln))return e+1;
+    return ln>=0?ln+1:n;
+  };
+  let found=null;
   while(i<n){
-    const b=text.indexOf('[',i);
-    if(b<0)return null;
-    let j=b+1;
+    for(;;){
+      while(i<n&&/\s/.test(text.charAt(i)))i++;
+      if(i>=n)return found;
+      const ch=text.charAt(i);
+      if(ch==='%'&&(i===0||text.charAt(i-1)==='\n')){const e=_nextNl(i+1);if(e<0)return found;i=e+1;continue;}
+      if(ch==='{'){const e=text.indexOf('}',i+1);if(e<0)return found;i=e+1;continue;}
+      if(ch===';'){const e=_nextNl(i+1);if(e<0)return found;i=e+1;continue;}
+      break;
+    }
+    if(text.charAt(i)!=='[')return found;
+    let j=i+1;
     while(j<n&&/\s/.test(text.charAt(j)))j++;
-    // v1.2.4 round-171 (#53): a quoted value may follow [FEN directly ([FEN"..."]);
-    //   the unquoted branch still requires whitespace between FEN and the value.
-    if(text.substr(j,3)==='FEN'&&j+3<n&&(/\s/.test(text.charAt(j+3))||text.charAt(j+3)==='"')){
-      j+=3;
-      const _hadWs=/\s/.test(text.charAt(j));
-      while(j<n&&/\s/.test(text.charAt(j)))j++;
-      if(text.charAt(j)==='"'){
-        let k=j+1,val='',closed=false;
-        while(k<n){
-          const c=text.charAt(k);
-          if(c==='\\'&&k+1<n){
+    const _nameStart=j;
+    while(j<n&&/\w/.test(text.charAt(j)))j++;
+    if(j===_nameStart||j>=n){i=_badTagEnd(j);continue;}
+    const _name=text.slice(_nameStart,j);
+    const _sepStart=j;
+    while(j<n&&/\s/.test(text.charAt(j)))j++;
+    if(j>=n){i=_badTagEnd(j);continue;}
+    const _hasSep=j>_sepStart;
+    let _val=null,_next=-1,_matched=false;
+    if(text.charAt(j)==='"'){
+      let k=j+1,v='',closed=false;
+      while(k<n){
+        const c=text.charAt(k);
+        if(c==='\\'){
+          if(k+1<n){
             const nx=text.charAt(k+1);
             if(nx==='\n'||nx==='\r'||nx==='\u2028'||nx==='\u2029')break;
-            val+=c+nx;k+=2;continue;
+            v+=c+nx;k+=2;continue;
           }
-          if(c==='"'){closed=true;k++;break;}
-          val+=c;k++;
+          break;
         }
-        if(closed){
-          while(k<n&&/\s/.test(text.charAt(k)))k++;
-          if(text.charAt(k)===']')return val;
-        }
-      }else if(_hadWs){
-        const e=_nextClose(j);
-        if(e>=0){
-          const _ln=_nextNl(j);
-          if(!(_ln>=0&&_ln<e))return text.slice(j,e);
-        }
+        if(c==='"'){closed=true;k++;break;}
+        v+=c;k++;
+      }
+      if(closed){
+        while(k<n&&/\s/.test(text.charAt(k)))k++;
+        if(text.charAt(k)===']'){_val=v;_next=k+1;_matched=true;}
       }
     }
-    i=b+1;
+    if(!_matched&&_hasSep){
+      const e=_nextClose(j);
+      if(e>=0){
+        const ln=_nextNl(j);
+        if(!(ln>=0&&ln<e)){_val=text.slice(j,e);_next=e+1;_matched=true;}
+      }
+    }
+    if(!_matched){i=_badTagEnd(j);continue;}
+    if(_name===wantName)found=_val;
+    i=_next;
   }
-  return null;
+  return found;
+}
+function _statsFindFenHeader(text){
+  return _statsFindHeaderValue(text,'FEN');
 }
 // v1.2.4 round-166 (R-04): unified linear suffix splitter (duplicated in tablebase.js;
 //   the two pages share no bundle).
@@ -3136,8 +3170,12 @@ function extractMoveTimes(pgnText){
   }
   // --- Parse [TimeControl "BASE+INC"] header (or "BASE" with no increment) ---
   //   Examples: "7200+60", "1800", "300+5", "40/7200" (moves-per-time, treated as no increment here)
+  // v1.2.4 round-189: read the tag from the opening header section only; the
+  //   old whole-text regex accepted [TimeControl "..."] inside a { } / ; comment
+  //   or variation and could hijack the real clock header.
   let baseTime=null,increment=0,hasTimeControl=false;
-  const tcMatch=text.match(/\[TimeControl\s+"([^"]+)"\]/);
+  const _tcValue=_statsFindHeaderValue(text,'TimeControl');
+  const tcMatch=_tcValue!==null?[null,_tcValue]:null;
   if(tcMatch){
     const tc=tcMatch[1].trim();
     // Standard format: "BASE+INC" where both are integers (seconds).
@@ -5585,9 +5623,10 @@ function _flattenNestedRavToParallel(text){
     var header=text.slice(0,_hp),body=text.slice(_hp);
     if(!body.includes('('))return text;
     // v1.2.4 round-164: first-column `%` escape lines stay in the displayed header but are
-    //   not PGN tags; strip them for FEN lookup so a fake '[FEN ...]' inside an escape line
-    //   cannot override the real tag after it.
-    var _fenHeader=header.replace(/^%[^\n]*\n?/gm,'');
+    //   not PGN tags. v1.2.4 round-189: the FEN lookup now goes through the same
+    //   opening-header scanner as parsePGN/extractMoveTimes, which skips `%` escape
+    //   lines, comments and tag values, so a fake [FEN ...] in a comment cannot
+    //   override the real tag.
 
     // --- the trailing termination marker is not a move -------------------
     var resultMarker='';
@@ -5625,27 +5664,12 @@ function _flattenNestedRavToParallel(text){
     //   classes below are EXACTLY the ones the original regex used
     //   ("([^"]*)" / ([^\]\n]*)), so the captured FEN is byte-identical;
     //   fm[1] holds it in both cases, so fp below is unchanged.
-    // v1.2.4 round-171 (#53): quoted FEN allows no whitespace after [FEN (parsePGN rule).
-    var fm=/\[FEN\s*"([^"]*)"\]/.exec(_fenHeader);
-    // v1.2.4 round-93 (Sonar #27, super-linear regex): the old unquoted
-    //   form /\[FEN\s+([^\]\n]*)\]/ lets \s+ and [^\]\n]* overlap on
-    //   long whitespace runs. Scan for the tag linearly instead. The quoted
-    //   branch above is unchanged; fm keeps the same {1,2} shape.
-    if(!fm){
-      var _fs=_fenHeader.indexOf('[FEN');
-      while(_fs>=0){
-        var _fenIdx=_fs+4;
-        if(_fenIdx<_fenHeader.length&&/\s/.test(_fenHeader.charAt(_fenIdx))){
-          while(_fenIdx<_fenHeader.length&&/\s/.test(_fenHeader.charAt(_fenIdx)))_fenIdx++;
-          var _fe=_fenHeader.indexOf(']',_fenIdx);
-          var _fnl=_fenHeader.indexOf('\n',_fenIdx);
-          if(_fe>=0&&(_fnl<0||_fe<_fnl)){fm={1:undefined,2:_fenHeader.slice(_fenIdx,_fe)};break;}
-        }
-        _fs=_fenHeader.indexOf('[FEN',_fs+4);
-      }
-    }
-    if(fm){
-      var fp=(fm[1]!==undefined?fm[1]:(fm[2]||'')).trim().split(/\s+/);
+    // v1.2.4 round-189: opening-header scanner (same as parsePGN/extractMoveTimes)
+    //   replaces the raw quoted/unquoted regexes. A [FEN ...] inside a comment or
+    //   another tag value can no longer shift the variation's side/move number.
+    var _fenVal=_statsFindHeaderValue(text,'FEN');
+    if(_fenVal!==null){
+      var fp=_fenVal.trim().split(/\s+/);
       if(fp.length>=6){
         mainStartIsWhite=(fp[1]!=='b');
         // v1.2.4 round-93 (Sonar #38/#10): Number.* avoids the global
@@ -5846,9 +5870,15 @@ function renderPGNText(parsed,evalData,comments){
   // The FEN is shown in a smaller font, selectable (clicking shows stats
   // for the initial position with 0 moves), followed by a blank line.
   // v1.2.4 round-171 (#53): aligned with parsePGN's quoted [FEN"?] form.
-  const fenMatch=rawPGN.match(/\[FEN\s*"([^"]+)"\]/);
-  if(fenMatch){
-    const fenText=fenMatch[1].trim();
+  // v1.2.4 round-189: use the parsed startFEN (same opening-header scanner as
+  //   parsePGN) instead of a raw whole-text regex — a [FEN "..."] inside a
+  //   comment or a body tag can no longer display a bogus FEN chip, and the
+  //   unquoted / zero-whitespace forms parsePGN accepts show the same value.
+  const _fenHeader=(parsed&&typeof parsed.startFEN==='string'&&parsed.startFEN.trim())
+    ? parsed.startFEN.trim()
+    : _statsFindFenHeader(rawPGN);
+  const fenText=_fenHeader?String(_fenHeader).trim():null;
+  if(fenText){
     // v1.0.3: Check if FEN is explicitly selected via _fenSelected toggle.
     // When _fenSelected is true, the FEN is highlighted as selected.
     // When a move or variation is selected, _fenSelected is false.

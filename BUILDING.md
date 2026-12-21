@@ -45,7 +45,7 @@
 |---|---|
 | versionName / versionCode | `1.2.4` / `10204` |
 | ABI | `arm64-v8a` only（minSdk 23 / target & compileSdk 35 / NDK 27.2.12479018 / CMake 3.31.6） |
-| `src/main/assets/chess.html` | **34,481 LF / 2,112,746 B** / SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`（`build-chess.py` 两次重建逐字节一致） |
+| `src/main/assets/chess.html` | **34,491 LF / 2,113,606 B** / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`（`build-chess.py` 两次重建逐字节一致） |
 | Stockfish engine | official `sf_19` `stockfish-android-arm64-universal`（`libstockfish.so`）— 100,695,968 B / SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
 | 签名 | release keystore（alias `regalia`），v1 + v2 + v3 三签；签名材料不入库 |
 | 16KB page size | 引擎二进制保持官方 `sf_19` 原字节、不重链接（4KB 对齐），16KB 设备不在支持范围（见 PRIVACY.md / Known-Issues） |

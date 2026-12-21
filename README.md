@@ -1,4 +1,4 @@
-> **交付轮次**：本树处于 **round-188**（2026-12-21，基线 `upload@23a1742`）：修复 Tablebase 子局面 WDL 视角（F-01）、共享严格 Position Notation（F-02/F-14）、Chess960 从 FEN 推导（F-13）、统计页变例线性化（F-04）、可信构建器/wiki 凭据隔离（F-05/F-17）；统计 Activity 改为非 Fullscreen 主题；主页面与统计页共用玩家评估模型并新增统计页「玩家评估」摘要；说明书、README 目录树、BUILDING、PRIVACY 与许可台账同步。bundle：34,481 LF / 2,112,746 B / SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`。
+> **交付轮次**：本树处于 **round-188**（2026-12-21，基线 `upload@23a1742`）：修复 Tablebase 子局面 WDL 视角（F-01）、共享严格 Position Notation（F-02/F-14）、Chess960 从 FEN 推导（F-13）、统计页变例线性化（F-04）、可信构建器/wiki 凭据隔离（F-05/F-17）；统计 Activity 改为非 Fullscreen 主题；主页面与统计页共用玩家评估模型并新增统计页「玩家评估」摘要；说明书、README 目录树、BUILDING、PRIVACY 与许可台账同步。bundle：34,491 LF / 2,113,606 B / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`。
 
 # Regalia ♔
 
@@ -157,7 +157,7 @@ Regalia/
 │   │   │   ├── ui.js           # Core rendering, review mode, ChessAudioEngine, eval bar (round-24 God Function split: 10 helpers extracted; round-30 _updateCtrlInfoPanel optimized + dead lastRenderRequest removed; round-36 posDesc→evalBucket dedup, ~7,100 lines)
 │   │   │   ├── index.html.tpl  # CSS template (theme variables, responsive layout, animation keyframes)
 │   │   │   └── README.license  # Per-file license classification for this directory
-│   │   ├── chess.html          # Built output (combined JS+CSS+HTML); round-188: 34,481 LF / 2,112,746 B / SHA-256 d303df24…
+│   │   ├── chess.html          # Built output (combined JS+CSS+HTML); round-188: 34,491 LF / 2,113,606 B / SHA-256 be46b791…
 │   │   ├── stats.html          # Generated Statistics page (📊统计) built from stats.html.tpl + shared modules (round-188: player evaluation, strict shared FEN/X-FEN, linear variation fallback)
 │   │   ├── stats.html.tpl      # Statistics-page source template (round-188; injected with position-notation.js/evaluation-report.js at build time)
 │   │   ├── AGPLv3_Logo.svg     # AGPL logo for About page

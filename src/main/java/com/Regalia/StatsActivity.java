@@ -675,6 +675,17 @@ public class StatsActivity extends Activity {
             @JavascriptInterface
             public void statsCancelPendingImports() {
                 statsImportGeneration.incrementAndGet();
+                // v1.2.4 round-189 (T-20 parity with the picker path): only ONE
+                //   background PGN read may be in flight. Bumping the generation
+                //   drops the superseded read's receipt, but without interrupting
+                //   its worker it still pulls a 10 MB document through the heap,
+                //   sanitizes and JSON-encodes it for a result that can never be
+                //   delivered. Cancel it exactly like onActivityResult does for a
+                //   replacement pick.
+                Thread pendingRead = _pgnReadThread;
+                if (pendingRead != null && pendingRead.isAlive()) {
+                    pendingRead.interrupt();
+                }
                 // Clear BOTH sides. The JS side already clears its own copy
                 // BEFORE prompt(); this evalJs is the UI-thread mirror for any
                 // case where the paste path is entered without the JS setter.

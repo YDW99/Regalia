@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-188，2026-12-21）**：`chess.html` SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`
-> / 2112746 B / 34481 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（round-189，2026-12-21）**：`chess.html` SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`
+> / 2113606 B / 34491 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行是唯一的「当前值」指针 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 > round-97: `chess.html` rebuilt; SHA-256 `d41e592b64adc9decc8d08afed7bcc9f48763417f8884f772ce73ee3a8df1fa0` / 1584899 B / 25775 LF (was round-96 `7b73107dc854d242fae60d5c8ba36b072b651ae335a8ac3dcca492acddef2ab2`). The round-89 line below is retained as history. See `PATCH-NOTES.md` top.
@@ -229,3 +229,5 @@ v1.2.4 round-114 (2026-12-06): complete filename/license inventory.
 > round-187 (2026-12-21): no new third-party component or license classification change; the Chess960 X-FEN castling-rights fix for the main and Statistics parsers is recorded in the per-directory ledgers (chess.html pin f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c / 2,108,123 B / 34,311 LF).
 
 v1.2.4 round-188 (2026-12-21): shared Position Notation + Evaluation Report, StatsActivity non-Fullscreen theme, stats.html generated from stats.html.tpl, F-01/F-02/F-04/F-13/F-14/F-17 fixes, trusted builder and round188 regression tests. License classification UNCHANGED; no engine binary, signing material, gradlew mode or version change. chess.html rebuilt: 34,481 LF / 2,112,746 B / SHA-256 d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597; stats.html generated: 7,663 LF / 416,762 B. 
+
+v1.2.4 round-189 (post-submission audit, 2026-12-21): X-FEN designated-rook parity in main _needsShredderFEN (generateFEN keeps F/B rights), stats executeMove designated-rook precedence, stats [FEN]/[TimeControl] opening-header scan (comment/tag-value hijack), StatsActivity cancel interrupts the in-flight PGN read; regression assertions added to round187 (25), round188-fix-contract (22) and stats-tactics (85); chess.html rebuilt: 34,491 LF / 2,113,606 B / SHA-256 be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d; stats.html regenerated: 7,693 LF / 418,487 B. License classification unchanged.

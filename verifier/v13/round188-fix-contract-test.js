@@ -108,5 +108,21 @@ const manifest = read('src/main/AndroidManifest.xml');
         stats.includes('_statsPlayerEvaluationHtml'),
     'E03 generated stats.html carries Position Notation and the shared player report');
 }
+// v1.2.4 round-189 (post-submission audit): the paste/cancel path must cancel
+// the superseded background PGN read worker, not just bump the generation.
+{
+  const stats = read('src/main/java/com/Regalia/StatsActivity.java');
+  const cancelMatch = /public void statsCancelPendingImports\(\) \{([\s\S]*?)\n            \}/.exec(stats);
+  const cancelBody = cancelMatch ? cancelMatch[1] : '';
+  check(cancelBody.includes('statsImportGeneration.incrementAndGet()')
+      && cancelBody.includes('_pgnReadThread')
+      && /pendingRead\.interrupt\(\)/.test(cancelBody)
+      && cancelBody.includes('_statsSetImportToken'),
+    'F01 statsCancelPendingImports bumps the generation and interrupts the in-flight PGN read worker',
+    cancelBody.slice(0, 300));
+  check(/Thread pendingRead = _pgnReadThread;\s*if \(pendingRead != null && pendingRead\.isAlive\(\)\) \{\s*pendingRead\.interrupt\(\);/.test(cancelBody),
+    'F02 the cancel path null/alive-guards the worker before interrupting, mirroring onActivityResult');
+}
+
 console.log('round188-fix-contract: passed=' + passed + ' failed=' + failed + ' total=' + (passed + failed));
 if (failed) process.exitCode = 1;
