@@ -2111,7 +2111,18 @@ function importPGN(pgnText,preText){
   //   failed import still cannot corrupt the current game's variant state
   //   (preserves the v1.0.8 Phase 49 guarantee).
   const _preVariant=_hdrTags.variant;
-  const _preIs960=!!_preVariant&&['chess960','fischerandom','fischer random','frc'].includes(_preVariant.toLowerCase());
+  let _preIs960=!!_preVariant&&['chess960','fischerandom','fischer random','frc'].includes(_preVariant.toLowerCase());
+  // v1.2.4 round-188 (F-13): a PGN may omit [Variant "Chess960"] while its
+  // [FEN] still needs Shredder castling (or has a non-standard king/rook
+  // layout). Derive Chess960 identity before replay so SAN castling is parsed
+  // under the correct rules and the exporter emits [Variant "Chess960"].
+  let _derived960FromFEN=false;
+  if(!_preIs960&&_hdrTags.fen&&typeof fenToState==='function'&&typeof _needsShredderFEN==='function'){
+    try{
+      const _preFenState=fenToState(_hdrTags.fen.trim());
+      if(_preFenState&&_needsShredderFEN(_preFenState)){_preIs960=true;_derived960FromFEN=true;}
+    }catch(e){console.warn('importPGN: FEN-based Chess960 detection failed:',e);}
+  }
   const _prev960mode=(typeof isChess960Mode==='function')?isChess960Mode():false;
   const _prevGameVariant=(typeof gameVariant!=='undefined')?gameVariant:null;
   // v1.2.4 round-100 (T-27): the SP-ID is part of the game's Chess960
@@ -2191,7 +2202,7 @@ function importPGN(pgnText,preText){
   //   polluting the new game. Now: reset to defaults first, then let a
   //   successful derivation overwrite. The else branch (variant!=='chess960')
   //   still sets gameSPID=null as before.
-  if(result.variant==='chess960'){
+  if(_preIs960){
     if(typeof setChess960Mode==='function')setChess960Mode(true);
     if(gameVariant !== undefined)gameVariant='chess960';
     if(typeof gameSPID!=='undefined'){
@@ -2244,7 +2255,7 @@ function importPGN(pgnText,preText){
   //   We capture the value here and assign it after the reset below.
   const _importedSetupFEN = (result.startFEN && typeof _setupFEN!=='undefined') ? result.startFEN : null;
   // v1.0.4: If the PGN declared Chess960, mark the start state too
-  if(result.variant==='chess960'){
+  if(_preIs960){
     startState.chess960=true;
     if(typeof gameSPID!=='undefined'&&gameSPID!=null)startState.spid=gameSPID;
   }
@@ -3029,6 +3040,8 @@ function importPGN(pgnText,preText){
   if(_pgnMultiGamePending){
     _pgnMultiGamePending=false;
     showToast(T('pgn_imported_multi_game'),5000);
+  }else if(_derived960FromFEN){
+    showToast(T('chess960_from_fen_notice'),4000);
   }else{
     showToast(T('pgn_imported'),3000);
   }
@@ -3888,118 +3901,16 @@ function onPGNFileReadTruncated(requestId){
 //   passant target squares — the per-character validation below already
 //   rejects invalid piece characters, which is the correct whitelist approach.
 function fenToState(fen){
-if(!fen||typeof fen!=='string')return null;
-if(fen.length>200)return null;
-const parts=fen.trim().split(/\s+/);
-// v1.2.3 round-40: FEN has at most 6 fields (board, turn, castling, ep,
-//   halfmove, fullmove). More fields = malformed input — reject instead of
-//   silently ignoring the extras.
-if(parts.length<2||parts.length>6)return null;
-const rows=parts[0].split('/');
-if(rows.length!==8)return null;
-const board=Array.from({length:8},()=>Array(8).fill(null));
-let wk=null,bk=null;
-for(let r=0;r<8;r++){
-let c=0;
-for(const ch of rows[r]){
-if(ch>='1'&&ch<='8'){c+=Number.parseInt(ch,10);continue}
-const isWhite=ch===ch.toUpperCase();
-const type=ch.toLowerCase()==='p'?'pawn':ch.toLowerCase()==='n'?'knight':ch.toLowerCase()==='b'?'bishop':ch.toLowerCase()==='r'?'rook':ch.toLowerCase()==='q'?'queen':ch.toLowerCase()==='k'?'king':null;
-if(!type)return null;
-// v1.2.3 round-40: pawns can never stand on rank 1/8 (board rows 7/0) —
-//   such a FEN is malformed (a pawn there would have promoted).
-if(type==='pawn'&&(r===0||r===7))return null;
-const color=isWhite?'white':'black';
-board[r][c]={type,color};
-// v1.2.3 round-40: exactly ONE king per side — a second king makes the FEN
-//   malformed (previously the later king silently overwrote the earlier one).
-if(type==='king'){if(color==='white'){if(wk){return null;}wk={row:r,col:c};}else{if(bk){return null;}bk={row:r,col:c};}}
-c++;
-}
-if(c!==8)return null;
-}
-// Validate that both kings exist on the board (with the round-40 duplicate
-//   rejection above, this gives exactly one king per side)
-if(!wk||!bk)return null;
-// v1.2.3 round-49 (F4): validate the side-to-move field — previously any
-//   non-'b' garbage ("x", "W", a truncated "w") was silently accepted as
-//   White to move, diverging from the source tool that produced the FEN.
-if(parts[1]!=='w'&&parts[1]!=='b')return null;
-const turn=parts[1]==='b'?'black':'white';
-const crStr=parts[2]||'-';
-// v1.0.7 PHASE 4: X-FEN castling rights parsing.
-// X-FEN (the FEN extension used by Chess960) supports TWO notations:
-//   1. Standard KQkq: K=White kingside, Q=White queenside, k/q = Black
-//      equivalent. These designate the OUTERMOST rook on that side of the
-//      king (not necessarily the h/a file) — see Chess960 starting positions.
-//   2. Shredder (file letters): the letter of the file where the castling
-//      rook sits, uppercase for White, lowercase for Black (e.g. "AHah" for
-//      standard position, "Bf" for White queenside rook on b1 + White kingside
-//      rook on f1).
-// X-FEN allows MIXED notation (e.g. "KQah" — White uses KQ because its rooks
-// are on a1/h1, Black uses Shredder "ah" because its rooks are elsewhere).
-//
-// The previous implementation used a brittle regex to distinguish Shredder
-// from standard, and could not handle mixed notation. The new
-// parseShredderCastling() (in chess960.js) handles ALL of these cases: K/Q/k/q
-// select the outermost rook on the h/a side of the king, while file letters
-// select that exact rook. We just always call it (it returns all-false for "-").
-let castlingRights;
-if(typeof parseShredderCastling==='function'){
-  castlingRights=parseShredderCastling(crStr,board);
-}else{
-  // Fallback if chess960.js failed to load: standard KQkq only.
-  castlingRights={whiteKingside:crStr.includes('K'),whiteQueenside:crStr.includes('Q'),blackKingside:crStr.includes('k'),blackQueenside:crStr.includes('q')};
-}
-let enPassantTarget=null;
-if(parts[3]&&parts[3]!=='-'){const ec=parts[3].charCodeAt(0)-97;const er=8-Number.parseInt(parts[3][1],10);if(er>=0&&er<8&&ec>=0&&ec<8){
-// Validate: en passant row must be rank 6 (er=2) for white's turn or rank 3 (er=5) for black's turn
-const validRow=(turn==='white'&&er===2)||(turn==='black'&&er===5);
-if(validRow){
-// v1.2.4 round-84 (R77 BUG-09/P2): FULL en-passant validation. The previous
-//   check verified only the ep rank plus the presence of an adjacent
-//   capturing pawn — a FEN could claim an ep square whose target square is
-//   occupied, whose double-moved pawn is missing (or the wrong color), or
-//   whose double-step origin square is still occupied — all physically
-//   impossible after a legal double step. A poisoned enPassantTarget then
-//   lets the rules engine offer a phantom ep capture and desynchronizes the
-//   JS board from Stockfish's own (stricter) FEN parse. Checks:
-//   (a) the ep TARGET square (er,ec) itself must be empty;
-//   (b) the just-double-moved OPPONENT pawn must be on the SAME file, one
-//       rank beyond the target ((er+pd,ec) — rank 5 after d7-d5, rank 4
-//       after d2-d4);
-//   (c) the double-step ORIGIN square ((er-pd,ec) — rank 7 / rank 2) must
-//       be empty (the pawn vacated it and nothing else may have moved);
-//   (d) an adjacent pawn of the side to move can actually capture
-//       (the pre-existing check, kept as the final gate).
-const opp=turn;const pd=opp==='white'?1:-1;
-const _epTargetEmpty=!board[er][ec];
-const _dmr=er+pd;const _dm=board[_dmr]?board[_dmr][ec]:null;
-const _dmOk=_dm?.type==='pawn'&&_dm?.color===OPP_COLOR[opp]; // round-85 (S6582): optional chain
-const _or=er-pd;const _originEmpty=inB(_or,ec)&&!board[_or][ec];
-let _epHasCap=false;
-if(_epTargetEmpty&&_dmOk&&_originEmpty){
-for(const dc of[-1,1]){const cr=er+pd,cc=ec+dc;if(inB(cr,cc)&&board[cr][cc]?.type==='pawn'&&board[cr][cc]?.color===opp){_epHasCap=true;break;}} // round-85 (S6582)
-if(_epHasCap)enPassantTarget={row:er,col:ec};
-}
-}}
-}
-// v1.2.3 round-40: strict clock validation — halfMoveClock must be a
-//   non-negative integer, fullMoveNumber a positive integer. The previous
-//   `parseInt()||fallback` silently coerced garbage ("12x" → 12, "-5" → 0/1),
-//   accepting malformed FENs.
-let halfMoveClock=0,fullMoveNumber=1;
-if(parts[4]){if(!/^\d+$/.test(parts[4])){return null;}halfMoveClock=Number.parseInt(parts[4],10);}
-if(parts[5]){if(!/^\d+$/.test(parts[5])){return null;}fullMoveNumber=Number.parseInt(parts[5],10);if(fullMoveNumber<1){return null;}}
-const s={board,currentTurn:turn,castlingRights,enPassantTarget,halfMoveClock,fullMoveNumber,moveHistory:[],posCount:new Map(),wk,bk,hash:0};
+// v1.2.4 round-188 (F-02/F-14): strict FEN / X-FEN parsing is owned by the
+// shared Position Notation module. The main page keeps its own state fields
+// (move history, repetition map, hash and non-mover check adapter) so the
+// public entry point is unchanged.
+const s=positionNotationParseFEN(fen,{inCheck:inCheck});
+if(!s)return null;
+s.moveHistory=[];s.posCount=new Map();s.hash=0;
 syncHash(s);s.posCount.set(s.posKey,1);
-// Validate: the side NOT to move must not be in check (illegal position)
-const nonMover=OPP_COLOR[turn];
-const nonMoverKing=nonMover==='white'?s.wk:s.bk;
-if(nonMoverKing&&inCheck(s.board,nonMover,nonMoverKing))return null;
 return s;
 }
-
 // Tablebase offline flag (set true after repeated failures, auto-recover after 60s)
 let _tbOffline=false;
 let _tbFailCount=0;
@@ -4199,25 +4110,53 @@ return data;
 finally{if(tmr)clearTimeout(tmr);}
 }
 
-// v1.2.4 round-181 (A1/A2): pick tablebase move by WDL/DTZ contract instead of
-// trusting moves[0]; malformed payloads fall back to the first move.
+// v1.2.4 round-181 (A1/A2) introduced deterministic WDL/DTZ selection, but
+// v1.2.4 round-188 (F-01) corrects its perspective: the TOP-LEVEL category is
+// from the side to move, while every moves[].category is from the side to move
+// AFTER the move (the opponent). A child "win" is therefore a loss for the
+// current player. The selector now keeps the top-level WDL constraint and uses
+// move categories only in the matching child bucket; malformed/unknown
+// payloads return null so the caller falls back to the engine instead of
+// fabricating a move.
 function _pickBestTablebaseMove(data){
 if(!data||!Array.isArray(data.moves)||data.moves.length===0)return null;
 const moves=data.moves.filter(function(m){return m&&typeof m==='object';});
 if(!moves.length)return null;
 const cat=function(m){return (typeof m.category==='string')?m.category.toLowerCase().replace(/[\s_-]+/g,''):'';};
 const dtz=function(m){const n=Number(m.dtz);return (m.dtz!==undefined&&m.dtz!==null&&Number.isFinite(n))?n:null;};
-const wins=[],draws=[],losses=[];
+const top=cat(data);
+let topBucket='';
+if(top==='win'||top==='syzygywin'||top==='maybewin'||top==='cursedwin')topBucket='win';
+else if(top==='draw')topBucket='draw';
+else if(top==='loss'||top==='syzygyloss'||top==='maybeloss'||top==='blessedloss')topBucket='loss';
+else return null;
+const topIsCursedWin=top==='cursedwin';
+const candidates=[];
 for(const m of moves){
 const c=cat(m),d=dtz(m);
-if(c==='win'&&d!==null)wins.push({m:m,d:Math.abs(d)});
-else if(c==='draw')draws.push(m);
-else if((c==='loss'||c==='blessedloss')&&d!==null)losses.push({m:m,d:d});
+if(topBucket==='win'&&(c==='loss'||c==='blessedloss')){
+// A child "loss" is the cleanest win for the current player; a child
+// "blessed loss" is only a fallback (the current win may be cursed).
+candidates.push({m:m,d:d,rank:c==='loss'?(topIsCursedWin?1:0):(topIsCursedWin?0:1)});
+}else if(topBucket==='draw'&&c==='draw'){
+candidates.push({m:m,d:d,rank:0});
+}else if(topBucket==='loss'&&(c==='win'||c==='cursedwin')){
+// With a lost top position, a child "cursed win" is better for the
+// defender than a clean child "win" (the opponent may not convert under
+// the fifty-move rule). Within a bucket, a longer DTZ delays the loss.
+candidates.push({m:m,d:d,rank:c==='cursedwin'?0:1});
 }
-if(wins.length){wins.sort(function(a,b){return a.d-b.d;});return wins[0].m;}
-if(draws.length)return draws[0];
-if(losses.length){losses.sort(function(a,b){return b.d-a.d;});return losses[0].m;}
-return moves[0];
+}
+if(!candidates.length)return null;
+if(topBucket==='draw')return candidates[0].m;
+candidates.sort(function(a,b){
+if(a.rank!==b.rank)return a.rank-b.rank;
+if(a.d===null&&b.d===null)return 0;
+if(a.d===null)return 1;
+if(b.d===null)return -1;
+return topBucket==='win'?Math.abs(a.d)-Math.abs(b.d):Math.abs(b.d)-Math.abs(a.d);
+});
+return candidates[0].m;
 }
 // Get best move from tablebase, validated against the current position.
 function bestMoveFromTablebase(data){

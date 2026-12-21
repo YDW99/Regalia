@@ -9,7 +9,7 @@
 
 ## 一句话结论
 
-"我要改 X，该动哪个文件"——本表按职责列出全部产品源码（<!-- fact:java-files -->21<!-- /fact --> 个 Java 文件 / <!-- fact:js-module-count -->10<!-- /fact --> 个 JS 模块）。
+"我要改 X，该动哪个文件"——本表按职责列出全部产品源码（<!-- fact:java-files -->21<!-- /fact --> 个 Java 文件 / <!-- fact:js-module-count -->12<!-- /fact --> 个 JS 模块）。
 
 ## Java 层（`src/main/java/com/Regalia/`）
 
@@ -41,10 +41,12 @@
 
 ## JS 层（`src/main/assets/chess.src/`）
 
-共 <!-- fact:js-module-count -->10<!-- /fact --> 个权威 JS 模块，另有 `index.html.tpl`。行数不在本页重复登记；模块顺序与构建头部以 `build-chess.py` 为唯一事实来源。
+共 <!-- fact:js-module-count -->12<!-- /fact --> 个权威 JS 模块，另有 `index.html.tpl`。行数不在本页重复登记；模块顺序与构建头部以 `build-chess.py` 为唯一事实来源。
 
 | 模块 | 职责 |
 |---|---|
+| `position-notation.js` | round-188 新增：共享严格 FEN/X-FEN/Shredder-FEN 解析，主页面与统计页共用 |
+| `evaluation-report.js` | round-188 新增：White-POV 数值与 Player-POV 报告的共享阈值/符号模型 |
 | `ui.js` | 核心渲染、复盘模式、`ChessAudioEngine`（纯 Web Audio 合成，无音频文件）、评估条 |
 | `ai-bridge.js` | **引擎通信中枢**：桥接调用、评估显示、PGN 导出、FEN 消毒、主题检测 |
 | `game-logic.js` | 棋规、走法生成、i18n、易位判定、走子动画 |
@@ -56,7 +58,7 @@
 | `state-store.js` | 全局状态存储（类 Redux，**部分迁移**）：大部分对局状态仍在模块全局变量中，`ui.js` 直接持有 `gameState`；Store 尚未成为对局状态的权威来源 |
 | `eco-data.js` | ECO 开局分类数据 + IndexedDB 缓存 |
 
-拼接顺序固定：`game-logic → chess960 → pgn-standard → state-store → ai-bridge → tablebase → eco-data → ui-gameflow → ui-interactions → ui`。**改模块顺序要格外小心**，见 [架构](Architecture)。
+拼接顺序固定：`position-notation → evaluation-report → game-logic → chess960 → pgn-standard → state-store → ai-bridge → tablebase → eco-data → ui-gameflow → ui-interactions → ui`。**改模块顺序要格外小心**，见 [架构](Architecture)。
 
 ## 按需求查文件
 
@@ -65,7 +67,7 @@
 | 引擎走法质量、难度、思考时间 | `EngineConfigHelper.java` + `ai-bridge.js` |
 | 评估显示 / 评估条 | `ui.js`、`ai-bridge.js` |
 | 复盘模式 | `ui.js` |
-| 统计页 / 热力图 | `StatsActivity.java`、`src/main/assets/stats.html` |
+| 统计页 / 热力图 | `StatsActivity.java`、`src/main/assets/stats.html.tpl`（generate 到 `stats.html`） |
 | PGN 导入导出 | `pgn-standard.js`、`tablebase.js`、`PgnCacheManager.java` |
 | 棋规 / 和棋判定 | `game-logic.js` |
 | Chess960 | `chess960.js` |

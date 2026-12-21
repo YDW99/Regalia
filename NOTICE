@@ -106,10 +106,22 @@ GPL v3 (DroidFish-derived or Stockfish):
       PGN encoding/decoding patterns derived from DroidFish PGN parsing
       (Copyright (C) Peter Österlund). Implements the 1994 PGN spec plus
       NAG / [%emt] / [%csl] / [%cal] / TimeControl extensions.
+  - src/main/assets/chess.src/position-notation.js
+      Shared strict FEN / X-FEN / Shredder-FEN parser. Project-original code,
+      classified GPL v3 in v1.2.4 round-188 because it is linked into the
+      GPL v3 Statistics page and replaces its private parser.
+  - src/main/assets/chess.src/evaluation-report.js
+      Shared White-POV / Player-POV evaluation-report helpers. Project-original
+      code, classified GPL v3 in v1.2.4 round-188 to match its Statistics-page
+      caller. No new third-party code or data is included.
+  - src/main/assets/stats.html.tpl
+      Source template for the generated Statistics page; GPL v3 to match the
+      DroidFish-derived parsing code in the generated stats.html.
   - src/main/assets/stats.html
       PGN parsing logic derived from DroidFish GameTree/PgnToken/
       PgnScanner. Statistics rendering and analysis are original code;
-      GPL v3 to match the derived parsing code.
+      GPL v3 to match the derived parsing code. Generated from stats.html.tpl
+      from v1.2.4 round-188 onward.
   - src/main/assets/chess.src/index.html.tpl
       CSS layout patterns and theme variable structure follow
       DroidFish-derived conventions; bundled with the GPL v3 JS modules,
@@ -294,3 +306,12 @@ other Java file changed classification, and no third-party component was
 added, removed or upgraded. `LICENSE&NOTICE.zip` is deliberately untouched
 (the maintainer-updated archive remains authoritative); root `NOTICE` is the
 current classification list.
+
+Round-188 note (2026-12-21): `position-notation.js`, `evaluation-report.js`
+and `stats.html.tpl` were added and are listed under GPL v3 in §1 above.
+`stats.html` is now generated from the template plus those two shared modules.
+The added modules are project-original code (no new third-party component,
+data set, dependency or network endpoint); the Java classification remains
+AGPL v3 = 7 files, GPL v3 = 14 files (21 total). `LICENSE&NOTICE.zip` is
+deliberately left untouched; root `NOTICE` is the current classification list,
+and the archive still records the owner-maintained prior snapshot.

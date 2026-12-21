@@ -1985,3 +1985,12 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - Bundle：`python3 build-chess.py` 两次重建逐字节一致：**34,311 LF / 2,108,123 B / SHA-256 f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c**；v11/v13 `source_archive.py`、v13 `source-gate.py` helper pin、9 处台账摘要头、wiki facts 与两本 Manual 当前摘要同步。
 - 文档：README/.github README、BUILDING、PRIVACY、PATCH-NOTES、worklog、LICENSES/各 README.license、verifier README/LIVE-MANIFEST、docs/wiki/Architecture+Known-Issues+Verification、Manual 中英文同步；手动手册冲突保留 round-186 布局/可访问性内容并叠加 round-187 更新日志。
 - 边界：未执行 Android Gradle/模拟器/真机、未构建 APK；未向 GitHub 写入（交付适配补丁包与 `upload.zip` 供用户决定上传）。
+
+
+## round-188 共享 Position Notation、可信构建与 unsigned release 验证（2026-12-21，基线 upload@23a1742）
+
+- 交付范围：F-01 Tablebase WDL 视角、F-02/F-14 共享严格 Position Notation、F-13 FEN 推导 Chess960、F-04 stats 变例线性化、F-03 StatsActivity 非 Fullscreen 主题、F-17 publish-wiki 凭据隔离、F-05 受信构建器；主页面/统计页共享 Evaluation Report 与统计页玩家评估摘要。
+- 新增 `position-notation.js`、`evaluation-report.js`、`stats.html.tpl`；`stats.html` 改为构建产出。新增 round188 五个测试与真实 Lichess fixture，接入 `round114-run-all.py`（27 scripts / 1299 assertions）和 `LIVE-MANIFEST.md`。
+- Bundle：**34,481 LF / 2,112,746 B / SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`**；stats 7,663 LF / 416,762 B。`build-chess.py` 两次重建逐字节一致。
+- 文档/手册：README 与 .github README 目录树、BUILDING、PRIVACY、NOTICE、LICENSES/各 README.license、wiki facts、PATCH-NOTES/worklog 同步；中英文说明书用真实 Playwright/Chromium 重渲染统计页示意图、新增玩家评估图与 round188 新→旧日志。
+- 构建/发布：本地生成 unsigned release 验证包（assets/chess.html 与最终 bundle 一致），验证 Java/资源/R8/打包；宿主安全策略阻止读取用户上传的 `.keystore`，未产出 v1/v2/v3 签名 release APK。未改 key、未 push；真机/模拟器与远端 CI 结果不在本记录中冒充已验证。

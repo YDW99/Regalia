@@ -735,6 +735,9 @@ const _i18n={
 'paste_pgn_opt':{zh:'粘贴PGN（对局记录）',en:'Paste PGN (game record)'},
 'select_pgn_file':{zh:'选择PGN文件',en:'Select PGN File'},
 'pgn_imported':{zh:'PGN导入成功',en:'PGN imported'},
+// v1.2.4 round-188 (F-13): a Chess960 position was inferred from its FEN
+// because the PGN omitted [Variant "Chess960"].
+'chess960_from_fen_notice':{zh:'检测到 Chess960 局面，已自动切换为 Chess960 模式',en:'Chess960 position detected — switched to Chess960 mode'},
 'pgn_invalid':{zh:'PGN格式无效',en:'Invalid PGN format'},
 // v1.0.8 PHASE 34: loading indicator for async PGN import
 'importing_pgn':{zh:'⏳ 正在导入PGN…',en:'⏳ Importing PGN…'},
@@ -3488,15 +3491,9 @@ function _bishopParityIsUniform(bishopParity){
 //   Both call sites use _POV_LABEL_KEYS.player[evalBucket(ev)] or
 //   _POV_LABEL_KEYS.white[evalBucket(ev)] to look up their respective i18n keys.
 function evalBucket(ev){
-  if(ev>600)return 4;
-  if(ev>350)return 3;
-  if(ev>150)return 2;
-  if(ev>50)return 1;
-  if(ev>-50)return 0;
-  if(ev>-150)return -1;
-  if(ev>-350)return -2;
-  if(ev>-600)return -3;
-  return -4;
+  // v1.2.4 round-188: thresholds live in the shared evaluation-report module
+  // so the main page and Statistics page cannot drift apart.
+  return evalBucketForCp(ev);
 }
 // Player-POV i18n keys (used by ui.js posDesc).
 const _POV_LABEL_KEYS_PLAYER={
@@ -4763,7 +4760,7 @@ return result;
 let _ecoComposing=false;let _ecoSearchFocused=false;let _ecoBlurTimer=0;let ecoSearchTimer=0;let ecoDisplayList=[];let ecoShowCount=30;function setEcoQuery(v){window.ecoSearchQuery=v;ecoShowCount=30;if(ecoSearchTimer){clearTimeout(ecoSearchTimer);}if(_ecoComposing){ecoSearchTimer=setTimeout(_ecoUpdateResults,300)}else{ecoSearchTimer=setTimeout(_ecoUpdateResults,80)}}function _ecoUpdateResults(){_ensureEcoParsed();if(!showNewGameDialog){return;}const listEl=document.querySelector('.op-list');if(!listEl){return;}const el=document.getElementById('ecoSearch');if(el){window.ecoSearchQuery=el.value;}const q=(window.ecoSearchQuery||'').trim().toUpperCase();let results=q?searchEco(q,window.ecoFamilyFilter):ECO_OPENINGS;const ff=window.ecoFamilyFilter;if(ff){results=results.filter(o=>o.family===ff);}ecoDisplayList=results.slice(0,ecoShowCount);let oh='<button class="op-btn'+(!dlgOpeningId?' act':'')+'" onclick="dlgOpeningId=null;window.ecoSearchQuery=\'\';window.ecoFamilyFilter=\'\';ecoShowCount=30;_ecoUpdateResults()"><div class="on">'+T('free_opening')+'</div><div class="os">'+T('from_start')+'</div></button>';for(const o of ecoDisplayList){const isOpen=o.moves&&o.moves.length>=4;oh+=`<button class="op-btn${dlgOpeningId===o.id+'|'+o.name?' act':''}" onclick="dlgOpeningId='${_escJs(o.id)}|${_escJs(o.name)}';ecoShowCount=30;_ecoUpdateResults()"><div class="on">${_esc(o.id)} ${_esc(o.name)}</div>${isOpen?'<div class="os">'+_esc(o.family)+'</div>':''}</button>`}listEl.innerHTML=oh;_ecoRestoreFocus()}function _ecoRestoreFocus(){if(!_ecoSearchFocused||_ecoBlurTimer){return;}const ae=document.activeElement;if(ae&&(ae.tagName==='BUTTON'||ae.tagName==='SELECT'||ae.tagName==='OPTION')){return;}const el=document.getElementById('ecoSearch');if(el&&document.activeElement!==el){el.focus();try{const len=el.value.length;el.setSelectionRange(len,len)}catch(e){/* v1.2.1 round-16: setSelectionRange may fail on hidden/disabled inputs — non-critical, user can still type. */console.warn('[ECO] setSelectionRange failed:',e?.message?e.message:e);}}}function _ecoDoSearch(){if(ecoSearchTimer){clearTimeout(ecoSearchTimer);}const el=document.getElementById('ecoSearch');if(el){window.ecoSearchQuery=el.value;_ecoComposing=false;if(_ecoBlurTimer){clearTimeout(_ecoBlurTimer);_ecoBlurTimer=0}}_ecoSearchFocused=true;_ecoUpdateResults()}
 
 
-function posEmoji(ev){if(ev>600){return'🏆';}if(ev>350){return'😄';}if(ev>150){return'😊';}if(ev>50){return'🙂';}if(ev>-50){return'😐';}if(ev>-150){return'😟';}if(ev>-350){return'😰';}if(ev>-600){return'😱';}return'💀'}
+function posEmoji(ev){return evalPlayerEmoji(evalBucketForCp(ev));}
 
 // v1.0.2 FIX: Black-to-move opening move record fix.
 //

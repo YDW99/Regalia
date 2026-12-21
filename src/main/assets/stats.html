@@ -250,6 +250,300 @@ html[data-theme="light"][data-a11y-contrast="off"]{--muted:#6a6a76;--comment:#2c
   <main id="main" tabindex="-1"><div class="loading">加载中...</div></main>
 </div>
 <script>
+// ===================== MODULE: position-notation =====================
+// Shared strict FEN / X-FEN / Shredder-FEN position notation.
+//
+// This module is the single implementation used by the main page and the
+// Statistics page. Callers supply their own inCheck(board, color, king)
+// adapter; the parser fails closed when that adapter is missing so the two
+// pages can never drift into different legality rules again.
+//
+// Copyright (C) 2026 Regalia
+//
+// AI-GEN: AI assisted
+// This code was AI-assisted and has been reviewed for GPL v3 compliance.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+/**
+ * Parse X-FEN / Shredder-FEN castling rights into the app's internal shape.
+ *
+ * K/Q/k/q select the outermost rook on the requested side of the king.
+ * An explicit file letter selects that exact rook, including an inner rook.
+ * A right is never migrated to the other side when the requested side has no
+ * rook (round-188 F-02).
+ */
+function positionNotationParseCastling(str, board) {
+  const cr = {
+    whiteKingside: false, whiteQueenside: false,
+    blackKingside: false, blackQueenside: false,
+    whiteKingsideRookFile: null, whiteQueensideRookFile: null,
+    blackKingsideRookFile: null, blackQueensideRookFile: null
+  };
+  if (!str || str === '-') return cr;
+  if (!board || !board[7] || !board[0]) return cr;
+  let wKing = -1, bKing = -1;
+  for (let c = 0; c < 8; c++) {
+    if (board[7][c] && board[7][c].type === 'king' && board[7][c].color === 'white') wKing = c;
+    if (board[0][c] && board[0][c].type === 'king' && board[0][c].color === 'black') bKing = c;
+  }
+  function _hasRookOn(color, file) {
+    const row = color === 'white' ? 7 : 0;
+    const p = board[row] && board[row][file];
+    return !!(p && p.type === 'rook' && p.color === color);
+  }
+  function _outermostRookFile(color, kingside) {
+    const row = color === 'white' ? 7 : 0;
+    const king = color === 'white' ? wKing : bKing;
+    if (king < 0) return -1;
+    let found = -1;
+    for (let c = 0; c < 8; c++) {
+      const p = board[row] && board[row][c];
+      if (!p || p.type !== 'rook' || p.color !== color) continue;
+      if (kingside ? c > king : c < king) {
+        if (kingside) {
+          if (found < 0 || c > found) found = c;
+        } else if (found < 0 || c < found) {
+          found = c;
+        }
+      }
+    }
+    return found;
+  }
+  function _setRight(isWhite, file, outermost) {
+    if (file < 0) return;
+    if (!outermost && !_hasRookOn(isWhite ? 'white' : 'black', file)) return;
+    if (isWhite) {
+      if (wKing < 0 || file === wKing) return;
+      if (file > wKing) { cr.whiteKingside = true; cr.whiteKingsideRookFile = file; }
+      else { cr.whiteQueenside = true; cr.whiteQueensideRookFile = file; }
+    } else {
+      if (bKing < 0 || file === bKing) return;
+      if (file > bKing) { cr.blackKingside = true; cr.blackKingsideRookFile = file; }
+      else { cr.blackQueenside = true; cr.blackQueensideRookFile = file; }
+    }
+  }
+  for (const ch of str) {
+    if (ch === 'K') _setRight(true, _outermostRookFile('white', true), true);
+    else if (ch === 'Q') _setRight(true, _outermostRookFile('white', false), true);
+    else if (ch === 'k') _setRight(false, _outermostRookFile('black', true), true);
+    else if (ch === 'q') _setRight(false, _outermostRookFile('black', false), true);
+    else if (ch >= 'A' && ch <= 'H') _setRight(true, ch.charCodeAt(0) - 65, false);
+    else if (ch >= 'a' && ch <= 'h') _setRight(false, ch.charCodeAt(0) - 97, false);
+    // Unknown / '-' characters are ignored here; strict FEN validation rejects
+    // any illegal castling-field character before this helper is called.
+  }
+  return cr;
+}
+
+/**
+ * Parse a strict FEN into the base state shared by both pages.
+ *
+ * @param {string} fen
+ * @param {{inCheck: Function}} opts mandatory legality adapter
+ * @returns {Object|null}
+ */
+function positionNotationParseFEN(fen, opts) {
+  if (!opts || typeof opts.inCheck !== 'function') return null;
+  if (!fen || typeof fen !== 'string') return null;
+  if (fen.length > 200) return null;
+  const parts = fen.trim().split(/\s+/);
+  if (parts.length < 2 || parts.length > 6) return null;
+  const rows = parts[0].split('/');
+  if (rows.length !== 8) return null;
+  const board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  let wk = null, bk = null;
+  for (let r = 0; r < 8; r++) {
+    const row = rows[r];
+    if (!row) return null;
+    let c = 0;
+    let previousWasDigit = false;
+    for (let i = 0; i < row.length; i++) {
+      const ch = row[i];
+      if (ch >= '1' && ch <= '8') {
+        if (previousWasDigit) return null;
+        previousWasDigit = true;
+        c += ch.charCodeAt(0) - 48;
+        if (c > 8) return null;
+        continue;
+      }
+      previousWasDigit = false;
+      const lower = ch.toLowerCase();
+      const type = lower === 'p' ? 'pawn' : lower === 'n' ? 'knight' :
+        lower === 'b' ? 'bishop' : lower === 'r' ? 'rook' :
+        lower === 'q' ? 'queen' : lower === 'k' ? 'king' : null;
+      if (!type || c >= 8) return null;
+      if (type === 'pawn' && (r === 0 || r === 7)) return null;
+      const color = ch === ch.toUpperCase() ? 'white' : 'black';
+      board[r][c] = { type, color };
+      if (type === 'king') {
+        if (color === 'white') {
+          if (wk) return null;
+          wk = { row: r, col: c };
+        } else {
+          if (bk) return null;
+          bk = { row: r, col: c };
+        }
+      }
+      c++;
+    }
+    if (c !== 8) return null;
+  }
+  if (!wk || !bk) return null;
+  if (parts[1] !== 'w' && parts[1] !== 'b') return null;
+  const currentTurn = parts[1] === 'b' ? 'black' : 'white';
+  const crStr = parts[2] || '-';
+  if (crStr !== '-' && !/^[KQkqA-Ha-h]+$/.test(crStr)) return null;
+  const castlingRights = positionNotationParseCastling(crStr, board);
+  let enPassantTarget = null;
+  const epStr = parts[3] || '-';
+  if (epStr !== '-') {
+    if (!/^[a-h][1-8]$/.test(epStr)) return null;
+    const ec = epStr.charCodeAt(0) - 97;
+    const er = 8 - Number.parseInt(epStr[1], 10);
+    const validRow = (currentTurn === 'white' && er === 2) || (currentTurn === 'black' && er === 5);
+    if (!validRow || !board[er]) return null;
+    if (board[er][ec]) return null;
+    const pd = currentTurn === 'white' ? 1 : -1;
+    const dmr = er + pd;
+    const origin = er - pd;
+    const dm = (board[dmr] && board[dmr][ec]) ? board[dmr][ec] : null;
+    const expectedColor = currentTurn === 'white' ? 'black' : 'white';
+    if (!dm || dm.type !== 'pawn' || dm.color !== expectedColor) return null;
+    if (origin < 0 || origin > 7 || board[origin][ec]) return null;
+    let hasCapturer = false;
+    for (const dc of [-1, 1]) {
+      const cc = ec + dc;
+      if (dmr >= 0 && dmr < 8 && cc >= 0 && cc < 8 &&
+          board[dmr][cc] && board[dmr][cc].type === 'pawn' &&
+          board[dmr][cc].color === currentTurn) {
+        hasCapturer = true;
+        break;
+      }
+    }
+    // An ep field that is structurally impossible is rejected. A structurally
+    // valid target with no adjacent capturer is accepted as a legal FEN but
+    // carries no capture right (matching the main page's historical behavior).
+    if (hasCapturer) enPassantTarget = { row: er, col: ec };
+  }
+  let halfMoveClock = 0, fullMoveNumber = 1;
+  if (parts[4] !== undefined) {
+    if (!/^\d+$/.test(parts[4])) return null;
+    halfMoveClock = Number.parseInt(parts[4], 10);
+    if (!Number.isFinite(halfMoveClock)) return null;
+  }
+  if (parts[5] !== undefined) {
+    if (!/^\d+$/.test(parts[5])) return null;
+    fullMoveNumber = Number.parseInt(parts[5], 10);
+    if (!Number.isFinite(fullMoveNumber) || fullMoveNumber < 1) return null;
+  }
+  const nonMover = currentTurn === 'white' ? 'black' : 'white';
+  const nonMoverKing = nonMover === 'white' ? wk : bk;
+  if (nonMoverKing && opts.inCheck(board, nonMover, nonMoverKing)) return null;
+  return {
+    board, currentTurn, castlingRights, enPassantTarget,
+    halfMoveClock, fullMoveNumber, wk, bk
+  };
+}
+
+
+// ===================== MODULE: evaluation-report =====================
+// Shared White-POV numeric / Player-POV report contract.
+//
+// Scores and trend data stay White-POV in the data layer. Only the human
+// report (emoji, advantage wording and colour) is flipped for a Black player.
+// Both the main page and the Statistics page call these helpers so the two
+// pages cannot drift into different thresholds or sign rules (round-188).
+//
+// Copyright (C) 2026 Regalia
+//
+// AI-GEN: AI assisted
+// This code was AI-assisted and has been reviewed for GPL v3 compliance.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+function evalPlayerSign(playerColor) {
+  return playerColor === 'black' ? -1 : 1;
+}
+
+function evalBucketForCp(ev) {
+  if (ev > 600) return 4;
+  if (ev > 350) return 3;
+  if (ev > 150) return 2;
+  if (ev > 50) return 1;
+  if (ev > -50) return 0;
+  if (ev > -150) return -1;
+  if (ev > -350) return -2;
+  if (ev > -600) return -3;
+  return -4;
+}
+
+function evalPlayerValue(whiteValue, playerColor) {
+  if (!Number.isFinite(whiteValue)) return null;
+  return evalPlayerSign(playerColor) * whiteValue;
+}
+
+function evalPlayerBucket(whiteValue, playerColor) {
+  const playerValue = evalPlayerValue(whiteValue, playerColor);
+  return playerValue === null ? null : evalBucketForCp(playerValue);
+}
+
+function evalPlayerEmoji(bucket) {
+  if (bucket === 4) return '🏆';
+  if (bucket === 3) return '😄';
+  if (bucket === 2) return '😊';
+  if (bucket === 1) return '🙂';
+  if (bucket === 0) return '😐';
+  if (bucket === -1) return '😟';
+  if (bucket === -2) return '😰';
+  if (bucket === -3) return '😱';
+  return '💀';
+}
+
+function evalPlayerDescKey(bucket) {
+  const keys = {
+    4: 'you_winning', 3: 'huge_adv', 2: 'advantage', 1: 'slight_adv',
+    0: 'equal_pos', '-1': 'slight_dis', '-2': 'disadvantage',
+    '-3': 'huge_dis', '-4': 'you_losing'
+  };
+  return keys[bucket] || 'equal_pos';
+}
+
+function evalPlayerReport(whiteValue, playerColor) {
+  const playerEvalCp = evalPlayerValue(whiteValue, playerColor);
+  if (playerEvalCp === null) return null;
+  const bucket = evalBucketForCp(playerEvalCp);
+  return {
+    playerEvalCp,
+    bucket,
+    emoji: evalPlayerEmoji(bucket),
+    descKey: evalPlayerDescKey(bucket)
+  };
+}
+
+
 // PGN parsing logic derived from DroidFish GameTree/PgnToken/PgnScanner (GPL v3)
 // Copyright (C) Peter Österlund. Modifications Copyright (C) 2026 Regalia.
 // Licensed under GPL v3.
@@ -573,6 +867,22 @@ const _i18n={
   'position_stats':{zh:'局面统计',en:'Position Statistics'},
   'move_quality':{zh:'走法质量',en:'Move Quality'},
   'eval_trend':{zh:'评估趋势',en:'Eval Trend'},
+  // v1.2.4 round-188: player-perspective evaluation summary. Numeric scores
+  // stay White-POV; these labels/emoji describe the player's own situation.
+  'player_eval':{zh:'玩家评估','en':'Player Evaluation'},
+  'white_eval':{zh:'白方视角','en':'White Perspective'},
+  'you_winning':{zh:'你必胜',en:'You are winning'},
+  'huge_adv':{zh:'你大优',en:'Huge Advantage'},
+  'advantage':{zh:'你占优',en:'Advantage'},
+  'slight_adv':{zh:'你微优',en:'Slight Advantage'},
+  'equal_pos':{zh:'均势',en:'Equal'},
+  'slight_dis':{zh:'你微劣',en:'Slight Disadvantage'},
+  'disadvantage':{zh:'你劣势',en:'Disadvantage'},
+  'huge_dis':{zh:'你大劣',en:'Huge Disadvantage'},
+  'you_losing':{zh:'你必败',en:'You are losing'},
+  'winning':{zh:'获胜',en:'Winning'},
+  'losing':{zh:'失利',en:'Losing'},
+  'draw_game':{zh:'和棋',en:'Draw'},
   'material_balance':{zh:'子力平衡',en:'Material Balance'},
   'total_moves':{zh:'总步数',en:'Total Moves'},
   'white_accuracy':{zh:'白方准确率',en:'White Accuracy'},
@@ -1709,147 +2019,14 @@ function parseFromMoveRecords(records,startFEN,headers,comments,isBlackToMoveSta
 
 // Convert FEN to state (simplified)
 function fenToState(fen){
-  if(!fen)return null;
-  try{
-    const parts=fen.trim().split(/\s+/);
-    if(parts.length<4)return null;
-    const board=[];
-    const rows=parts[0].split('/');
-    if(rows.length!==8)return null;
-    for(let r=0;r<8;r++){
-      board[r]=[];
-      let c=0;
-      for(const ch of rows[r]){
-        if(/\d/.test(ch)){c+=Number.parseInt(ch);continue;}
-        const pieceMap={'P':'pawn','N':'knight','B':'bishop','R':'rook','Q':'queen','K':'king'};
-        const upper=ch.toUpperCase();
-        if(!pieceMap[upper])return null;
-        board[r][c]={type:pieceMap[upper],color:ch===upper?'white':'black'};
-        c++;
-      }
-      while(c<8){board[r][c]=null;c++;}
-    }
-    const currentTurn=parts[1]==='w'?'white':'black';
-    // v1.1.0 Phase 54 rev22: Support Shredder-FEN castling notation (file
-    //   letters like AHah) in addition to standard KQkq. In Shredder-FEN,
-    //   uppercase letters = White rook files for castling, lowercase = Black.
-    //   Map them to the standard whiteKingside/whiteQueenside/etc. flags
-    //   by checking which side of the king each file is on.
-    // round-100 (T-34): the block below mirrors the main app's
-    //   chess.src/chess960.js:parseShredderCastling(), so the stats page and
-    //   the main app derive the same castling state from the same FEN:
-    //     * the four *RookFile fields record the EXACT rook file designated
-    //       by the castling field (the main app's round-20 fix) — they are
-    //       what _statsToShredderCastling() re-emits;
-    //     * K/Q/k/q select the OUTERMOST rook on the h-side/a-side of the
-    //       king. X-FEN "KQkq" is valid even when those rooks are not on
-    //       h/a (every Chess960 starting position);
-    //     * a right whose designated file has no same-colour rook is DROPPED
-    //       instead of producing an inconsistent state;
-    //     * a file equal to the king's file is illegal and is dropped.
-    // v1.2.4 round-152 (R22): restored strict X-FEN to stay consistent with
-    //   chess960.js. The old _outerRook() made stats.html interpret K/Q more
-    //   loosely than the main app, causing divergent castling rights.
-    // v1.2.4 round-187: both pages now follow the X-FEN definition correctly
-    //   (outermost rook, not a literal h/a file), so the same KQkq Chess960
-    //   FEN no longer loses castling rights on one page only.
-    const castlingRights={whiteKingside:false,whiteQueenside:false,blackKingside:false,blackQueenside:false,
-      whiteKingsideRookFile:null,whiteQueensideRookFile:null,blackKingsideRookFile:null,blackQueensideRookFile:null};
-    const crStr=parts[2]||'-';
-    if(crStr!== '-'){
-      // Find king positions for Shredder mapping
-      let wkc=-1,bkc=-1;
-      for(let c=0;c<8;c++){
-        if(board[7][c]&&board[7][c].type==='king'&&board[7][c].color==='white')wkc=c;
-        if(board[0][c]&&board[0][c].type==='king'&&board[0][c].color==='black')bkc=c;
-      }
-      const _hasRookOn=(color,file)=>{
-        const row=color==='white'?7:0;
-        const p=board[row]&&board[row][file];
-        return !!(p&&p.type==='rook'&&p.color===color);
-      };
-      // X-FEN K/Q/k/q: the outermost rook on the home rank ("K" = rightmost,
-      // "Q" = leftmost); the side-of-king check below still decides whether
-      // that rook actually carries the requested right.
-      const _outermostRookFile=(color,rightmost)=>{
-        const row=color==='white'?7:0;
-        let found=-1;
-        for(let c=0;c<8;c++){
-          const p=board[row]&&board[row][c];
-          if(p&&p.type==='rook'&&p.color===color){
-            if(rightmost)found=c;
-            else if(found<0)found=c;
-          }
-        }
-        return found;
-      };
-      for(const ch of crStr){
-        let file=-1,isWhite=false,outermost=false;
-        if(ch==='K'){file=_outermostRookFile('white',true);isWhite=true;outermost=true;}
-        else if(ch==='Q'){file=_outermostRookFile('white',false);isWhite=true;outermost=true;}
-        else if(ch==='k'){file=_outermostRookFile('black',true);outermost=true;}
-        else if(ch==='q'){file=_outermostRookFile('black',false);outermost=true;}
-        else if(ch>='A'&&ch<='H'){file=ch.charCodeAt(0)-65;isWhite=true;}
-        else if(ch>='a'&&ch<='h'){file=ch.charCodeAt(0)-97;}
-        else continue; // ignore unknown chars (e.g. '-')
-        // Defensive: drop the right if no same-color rook on the indicated file.
-        if(file<0)continue;
-        if(!outermost&&!_hasRookOn(isWhite?'white':'black',file))continue;
-        if(isWhite){
-          if(wkc<0)continue;
-          if(file>wkc){castlingRights.whiteKingside=true;castlingRights.whiteKingsideRookFile=file;}
-          else if(file<wkc){castlingRights.whiteQueenside=true;castlingRights.whiteQueensideRookFile=file;}
-        }else{
-          if(bkc<0)continue;
-          if(file>bkc){castlingRights.blackKingside=true;castlingRights.blackKingsideRookFile=file;}
-          else if(file<bkc){castlingRights.blackQueenside=true;castlingRights.blackQueensideRookFile=file;}
-        }
-      }
-    }
-    let wk=null,bk=null;
-    for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-      const p=board[r][c];
-      if(p&&p.type==='king'){if(p.color==='white')wk={row:r,col:c};else bk={row:r,col:c};}
-    }
-    // v1.2.3 round-48 (BUG-15): parse the en passant target (parts[3]) and the
-    //   halfmove clock (parts[4]) instead of hardcoding null/0. Ep handling
-    //   mirrors the main app's tablebase.js fenToState: the ep square must be
-    //   on rank 6 (row 2) when White is to move / rank 3 (row 5) when Black is
-    //   to move, and a side-to-move pawn must actually be able to capture.
-    //   Malformed ep/halfmove fields are tolerated (fall back to null/0 — the
-    //   whole FEN is NOT rejected; this parser is a lenient display parser and
-    //   is already wrapped in try/catch).
-    let enPassantTarget=null;
-    const epStr=parts[3];
-    if(epStr&&epStr!=='-'&&epStr.length===2){
-      const ec=epStr.charCodeAt(0)-97;
-      const er=8-Number.parseInt(epStr[1],10);
-      if(ec>=0&&ec<8&&er>=0&&er<8){
-        const validRow=(currentTurn==='white'&&er===2)||(currentTurn==='black'&&er===5);
-        if(validRow){
-          const pd=currentTurn==='white'?1:-1;
-          let _epHasCap=false;
-          for(const dc of[-1,1]){
-            const cr2=er+pd,cc2=ec+dc;
-            if(cr2>=0&&cr2<8&&cc2>=0&&cc2<8&&board[cr2][cc2]&&board[cr2][cc2].type==='pawn'&&board[cr2][cc2].color===currentTurn){_epHasCap=true;break;}
-          }
-          // v1.2.3 round-54 (PR56 CR#5): also require the pawn that was just
-          //   double-pushed — board[er+pd][ec] must hold an OPPOSING pawn —
-          //   otherwise an invalid FEN could set enPassantTarget and a later
-          //   exd6-style move would fabricate an en-passant capture on an
-          //   empty square (illegal board state).
-          const _epVictim=board[er+pd][ec];
-          if(_epHasCap&&_epVictim&&_epVictim.type==='pawn'&&_epVictim.color!==currentTurn){
-            enPassantTarget={row:er,col:ec};
-          }
-        }
-      }
-    }
-    const halfMoveClock=(parts[4]!=null&&/^\d+$/.test(parts[4]))?Number.parseInt(parts[4],10):0;
-    return {board,currentTurn,castlingRights,enPassantTarget,halfMoveClock,fullMoveNumber:Number.parseInt(parts[5])||1,wk,bk};
-  }catch(e){return null;}
+  // v1.2.4 round-188 (F-02/F-14): the Statistics page no longer owns a
+  // second FEN/X-FEN parser. The shared Position Notation module performs
+  // the same strict board/king/pawn/clock/EP validation as the main page;
+  // this page supplies only its lightweight attack check adapter.
+  return positionNotationParseFEN(fen,{inCheck:function(board,color,king){
+    return _sqAttacked(board,king.row,king.col,OPP_COLOR[color]);
+  }});
 }
-
 // Apply SAN move (simplified — uses constraint matching)
 function applySANMove(state,san,origSuffix){
   if(!state||!san)return null;
@@ -3408,6 +3585,45 @@ function calcAccuracy(avgCPL){
 // never deleted. renderMoveNotation was a no-op stub ("return result" with no
 // transformation). Verified: no caller exists in the codebase.
 
+// v1.2.4 round-188: player-perspective summary for the current/selected
+// position. The numeric label stays White-POV; emoji and wording describe the
+// side named in _payload.playerColor. The shared evaluation-report module owns
+// the sign flip and bucket thresholds (also used by the main page).
+function _statsPlayerEvaluationHtml(parsed,evalData){
+  if(!Array.isArray(evalData)||evalData.length===0)return '';
+  let e=null;
+  for(let i=evalData.length-1;i>=0;i--){if(evalData[i]){e=evalData[i];break;}}
+  if(!e)return '';
+  const playerColor=(_payload&&_payload.playerColor)==='black'?'black':'white';
+  let emoji='🔬',desc='',whiteLabel='—';
+  if(e.kind==='terminal'){
+    if(e.result==='1/2-1/2'){emoji='🤝';desc=T('draw_game');whiteLabel='½–½';}
+    else if(e.result==='1-0'||e.result==='0-1'){
+      const playerWins=(playerColor==='white')===(e.result==='1-0');
+      emoji=playerWins?'🏆':'💀';
+      desc=playerWins?T('winning'):T('losing');
+      whiteLabel=e.result;
+    }else{
+      return '';
+    }
+  }else{
+    const whiteValue=_statsEvalWhiteValue(e);
+    const report=evalPlayerReport(whiteValue,playerColor);
+    if(!report)return '';
+    emoji=report.emoji;
+    desc=T(report.descKey);
+    whiteLabel=_statsEvalLabel(e);
+  }
+  const a11y=T('player_eval')+': '+desc+'; '+T('white_eval')+': '+whiteLabel;
+  return '<div class="section" data-player-eval="1" role="status" aria-label="'+_escFEN(a11y)+'">'
+    +'<h2>'+T('player_eval')+'</h2>'
+    +'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'
+    +'<span style="font-size:1.45rem" aria-hidden="true">'+emoji+'</span>'
+    +'<span style="font-size:1.02rem;font-weight:600">'+_escFEN(desc)+'</span>'
+    +'<span style="color:var(--muted)">('+T('white_eval')+': '+_escFEN(whiteLabel)+')</span>'
+    +'</div></div>';
+}
+
 // Render statistics
 function renderStats(parsed,evalData){
   if(!parsed)return '';
@@ -3424,6 +3640,10 @@ function renderStats(parsed,evalData){
     h+='<tr><th>'+k+'</th><td>'+_escFEN(hdrs[k]||'?')+'</td></tr>';
   }
   h+='</table></div>';
+
+  // v1.2.4 round-188: show the selected position's report in the player's
+  // perspective while keeping the printed numeric score White-POV.
+  h+=_statsPlayerEvaluationHtml(parsed,evalData);
 
   // v1.2.4 round-108 (R-11): 显式提示未能解析的走法。_isKingSafe 是保守
   //   判定（只证充分性，不证必要性）—— 被钉住的对方子会被误判为攻击者，
@@ -5978,6 +6198,26 @@ function renderPGNText(parsed,evalData,comments){
           vi=vj;
           continue;
         }
+        // v1.2.4 round-188 (F-04): a failed number/SAN sticky match at the
+        //   start of a long digit run used to advance one character and retry
+        //   \d+ over the rest of the run, making the fallback O(N^2). Consume
+        //   the complete unknown run in one step; the escaped output is
+        //   byte-for-byte the same (the old loop emitted each character with
+        //   the same escaper).
+        if(variationText[vi]>='0'&&variationText[vi]<='9'){
+          let vj=vi+1;
+          while(vj<variationText.length&&variationText[vj]>='0'&&variationText[vj]<='9')vj++;
+          varRendered+=_escFEN(variationText.substring(vi,vj));
+          vi=vj;
+          continue;
+        }
+        if(variationText[vi]===' '||variationText[vi]==='\t'||variationText[vi]==='\n'||variationText[vi]==='\r'){
+          let vj=vi+1;
+          while(vj<variationText.length&&(variationText[vj]===' '||variationText[vj]==='\t'||variationText[vj]==='\n'||variationText[vj]==='\r'))vj++;
+          varRendered+=variationText.substring(vi,vj);
+          vi=vj;
+          continue;
+        }
         // v1.1.2 PHASE 71 (security): escape unrecognized variation-text characters
         // (same XSS hardening as the mainline pass-through above).
         varRendered+=_escFEN(variationText[vi]);
@@ -6094,8 +6334,21 @@ function renderPGNText(parsed,evalData,comments){
       //   allocating a SAN ordinal — 42 is shown as-is but must not shift the mapping.
       if(!/^\d+$/.test(movetext.substring(_rawStart,i)))_moveIdx++;
     }else{
-      result+=_escFEN(movetext[i]);
-      i++;
+      // v1.2.4 round-188 (F-04): same linear fallback as the variation loop.
+      if(movetext[i]>='0'&&movetext[i]<='9'){
+        let j=i+1;
+        while(j<movetext.length&&movetext[j]>='0'&&movetext[j]<='9')j++;
+        result+=_escFEN(movetext.substring(i,j));
+        i=j;
+      }else if(movetext[i]===' '||movetext[i]==='\t'||movetext[i]==='\n'||movetext[i]==='\r'){
+        let j=i+1;
+        while(j<movetext.length&&(movetext[j]===' '||movetext[j]==='\t'||movetext[j]==='\n'||movetext[j]==='\r'))j++;
+        result+=movetext.substring(i,j);
+        i=j;
+      }else{
+        result+=_escFEN(movetext[i]);
+        i++;
+      }
     }
   }
   h+=result;

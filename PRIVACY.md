@@ -1,6 +1,41 @@
-> **交付轮次**：本文件已同步至 **round-186**（2026-12-21），最近新增的披露条目为下方 round-186 与 round-180～185 汇总；2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
+> **交付轮次**：本文件已同步至 **round-188**（2026-12-21），最近新增的披露条目为下方 round-188、round-186 与 round-180～187 汇总；2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
 
 # Privacy Policy — Regalia
+
+## v1.2.4 round-188 (2026-12-21)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** All product changes remain local to the device; the only network path
+is still the optional Lichess tablebase lookup.
+
+- **Shared local position/evaluation modules.** The main page and the
+  Statistics page now use one local strict FEN/X-FEN parser and one local
+  evaluation-report model. These operate only on the FEN/PGN and evaluation
+  data already on the device; nothing is transmitted and no new preference is
+  stored.
+- **FEN-derived Chess960 identity.** A PGN without `[Variant "Chess960"]` is
+  checked locally against its `[FEN]` tag. If Shredder castling notation is
+  needed, the game is switched to Chess960 before replay and a local Toast is
+  shown. Export remains on-device; no file is uploaded.
+- **Statistics Activity theme.** `StatsActivity` now uses the same
+  non-Fullscreen `Theme.NoTitleBar` as `MainActivity`. This is a local layout
+  change only and does not read or transmit additional device information.
+- **Statistics summary.** The new Player Evaluation block uses the existing
+  `_payload.playerColor` and local evaluation cache. The numeric score stays
+  White-POV; emoji/wording follow the player's colour. No new data source is
+  collected.
+- **CI-only credential and trust changes.** `publish-wiki.yml` no longer keeps
+  a wiki token in `.git/config`, and the upload verifier takes `build-chess.py`
+  from a fixed trusted object. These changes affect the build/gate process, not
+  the installed app, and add no runtime permission or network access.
+- **Round-188 bundle pin.** `chess.html` SHA-256
+  `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597` /
+  2,112,746 bytes / 34,481 LF; `stats.html` is generated from
+  `stats.html.tpl` and the two shared modules. No Android device test was
+  claimed for this round; host-Java/Node contracts are recorded in the delivery
+  report. A local unsigned release validation package was built, but the host
+  safety policy blocked reading the uploaded `.keystore`; no signed release APK
+  was produced and no signing key was replaced or created.
 
 ## v1.2.4 round-186 (2026-12-21)
 

@@ -2652,3 +2652,19 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **Bundle / pin**：未改 `chess.src/`，`chess.html` 未重建，保持 **34,286 LF / 2,106,596 B / SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`**；v11/v13 `source_archive.py`/`source-gate.py`、版本号、Java、Android、Manual/LICENSES 均未改，历史 pin 保留。
 - **文档**：verifier README/LIVE-MANIFEST/README.license、README/.github README 目录树与台账、BUILDING、PATCH-NOTES、worklog、docs/wiki/Verification.md 与 docs/src 许可台账同步；任何历史轮次记录不改写。
 - **未做 / unverified**：未运行 Android Gradle/模拟器/真机、未构建 APK；v11/v13 `source-gate.py` 与 integration 仍缺固定基线 `f783179` 外部目录，本轮未独立复跑；未执行 git push（交付为 round-186b 直推补丁包 + `upload.zip`）。
+
+
+## v1.2.4 round-188（2026-12-21）— 共享 Position Notation、可信构建与 unsigned release 验证（bundle 重建）
+
+- **输入 / 基线**：`upload@23a1742f2d48e8beeb27cf36639f9277133588ab`（round-187 之后）。本轮按用户要求实施 round188：文件/声明核查、双语文档与说明书更新、新增 UI、补丁包与独立 `upload.zip`、release APK 与 v1/v2/v3 验签。
+- **F-01（WDL 视角）**：`_pickBestTablebaseMove` 以顶层 `category` 决定当前方 WDL 桶，`moves[].category` 仅作为走完后的下一方视角。胜势只选 child loss/blessed-loss（优先 loss），和棋只选 child draw，劣势在 child win/cursed-win 中延长抵抗（优先 cursed-win），DTZ 只做同类次级排序；未知/缺类别 fail-closed，回退引擎。修正 round181 D05 的错误 fixture，新增真实 Lichess draw/win 响应 fixture 与 12 条 round188 WDL 测试。
+- **F-02/F-14（共享 Position Notation）**：新增 `src/main/assets/chess.src/position-notation.js`；`chess960.js:parseShredderCastling()` 与主页面/统计页 `fenToState()` 共用。K/Q/k/q 只在王对应侧选最外侧车，缺失或错误侧不造权；严格校验 8x8、单王、兵不在底线、side/clock、EP 结构，接受合法 2 字段 FEN。统计页改为 `stats.html.tpl` 构建期注入共享模块生成的 `stats.html`，消除独立解析器漂移。
+- **F-13（Chess960 推导）**：无 `[Variant "Chess960"]` 但 `[FEN]` 需要 Shredder-FEN 的 PGN 在回放前启用 Chess960，导出写回 Variant/Shredder FEN；成功后显示双语「检测到 Chess960 局面」Toast（无返回层级）。
+- **F-04（stats 线性化）**：变例与主线未知数字串/空白回退一次消费整段，保留输出语义；新增 5KB/10KB/20KB 缩放测试与完整数字串断言。
+- **F-03（StatsActivity 主题）**：`AndroidManifest.xml` 将 StatsActivity 改为 `Theme.NoTitleBar`，与 MainActivity 一致；保留 Java 的 API<30 兼容与统一 insets。
+- **F-17（publish-wiki）**：拆为 verify（只读、checkout `persist-credentials:false`、校验并打包 wiki 页面 tar+SHA+count）与 publish（不 checkout、不运行仓库脚本、下载后复核 SHA/成员，`GIT_ASKPASS` 注入 token、不写 `.git/config`）；发布后清理工作目录。
+- **F-05（可信构建）**：`unzip-folder-optimized.yml` 从固定 `TRUSTED_SHA` 取 `build-chess.py`，通过 `REGALIA_TRUSTED_BUILD_SCRIPT` 提供给 `bundle-harness.js` 与 `build-concurrency.py`；候选源码经 `REGALIA_SOURCE_ROOT` 只读。JS harness 禁止动态代码生成；push 触发扩展至构建器/源码/verifier。
+- **评估双视角**：新增 `evaluation-report.js`；主页面 `evalBucket/posEmoji/posDesc` 与复盘视图共享阈值/符号规则；统计页新增双语「玩家评估」摘要，数值/将杀标签保持 White-POV，emoji/文字按 `_payload.playerColor`。
+- **文档/手册**：README/.github README 目录树、BUILDING、PRIVACY、NOTICE、LICENSES/各 README.license、wiki facts、PATCH-NOTES/worklog 同步；中英文 HTML 说明书更新统计页 7 幅示意图（真实 Playwright/Chromium DOM 重新渲染）、新增「玩家评估」示意图、更新 round188 更新日志（新→旧）与相关章节。
+- **Bundle / 测试**：`chess.html` 两次重建逐字节一致：**34,481 LF / 2,112,746 B / SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`**；`stats.html` 7,663 LF / 416,762 B。新增 round188 测试 5 个共 **63 条**，接入 `round114-run-all.py` 后 **27 scripts / 1299 assertions**；`round187` 16/16、`round186` 26/26、`round184` 42/42、`round182` 53/53 等保持通过；`source-checks` 28/28、`syntax-checks` 12 modules、wiki facts/ledger 复算通过。
+- 发布：本地已生成 unsigned release 验证包（82,190,132 B / SHA-256 `99cafe4c57d2a9703793838cf047e7a898498de005a6c03f41822b642d6142f5`；assets/chess.html = d303df24…，`libstockfish.so` = official sf_19；zipalign OK；apksigner 报告未签名），用于验证 Java/资源/R8/打包；但宿主安全策略阻止读取用户上传的 `.keystore` 文件，本次**未能生成 v1/v2/v3 签名 release APK**。未更换、未另造签名 key；签名与证书指纹仍须用户在可访问 keystore 的环境完成。

@@ -329,72 +329,12 @@ function toShredderCastling(cr,board){
  * @returns {Object} {whiteKingside, whiteQueenside, blackKingside, blackQueenside}
  */
 function parseShredderCastling(str,board){
-  // v1.2.3 round-20 (known-issue A-1): the four *RookFile fields record the
-  //   EXACT rook file designated by the FEN castling field. KQkq select the
-  //   outermost rook on the king's h-side/a-side; explicit file letters select
-  //   that rook even when it is an inner rook. They disambiguate the case of
-  //   two same-color rooks on the SAME side of the king, where the
-  //   closest-rook heuristic alone could pick the wrong rook.
-  const cr={whiteKingside:false,whiteQueenside:false,blackKingside:false,blackQueenside:false,
-    whiteKingsideRookFile:null,whiteQueensideRookFile:null,blackKingsideRookFile:null,blackQueensideRookFile:null};
-  if(!str||str==='-')return cr;
-  // v1.2.1 round-9: defensive null guard on board (matches toShredderCastling
-  // at line ~228 which already has the same guard). Without this, a null/undefined
-  // board would throw TypeError at line 307's board[7][c] access.
-  if(!board||!board[7]||!board[0])return cr;
-  // Locate kings (required to map a file letter -> kingside/queenside).
-  let wKing=-1,bKing=-1;
-  for(let c=0;c<8;c++){
-    if(board[7][c]&&board[7][c].type==='king'&&board[7][c].color==='white')wKing=c;
-    if(board[0][c]&&board[0][c].type==='king'&&board[0][c].color==='black')bKing=c;
-  }
-  // Helper: does `color` have a rook on `file` of its home rank?
-  function _hasRookOn(color,file){
-    const row=color==='white'?7:0;
-    const p=board[row]&&board[row][file];
-    return !!(p?.type==='rook'&&p.color===color);
-  }
-  // X-FEN K/Q/k/q: the outermost rook on the home rank ("K" = rightmost,
-  // "Q" = leftmost). The caller still requires it to be on the correct side
-  // of the king; an explicit file letter bypasses this selection.
-  function _outermostRookFile(color,rightmost){
-    const row=color==='white'?7:0;
-    let found=-1;
-    for(let c=0;c<8;c++){
-      const p=board[row]&&board[row][c];
-      if(p?.type==='rook'&&p.color===color){
-        if(rightmost)found=c;
-        else if(found<0)found=c;
-      }
-    }
-    return found;
-  }
-  for(const ch of str){
-    let file=-1,isWhite=false,outermost=false;
-    if(ch==='K'){file=_outermostRookFile('white',true);isWhite=true;outermost=true;}
-    else if(ch==='Q'){file=_outermostRookFile('white',false);isWhite=true;outermost=true;}
-    else if(ch==='k'){file=_outermostRookFile('black',true);isWhite=false;outermost=true;}
-    else if(ch==='q'){file=_outermostRookFile('black',false);isWhite=false;outermost=true;}
-    else if(ch>='A'&&ch<='H'){file=ch.charCodeAt(0)-65;isWhite=true;}
-    else if(ch>='a'&&ch<='h'){file=ch.charCodeAt(0)-97;isWhite=false;}
-    else continue; // ignore unknown chars (e.g. '-')
-    // Defensive: K/Q already selected an existing rook; an explicit file
-    // letter must still contain a same-color rook. A malformed FEN drops the
-    // right instead of producing an inconsistent state.
-    if(file<0)continue;
-    if(!outermost&&!_hasRookOn(isWhite?'white':'black',file))continue;
-    if(isWhite){
-      if(wKing<0)continue;
-      if(file>wKing){cr.whiteKingside=true;cr.whiteKingsideRookFile=file;}
-      else if(file<wKing){cr.whiteQueenside=true;cr.whiteQueensideRookFile=file;}
-      // file === wKing is illegal (rook on king's square) -- silently drop.
-    }else{
-      if(bKing<0)continue;
-      if(file>bKing){cr.blackKingside=true;cr.blackKingsideRookFile=file;}
-      else if(file<bKing){cr.blackQueenside=true;cr.blackQueensideRookFile=file;}
-    }
-  }
-  return cr;
+  // v1.2.4 round-188 (F-02): the shared Position Notation implementation is
+  // the single X-FEN parser for both pages. K/Q/k/q select the outermost rook
+  // on the requested side of the king; a missing rook on that side never
+  // creates a right for the other side. The returned shape (four flags and
+  // four *RookFile fields) is unchanged.
+  return positionNotationParseCastling(str, board);
 }
 
 // ===== III. Chess960 castling rule helpers =====

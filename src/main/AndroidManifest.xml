@@ -183,7 +183,7 @@
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustPan"
             android:hardwareAccelerated="true"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:theme="@android:style/Theme.NoTitleBar"
             android:windowLayoutInDisplayCutoutMode="shortEdges" />
 
     </application>

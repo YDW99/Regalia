@@ -43,8 +43,8 @@ Regalia 是**四个执行域共享同一份状态**的架构：WebView(JS) ⇄ J
 |---|---|
 | Java（`src/main/java/com/Regalia/*.java`） | <!-- fact:java-files -->21<!-- /fact --> 个文件 / **<!-- fact:java-lines -->22558<!-- /fact --> 行** |
 | 其中 `StockfishNative.java` | 引擎门面；逐文件行数易变，不在本页另钉一个未复算数字 |
-| JS 源（`src/main/assets/chess.src/*.js` + `index.html.tpl`） | <!-- fact:js-module-count -->10<!-- /fact --> 模块 + 模板；模块清单以 `build-chess.py` 为准 |
-| 生成物 `chess.html` | **<!-- fact:bundle-lines -->34311<!-- /fact --> 行 / <!-- fact:bundle-bytes -->2108123<!-- /fact --> 字节** |
+| JS 源（`src/main/assets/chess.src/*.js` + `index.html.tpl`） | <!-- fact:js-module-count -->12<!-- /fact --> 模块 + 模板；模块清单以 `build-chess.py` 为准 |
+| 生成物 `chess.html` | **<!-- fact:bundle-lines -->34481<!-- /fact --> 行 / <!-- fact:bundle-bytes -->2112746<!-- /fact --> 字节** |
 
 ## 桥接面是安全面
 
@@ -64,11 +64,12 @@ WebView 侧的加固是正确的：禁 `file://` 访问、禁 universal access�
 
 ## JS 模块与拼接顺序
 
-`chess.html` 由 `build-chess.py` 把 <!-- fact:js-module-count -->10<!-- /fact --> 个模块按**固定顺序**拼进 `index.html.tpl` 生成：
+`chess.html` 由 `build-chess.py` 把 <!-- fact:js-module-count -->12<!-- /fact --> 个模块按**固定顺序**拼进 `index.html.tpl` 生成：
 
 ```
-game-logic → chess960 → pgn-standard → state-store → ai-bridge
-→ tablebase → eco-data → ui-gameflow → ui-interactions → ui
+position-notation → evaluation-report → game-logic → chess960
+→ pgn-standard → state-store → ai-bridge → tablebase → eco-data
+→ ui-gameflow → ui-interactions → ui
 ```
 
 顺序不是随意的，至少两条依赖是硬的：
@@ -78,13 +79,15 @@ game-logic → chess960 → pgn-standard → state-store → ai-bridge
 
 ⚠️ 因此**不能**假设「模块都是纯函数声明、加载顺序无关」：`build-chess.py` 里的模块顺序是既定契约，不要为了拆分模块而调整它。
 
+**round-188 双生成物**：`position-notation.js` 是 FEN/X-FEN/Shredder-FEN 的单一实现，`evaluation-report.js` 是 White-POV 数值与 Player-POV 报告共享模型；`stats.html` 不再是手编辑文件，而是 `build-chess.py` 从 `stats.html.tpl` 注入这两个共享模块生成的产物。两页的 `fenToState()` 与评估阈值因此不能再各自漂移；改共享模块后必须同时重建 `chess.html` 与 `stats.html`，并保持两次重建逐字节一致。
+
 **`chess.html` 是生成物，不要手改。** 改 `chess.src/` 下的源文件，然后：
 
 ```bash
 python3 build-chess.py     # 两次运行必须逐字节一致
 ```
 
-当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → <!-- fact:bundle-sha256 -->f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c<!-- /fact -->。
+当前 HEAD 的 bundle 指纹：`sha256sum src/main/assets/chess.html` → <!-- fact:bundle-sha256 -->d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597<!-- /fact -->。
 
 > 历史文档里写过多个互相矛盾的"当前" bundle 指纹。round-110 已把 `BUILDING.md` 的措辞改为「round-N bundle」并注明**不代表下一轮已验证**。唯一可信的仍是 `verifier/v13/source_archive.py` 里钉住的值，因为它由构建流程校验。**永远以复算结果为准**。
 

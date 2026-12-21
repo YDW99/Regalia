@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（最近一次实际重建：round-187，2026-12-21）**：`chess.html` SHA-256 `f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c`
-> / 2108123 B / 34311 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（最近一次实际重建：round-188，2026-12-21）**：`chess.html` SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`
+> / 2112746 B / 34481 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行与 8 处许可/目录台账头（`LICENSES/README.md` 与 7 份 `README.license`）共用同一当前摘要 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -926,3 +926,11 @@ Round-179 security P1 + low-risk fixes; bundle rebuilt twice byte-identical
 - **Bundle / pin**：未改 `chess.src/`，`chess.html` 未重建，保持 **34,286 LF / 2,106,596 B / SHA-256 `24e290f7a2afeca739a77dc1c7c3e76a879a7dedb9f96d0c8b7a846f90e4fed7`**；v11/v13 `source_archive.py`、`source-gate.py`、许可台账头与 Manual/LICENSES 均不变。
 - **Docs**：本文件、`verifier/LIVE-MANIFEST.md`、`verifier/README.license`、README/.github README 目录树、BUILDING、PATCH-NOTES、worklog、docs/wiki/Verification.md 与 docs/src 许可台账同步。
 - **未做 / unverified**：未改 Java/UI/Android，未运行 Android Gradle/真机；v11/v13 `source-gate.py` 与 integration 仍缺固定基线 `f783179` 外部目录，本轮未独立复跑；未执行 git push（交付为直推 ZIP + `upload.zip`）。
+
+## round-188 (2026-12-21) — 共享 Position Notation、可信构建与 unsigned release 验证（bundle 重建）
+
+- **Bundle / pin**：`python3 build-chess.py` 两次重建逐字节一致，得到 **34,481 LF / 2,112,746 B / SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`**；`stats.html` 由 `stats.html.tpl` 加共享模块构建为 7,663 LF / 416,762 B。v11/v13 `source_archive.py` 的 `BUNDLE_SHA256` 与 v13 `source-gate.py` 的 helper pin 同步；两版 source-gate 的 `allowed_exact` 登记 `position-notation.js`、`evaluation-report.js`、`stats.html.tpl`；所有历史 pin 保留。
+- **修复 / 行为**：F-01 Tablebase 顶层 WDL 与子 move 视角分离（胜势选 child loss、和棋仅 child draw、劣势 child win/cursed win 延长，DTZ 次级）；F-02/F-14 新建共享 `position-notation.js`，`chess960.js` 与两页 `fenToState()` 共用，严格校验双王/底线兵/时钟/EP 并接受合法两字段 FEN；F-13 无 Variant 时从 FEN 推导 Chess960 并导出 Variant+Shredder FEN；F-04 stats 变例/主线未知数字串回退线性化；F-17 publish-wiki 拆分 verify/publish，checkout `persist-credentials: false`，token 经 `GIT_ASKPASS` 不落 `.git/config`；F-05 电池从固定 `TRUSTED_SHA` 取 `build-chess.py`，harness 关闭动态代码生成。
+- **测试**：新增 `round188-tablebase-wdl-test.js`（12，真实 Lichess fixture）、`round188-position-notation-test.js`（16，含统计页一致性）、`round188-evaluation-pov-test.js`（11，主/复盘/统计摘要）、`round188-stats-variation-linear-test.js`（4，含 5–20KB 缩放）、`round188-fix-contract-test.js`（20，Manifest/F-13/wiki/受信构建/双生成物）；接入 `round114-run-all.py`（**27 scripts / 1299 assertions**）与 `LIVE-MANIFEST.md`（live）。`round187` 16/16、`round186` 26/26、`round185` 38/38（文档同步后）、`round184` 42/42、`round182` 53/53、`round181` 64/64 等保持通过。
+- **Java / Android / 文档**：无 Java 业务源改动；`AndroidManifest.xml` 的 `StatsActivity` 改为 `Theme.NoTitleBar`；中英文说明书更新统计页示意图、新增玩家评估图、更新日志与行为说明；README/.github README、BUILDING、PRIVACY、PATCH-NOTES、worklog、wiki facts/ledger、LICENSES/目录台账同步。版本号保持 1.2.4 / 10204。
+- **发布**：本地生成 unsigned release 验证包（82,190,132 B / SHA-256 `99cafe4c57d2a9703793838cf047e7a898498de005a6c03f41822b642d6142f5`；资产与非调试构建已验证；zipalign OK；apksigner 报告未签名）；宿主安全策略阻止读取用户上传的 `.keystore`，未产出 v1/v2/v3 签名 APK。未修改签名 key、未 push。真机/模拟器与远端 CI 结果另列。

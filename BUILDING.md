@@ -3,6 +3,14 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-188（2026-12-21）— 共享 Position Notation、可信构建与 unsigned release 验证（bundle 重建）
+
+> 基线 `upload@23a1742f2d48e8beeb27cf36639f9277133588ab`。本轮修复 F-01 Tablebase WDL 顶层/子局面视角、F-02/F-14 共享严格 Position Notation（主页面与统计页同一实现）、F-13 无 Variant 时从 FEN 推导 Chess960、F-04 统计页变例线性化、F-17 wiki 凭据隔离与 F-05 受信构建器；`StatsActivity` 改用与 `MainActivity` 一致的非 Fullscreen 主题；主页面与统计页共用 Evaluation Report，统计页新增「玩家评估」摘要；README 目录树、`.github/README.md`、BUILDING、PRIVACY、许可台账、wiki facts 与中英文说明书同步。
+>
+> 构建方式：`build-chess.py` 现在同时从 `chess.src/*.js` 生成 `chess.html`，并从 `stats.html.tpl` 注入 `position-notation.js` / `evaluation-report.js` 生成 `stats.html`；连续两次构建逐字节一致。CI 的 `bundle-harness.js` / `build-concurrency.py` 通过 `REGALIA_TRUSTED_BUILD_SCRIPT` 使用固定受信对象中的构建器，并通过 `REGALIA_SOURCE_ROOT` 读取候选源码；JS harness 禁用动态代码生成。`publish-wiki.yml` 拆分为 verify（只读）与 publish（固定 shell，不在 `.git/config` 保存 token）。
+>
+> 本地已用临时构建副本生成 unsigned release 验证包（82,190,132 B / SHA-256 `99cafe4c57d2a9703793838cf047e7a898498de005a6c03f41822b642d6142f5`；`assets/chess.html` 与最终 bundle 一致；zipalign OK；`apksigner` 报告未签名），并核对 Java/资源/R8/打包；但宿主安全策略阻止读取用户提供的 `apk key.zip` 内的 `.keystore`，因此**未产出 v1/v2/v3 签名 release APK**，签名材料未入库、未另造 key。版本号保持 `1.2.4` / `10204`。
+
 ## v1.2.4 round-187（2026-12-21）— Chess960 X-FEN 易位权导入修复（bundle 重建，适配远端 f128785）
 
 > 将 round-187 修复重新基于 `upload@f128785`（含 round-186/186b）适配合并：仅将 X-FEN `K/Q/k/q` 最外侧车语义合入 `chess960.js`、`tablebase.js`（注释）与 `stats.html` 独立解析器，并保留 round-186/186b 的 `◒`、`WebViewHardening.java`、PGN 线性缓存及全部台账/计数。`K/Q/k/q` 现按 X-FEN 选择王翼/后翼**最外侧车**，而非固定 h/a 文件；显式文件字母仍指定确切车（含内侧车）；无对应车或车在王的错误侧时不虚构权利。修复前远端基线 `f128785` 复现 `round187-xfen-castling-test.js` 为 9 PASS / 7 FAIL（852/960 起始位置丢失易位权，真实 `O-O-O` PGN 被跳过）。
@@ -31,22 +39,22 @@
 > `round112-pgn-rename-test.py` 56→68（`PgnCacheManager.cacheFile` 符号链接逃逸 + 名称边界，host-Java）、`round115-fileio-null-test.py` 候选夹具 14→16（`canonicalTarget` 相对路径拒写与 `..` 规范化，host-Java）、`atomic-file-store-test.py` 20→22（canonical 目标缺失段与符号链接语义，host-Java）、`round182-a11y-contrast-test.js` 44→47（真实 `toggleA11yContrast`+`_showStatsToast` 单例替换/双语/`role=status`，Node）。每处均先做守卫移除红灯验证再恢复绿灯。
 > 计数（2026-12-20 实跑）：`round114-run-all.py` **19 scripts / 1154 PASS**；`round115-run-all.py` **5 / 196**（本环境缺固定基线 `5d2fdce4…` 的子项 SKIP/exit 78，fileio 候选夹具单独复跑 16 PASS）；`round112-pgn-rename-test.py` **68/68**；`atomic-file-store-test.py` **22/22（96 concurrent writes）**；`round185-fix-contract-test.js` **38/38**；bundle 未变（34,254 LF / 2,104,905 B / SHA-256 `1663b4e6dd69988e1ccfb6af933ae969f267ac23c7c8be8c370c8ae9212adf25`），9 处台账头与 wiki 门禁行数 fact 保持当前值；Chromium/真机/固定基线 A/B 子项未本地验证。
 
-## v1.2.4 round-187 源码与构建状态（2026-12-21）— Current source identity（最近签名 APK：round-185）
+## v1.2.4 round-188 源码与构建状态（2026-12-21）— Current source identity（unsigned 验证包；签名受阻）
 
 | 项目 | 当前值 |
 |---|---|
 | versionName / versionCode | `1.2.4` / `10204` |
 | ABI | `arm64-v8a` only（minSdk 23 / target & compileSdk 35 / NDK 27.2.12479018 / CMake 3.31.6） |
-| `src/main/assets/chess.html` | **34,311 LF / 2,108,123 B** / SHA-256 `f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c`（`build-chess.py` 两次重建逐字节一致） |
+| `src/main/assets/chess.html` | **34,481 LF / 2,112,746 B** / SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`（`build-chess.py` 两次重建逐字节一致） |
 | Stockfish engine | official `sf_19` `stockfish-android-arm64-universal`（`libstockfish.so`）— 100,695,968 B / SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
 | 签名 | release keystore（alias `regalia`），v1 + v2 + v3 三签；签名材料不入库 |
 | 16KB page size | 引擎二进制保持官方 `sf_19` 原字节、不重链接（4KB 对齐），16KB 设备不在支持范围（见 PRIVACY.md / Known-Issues） |
 | APK 内 native 库 | 恰好三个：`libstockfish.so`、`libengine_bridge.so`（本仓 `engine_jni.cpp` 构建）、`libc++_shared.so` |
 | 桥接 API 规模 | `@JavascriptInterface` 声明 **103** 个（唯一方法名 97）；`StockfishNative` **88** + `StatsActivity` **15** = 103（round-185 未改桥接签名） |
 | 本地构建工具链 | JDK 17（`/tmp/jdk17/jdk-17.0.21.1+2`）、Gradle wrapper 8.11.1、Android SDK platform 35 / build-tools 35.0.0、NDK 27.2.12479018、CMake 3.31.6、Node 24 |
-| 最近签名 APK | `Regalia-v1.2.4-round185-release.apk`（release、arm64-v8a、使用上传的 `apk key.zip` 中 `regalia` 密钥签名；SHA-256 与 v1/v2/v3 校验见下方 round-185 验证记录）；round-187 只重建 bundle，不产 APK |
+| 最近签名 APK | 仍为 `Regalia-v1.2.4-round185-release.apk`；round-188 只完成 unsigned release 验证包（签名被宿主安全策略阻止，见交付报告） |
 
-> round-187 改动 `src/main/assets/chess.src/chess960.js`（最外侧车选择）、`src/main/assets/chess.src/tablebase.js`（FEN 说明同步）与 `src/main/assets/stats.html`（独立解析器同步），并重建 `chess.html`；无 Java 改动。新增 `round187-xfen-castling-test.js`。版本号保持 `1.2.4` / `10204`。
+> round-188 改动 `chess.src` 的 tablebase/chess960/game-logic/ui 与新增 `position-notation.js`、`evaluation-report.js`，将 `stats.html` 改为 `stats.html.tpl` 生成物；`AndroidManifest.xml` 调整 StatsActivity 主题；workflow/verifier 与文档同步；新增 round188 五个回归脚本与真实 Lichess fixture。版本号保持 `1.2.4` / `10204`。
 
 > round-185（185-A–185-D）改动了 `src/main/assets/chess.src/game-logic.js`（Chess960 易位合法性调用收口）、`stats.html`（高对比度双语 Toast），并重建 `chess.html`；Java 侧改动 `AtomicFileStore.java`（单 `CharsetEncoder` 复用缓冲 + canonical 目标）、`PgnCacheManager.java`（canonical 缓存子路径校验）、`FileIoHelper.java`（`canonicalTarget`）、`MainActivity.java`（统计数据回传 PGN 改 Base64 + TextDecoder）；同步中英文手册、README 目录树、PRIVACY、许可台账、wiki facts 与 verifier 文档。版本号保持 `1.2.4` / `10204`，不修改 workflow、`build.gradle` 或版本属性。
 >

@@ -37,3 +37,4 @@ and no security assertion was relaxed.)
 (v1.2.4 round-186b (2026-12-21): docs/wiki/Verification.md counts synchronised to round186-pgn-linear-test.js 26 assertions / round114-run-all.py 1220 assertions; bundle pin unchanged; no classification change.)
 
 (v1.2.4 round-187 (2026-12-21): round-187 X-FEN castling-rights fix for main and stats parsers; bundle pin f16474d7a6ad95036f6cd31d9cdd10f4ba3642ed0f8b0df0d4c944beb4582f1c (2,108,123 B / 34,311 LF); Verification counts synchronised to 22 scripts / 1236 assertions; no classification change.)
+v1.2.4 round-188 (2026-12-21): round-188 shared Position Notation/Evaluation Report, F-01/F-02/F-04/F-13/F-14/F-17 fixes; bundle pin d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597 (2,112,746 B / 34,481 LF); Verification counts synchronised to 27 scripts / 1299 assertions; no classification change.

@@ -2505,7 +2505,7 @@ function _buildEvalTrendSVG(trendW, trendH) {
 }
 // v1.2.3 round-36 (dedup): thresholds centralized in game-logic.js evalBucket().
 //   Lookup uses _POV_LABEL_KEYS_PLAYER[bucket] for the player-POV label.
-function posDesc(ev){const k=_POV_LABEL_KEYS_PLAYER[evalBucket(ev)];return T(k!==undefined?k:'equal_pos');}
+function posDesc(ev){const k=evalPlayerDescKey(evalBucket(ev));return T(k!==undefined?k:'equal_pos');}
 
 // Helper: get position of king that is currently in check, or null (eliminates 3x duplication)
 function getCheckKingPos(s){
