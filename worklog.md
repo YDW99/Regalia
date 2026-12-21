@@ -2003,3 +2003,9 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - Bundle：`build-chess.py` 两次重建逐字节一致，**34,545 LF / 2,116,312 B / SHA-256 f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4**；`stats.html` 与基线逐字节相同（7,825 LF / 415,052 B）。v11/v13 `BUNDLE_SHA256` 与 v13 helper pin 同步。
 - 文档/手册：8 处台账摘要头、`verifier/README.md`、`LIVE-MANIFEST.md`、README 与 `.github/README.md` 目录树、BUILDING、PRIVACY、PATCH-NOTES、wiki facts/ledger、NOTICE 与 README/LICENSE 审计记录同步；中英文 HTML 手册新增由当前生产 bundle 在 Chromium 深色主题真实渲染的 round-192 Toast 图（共 32 图，所有 `img` 均有 alt）、预算说明与最新→最旧更新日志。
 - 构建/交付：以用户上传的 `apk key.zip` 中 release keystore 在隔离临时目录构建 release APK（v1+v2+v3 签名，key 不入库），交付根 `upload.zip`、直推补丁包与签名 APK；未执行远端 GitHub 写入（直推清单交用户/确认后执行）。
+
+## post-round-192 维护者人工更新许可归档（2026-12-22）：v13 pin 与文档同步
+
+- 用户上传更新后的 `LICENSE&NOTICE.zip`：58,601 B / SHA-256 `3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01`；10 个条目（9 文件 + 目录项）全部 `0x0800`，CRC 通过；仅归档内 `NOTICE` 变化并现与根 `NOTICE` 逐字节一致（16,621 B / `93828372…`），其余成员未变。
+- `verifier/v13/source-gate.py` 的 `EXPECTED_LICENSE_SHA256` 追随新字节，旧 `6deebe3a…` 仅留作 provenance 注释；同步 `LICENSES/README.md`、`BUILDING.md`、`docs/wiki/License.md`、`verifier/README.license`、README 与 `.github/README.md` 目录树注释、`PATCH-NOTES.md`；不改版本号、bundle pin、helper pin、根 `NOTICE` 与历史日志。
+- 本地校验归档与 pin 一致；本轮不涉及 Android 构建、APK 或 `upload.zip`。

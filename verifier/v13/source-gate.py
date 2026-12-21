@@ -63,11 +63,22 @@ EXPECTED_BASE_TREE_SHA256 = "be6778e492a799129fc4c36f603de80f7b69fda23749e6d3345
 #   was inaccurate: 0x0806 belonged to the older main copy (88b9bc20...).
 #   The previous round pin e2ad32ab... (56,193 B) matches NO committed tree.
 #
+# v1.2.4 post-round-192 manual update (2026-12-22): the owner updated
+#   LICENSE&NOTICE.zip by hand again. Measured on the committed bytes:
+#   58,601 B, SHA-256 3af9ebd9..., 10 ZIP entries (9 files + 1 directory
+#   member), ALL general-purpose flag bits 0x0800, compress types {0, 8}.
+#   Only LICENSE&NOTICE/NOTICE changed (10,679 -> 16,621 B, SHA-256
+#   93828372...) and is now byte-identical to the repository-root NOTICE;
+#   the other eight files and the directory entry are byte-identical to the
+#   prior archive. This pin follows the owner's current bytes; never roll the
+#   archive back, repack it, or mutate root NOTICE to match a pin.
+#
 # Provenance only (never restore these bytes):
+#   6deebe3a...  56,536 B  round-87 owner pin, superseded by 2026-12-22 update
 #   e2ad32ab...  56,193 B  round-86 interim pin, superseded by manual update
 #   88b9bc20...  56,011 B  round-82 pin, main @ a3446ea (pre-merge)
 #   f5dc2788...            round-80/81   |   d4bd3cd4...  round-79
-EXPECTED_LICENSE_SHA256 = "6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1"
+EXPECTED_LICENSE_SHA256 = "3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01"
 checks = 0
 
 
