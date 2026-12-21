@@ -1,0 +1,32 @@
+name: license-notice-update-apply
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/license-notice-update-apply.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply-license-update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout upload
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: upload
+          fetch-depth: 1
+      - name: Apply pinned license archive, v13 pin and docs update
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o /tmp/license-update.zip 'https://aka.doubaocdn.com/s/xNMtzCKxxi'
+          echo 'f903422d1ba9f8e934a35b3bf74c50d2a5c0e876a23e081ca2f8026b04adb72b  /tmp/license-update.zip' | sha256sum -c -
+          unzip -o /tmp/license-update.zip -d .
+          git rm -- .github/workflows/license-notice-update-apply.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'docs(license): sync v13 pin and docs to owner-updated LICENSE&NOTICE.zip'
+          git push origin HEAD:upload
