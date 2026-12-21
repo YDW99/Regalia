@@ -738,6 +738,10 @@ def main() -> None:
         #   now calls the statsCancelPendingImports bridge method so a late
         #   file-read callback cannot overwrite freshly pasted content.
         "src/main/assets/stats.html",
+        # v1.2.4 round-188: generated stats template and shared JS modules.
+        "src/main/assets/stats.html.tpl",
+        "src/main/assets/chess.src/position-notation.js",
+        "src/main/assets/chess.src/evaluation-report.js",
         "src/main/java/com/Regalia/StabilizationHelper.java", "src/main/java/com/Regalia/EngineProcessManager.java",
         "src/main/java/com/Regalia/SafPickerHelper.java", "src/main/java/com/Regalia/JsBridgeGateway.java",
         "src/main/java/com/Regalia/PermissionHelper.java",

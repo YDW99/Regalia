@@ -543,7 +543,7 @@ async function main(){
       setTimeout=function(fn,ms){if(ms===0){fn();return 1;}return origSt(fn,ms);};
       gameState=initState();gameState.currentTurn='black';gameOver=false;reviewMode=false;setupMode=false;playerColor='white';isAIThinking=false;_aiRetryCount=0;
       getDispatchAILevel=function(){return 7;};_isStrengthKnown=function(){return true;};pieceCountLE7=function(){return true;};
-      probeTablebase=function(){return Promise.resolve({moves:[{uci:'a7a5',category:'loss',dtz:0}]});};
+      probeTablebase=function(){return Promise.resolve({category:'win',moves:[{uci:'a7a5',category:'loss',dtz:0}]});};
       executeMove=function(){window.__r181.execs++;return false;};
       _requestStockfishMove=function(){window.__r181.fallbacks++;};
       setTbRetryCount(0);doAIMove();
@@ -564,19 +564,19 @@ async function main(){
       if(typeof _pickBestTablebaseMove!=='function')return JSON.stringify({missing:true});
       function pick(m){const r=_pickBestTablebaseMove(m);return r?r.uci:null;}
       return JSON.stringify({
-        win:pick({moves:[{uci:'loss1',category:'loss',dtz:5},{uci:'win12',category:'win',dtz:-12},{uci:'win10',category:'win',dtz:-10},{uci:'draw1',category:'draw',dtz:0}]}),
-        loss:pick({moves:[{uci:'l8',category:'loss',dtz:8},{uci:'l14',category:'loss',dtz:14},{uci:'l11',category:'loss',dtz:11}]}),
-        draw:pick({moves:[{uci:'l1',category:'loss',dtz:1},{uci:'d1',category:'draw',dtz:0},{uci:'d2',category:'draw',dtz:0}]}),
-        cursed:pick({moves:[{uci:'cw',category:'cursed win',dtz:-5},{uci:'bl',category:'blessed loss',dtz:3},{uci:'dr',category:'draw',dtz:0}]}),
-        missingDtz:pick({moves:[{uci:'first',category:'loss'},{uci:'second',category:'loss'}]}),
-        missingCat:pick({moves:[{uci:'m1'},{uci:'m2'}]}),
+        win:pick({category:'win',moves:[{uci:'loss1',category:'loss',dtz:-5},{uci:'loss12',category:'loss',dtz:-12},{uci:'win10',category:'win',dtz:-10},{uci:'draw1',category:'draw',dtz:0}]}),
+        loss:pick({category:'loss',moves:[{uci:'w8',category:'win',dtz:8},{uci:'w14',category:'win',dtz:14},{uci:'w11',category:'win',dtz:11}]}),
+        draw:pick({category:'draw',moves:[{uci:'l1',category:'loss',dtz:1},{uci:'d1',category:'draw',dtz:0},{uci:'d2',category:'draw',dtz:0}]}),
+        cursed:pick({category:'cursed win',moves:[{uci:'cw',category:'cursed win',dtz:-5},{uci:'bl',category:'blessed loss',dtz:3},{uci:'dr',category:'draw',dtz:0}]}),
+        missingDtz:pick({category:'win',moves:[{uci:'first',category:'loss'},{uci:'second',category:'loss'}]}),
+        missingCat:pick({category:'draw',moves:[{uci:'m1'},{uci:'m2'}]}),
         empty:pick({moves:[]}),
         nul:_pickBestTablebaseMove(null)===null,
         obj:_pickBestTablebaseMove({})===null
       });
     })()`));
-    check(!d5.missing&&d5.win==='win10'&&d5.loss==='l14'&&d5.draw==='d1'&&d5.cursed==='dr'&&d5.missingDtz==='first'&&d5.missingCat==='m1'&&d5.empty===null&&d5.nul&&d5.obj,
-      'D05 _pickBestTablebaseMove chooses win/closest-dtz, draw, longest loss, and safely falls back',d5);
+    check(!d5.missing&&d5.win==='loss1'&&d5.loss==='w14'&&d5.draw==='d1'&&d5.cursed==='bl'&&d5.missingDtz==='first'&&d5.missingCat===null&&d5.empty===null&&d5.nul&&d5.obj,
+      'D05 _pickBestTablebaseMove keeps top-level WDL, maps child perspective, and never chooses outside the required bucket',d5);
   }
 
   // ================= E: Java robustness =================

@@ -63,6 +63,11 @@ CHECKS = [
     ("round-186 fix contracts (F-01/F-02 difficulty receipts, UI-1/UI-2, WebViewHardening, path redaction, canonical cache, MediaStore path)", "round186-fix-contract-test.js", "node"),
     ("round-186 PGN linear scan contracts (main bundle + stats slice, old/new differential + scaling)", "round186-pgn-linear-test.js", "node"),
     ("round-187 X-FEN castling rights (main page + stats parser, all 960 starts, real O-O/O-O-O PGNs)", "round187-xfen-castling-test.js", "node"),
+    ("round-188 Tablebase WDL perspective (top-level vs child category, DTZ ordering, real Lichess fixtures)", "round188-tablebase-wdl-test.js", "node"),
+    ("round-188 shared Position Notation (strict FEN, X-FEN side selection, main/stats parity)", "round188-position-notation-test.js", "node"),
+    ("round-188 evaluation POV (White-POV numbers, Player-POV report, statistics summary)", "round188-evaluation-pov-test.js", "node"),
+    ("round-188 stats variation linearisation (unknown digit runs, output preservation, scaling)", "round188-stats-variation-linear-test.js", "node"),
+    ("round-188 fix contracts (StatsActivity theme, FEN-derived Chess960, wiki credential split, trusted builder)", "round188-fix-contract-test.js", "node"),
 ]
 CHROMIUM = ("Chromium Chess960 SP-ID input matrix", "round114-chromium-spid-test.py", "python")
 CHROMIUM_EXTRA = ("round-180 a11y Chromium + axe matrix", "round180-a11y-chromium.py", "python")

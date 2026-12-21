@@ -127,8 +127,8 @@ function looksParseable(s){return run('_pgnLooksParseable('+JSON.stringify(s)+')
   const pmed=[];
   for(const n of [96,192,384,768,1536]){
     const s=trigger(n*1024).s;
-    timeMs(()=>run('_parsePGNText('+JSON.stringify(s)+')')); // warm-up; best-of-5 filters scheduler/GC jitter, 3.5x threshold unchanged
-    const samples=[];for(let i=0;i<5;i++)samples.push(timeMs(()=>run('_parsePGNText('+JSON.stringify(s)+')')));
+    timeMs(()=>run('_parsePGNText('+JSON.stringify(s)+')')); // warm-up; best-of-9 filters scheduler/GC jitter, 3.5x threshold unchanged
+    const samples=[];for(let i=0;i<9;i++)samples.push(timeMs(()=>run('_parsePGNText('+JSON.stringify(s)+')')));
     const m=Math.min(...samples);pmed.push(m);
     console.log('M1 parsePGNText '+n+'KB best='+m.toFixed(2)+'ms samples='+samples.map(x=>x.toFixed(1)).join(','));
   }

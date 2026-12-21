@@ -22,7 +22,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 import os,py_compile,re,subprocess,sys,tempfile
 ROOT=Path(__file__).resolve().parents[2]
-MODULES=['game-logic.js','chess960.js','pgn-standard.js','state-store.js','ai-bridge.js','tablebase.js','eco-data.js','ui-gameflow.js','ui-interactions.js','ui.js']
+MODULES=['position-notation.js','evaluation-report.js','game-logic.js','chess960.js','pgn-standard.js','state-store.js','ai-bridge.js','tablebase.js','eco-data.js','ui-gameflow.js','ui-interactions.js','ui.js']
 class Scripts(HTMLParser):
     def __init__(self): super().__init__(convert_charrefs=False);self.active=False;self.current=[];self.scripts=[]
     def handle_starttag(self,tag,attrs):

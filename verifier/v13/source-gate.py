@@ -34,7 +34,7 @@ import xml.etree.ElementTree as ET
 #   be able to neuter the gate while source-gate.py itself stayed untouched.
 for _pin_rel, _pin_sha in {
     "verifier/v11/_gate_common.py": "6024d31732a77ec90a905e96167b1276664c9e05fcd32b217f902183a682965d",
-    "verifier/v13/source_archive.py": "ecf10d2061d92fbcd5d776bc69996c33114eb461f31df9330f0bd927401d74db",
+    "verifier/v13/source_archive.py": "0fdca9ce944e3cc9f30faada25890f4f8159f3c6da64c1195d9dc80375249619",
 }.items():
     _pin_path = Path(__file__).resolve().parents[2] / _pin_rel
     if not _pin_path.is_file():
@@ -848,6 +848,11 @@ def main() -> None:
         #   (AndroidBridge.statsCancelPendingImports) for the StatsActivity
         #   import-generation guard.
         "src/main/assets/stats.html",
+        # v1.2.4 round-188: stats.html is generated from stats.html.tpl and the
+        # shared Position Notation / Evaluation Report modules are new sources.
+        "src/main/assets/stats.html.tpl",
+        "src/main/assets/chess.src/position-notation.js",
+        "src/main/assets/chess.src/evaluation-report.js",
         # v1.2.3 round-81: PATCH-NOTES.md landed in the tree with round-79's
         #   delivery-notes convention (patch rounds append per-round sections;
         #   the fixed f783179 base predates it). Allowed explicitly so the

@@ -37,7 +37,7 @@
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const root=path.resolve(__dirname,'../..');
 const SRC=path.join(root,'src/main/assets/chess.src');
-const MODULES=['game-logic.js','chess960.js','pgn-standard.js','state-store.js','tablebase.js'];
+const MODULES=['position-notation.js','evaluation-report.js','game-logic.js','chess960.js','pgn-standard.js','state-store.js','tablebase.js'];
 
 let passed=0,total=0;
 function check(ok,label,extra){total++;if(!ok){console.log('FAIL '+label+(extra?'  '+extra:''));process.exitCode=1;}else{passed++;console.log('PASS '+label+(extra?'  '+extra:''));}}

@@ -411,7 +411,7 @@ function touchSandbox(){
       _tbLoading=false; _tbLoadingOwner=null;
       gameState=initState(); playerColor='white';
       _triggerTbQuery();
-      window.__tbRes({dtz:1,moves:[{uci:'e2e4'}]});
+      window.__tbRes({category:'win',dtz:1,moves:[{uci:'e2e4',category:'loss',dtz:-1}]});
       return 'unc';
     })()`);
     await sleep(60);

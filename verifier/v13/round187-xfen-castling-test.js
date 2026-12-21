@@ -237,7 +237,21 @@ function extractFunction(src, name) {
   const statsHtml = fs.readFileSync(path.join(ROOT, 'src/main/assets/stats.html'), 'utf8');
   const fnSource = extractFunction(statsHtml, 'fenToState');
   check(fnSource.length > 0, 'B01 stats.html defines its standalone fenToState');
-  const statsFenToState = fnSource ? vm.runInNewContext('(' + fnSource + ')', {console}) : null;
+  // v1.2.4 round-188: the Statistics page delegates its FEN/X-FEN parsing to
+  // the shared Position Notation implementation. Load those two functions in
+  // the same context; the page's own attack checker is stubbed because this
+  // section exercises castling rights, not check legality.
+  const parseSource = extractFunction(statsHtml, 'positionNotationParseFEN');
+  const castlingSource = extractFunction(statsHtml, 'positionNotationParseCastling');
+  let statsFenToState = null;
+  if (fnSource && parseSource && castlingSource) {
+    const statsContext = vm.createContext({
+      console, OPP_COLOR: { white: 'black', black: 'white' },
+      _sqAttacked: function () { return false; }
+    });
+    vm.runInContext(castlingSource + '\n' + parseSource, statsContext);
+    statsFenToState = vm.runInContext('(' + fnSource + ')', statsContext);
+  }
   const starts = H.run(sandbox, `(function(){
     function boardFen(board){
       const p={pawn:'p',knight:'n',bishop:'b',rook:'r',queen:'q',king:'k'};

@@ -50,13 +50,17 @@ const {spawnSync}=require('child_process');
 const root=path.resolve(__dirname,'../..');
 const SRC=path.join(root,'src/main/assets/chess.src');
 const BUNDLE=path.join(root,'src/main/assets/chess.html');
+// v1.2.4 round-188 (F-05): the workflow injects a reviewed build-chess.py from
+// an immutable trusted commit. The builder reads candidate sources through
+// REGALIA_SOURCE_ROOT, so its own directory is never treated as the repo.
+const BUILD_SCRIPT=process.env.REGALIA_TRUSTED_BUILD_SCRIPT||path.join(root,'build-chess.py');
 
 // build-chess.py is the single source of truth for module order and the AGPL
 // combined-work header. Parse its Python literals; never maintain a second JS list.
 function readBuildMetadata(){
   const py=[
     'import ast, json, pathlib',
-    'p=pathlib.Path('+JSON.stringify(path.join(root,'build-chess.py'))+')',
+    'p=pathlib.Path('+JSON.stringify(BUILD_SCRIPT)+')',
     't=ast.parse(p.read_text(encoding="utf-8"))',
     'modules=[]; headers=[]',
     'for n in ast.walk(t):',
@@ -143,15 +147,17 @@ function extractInlineScript(html){
 function buildViaBuildScript(){
   const tmpDir=fs.mkdtempSync(path.join(os.tmpdir(),'regalia-bundle-'));
   const out=path.join(tmpDir,'chess.html');
+  const statsOut=path.join(tmpDir,'stats.html');
   const py=[
     'import importlib.util, sys',
-    'spec=importlib.util.spec_from_file_location("build_chess", '+JSON.stringify(path.join(root,'build-chess.py'))+')',
+    'spec=importlib.util.spec_from_file_location("build_chess", '+JSON.stringify(BUILD_SCRIPT)+')',
     'mod=importlib.util.module_from_spec(spec)',
     'spec.loader.exec_module(mod)',
     'mod.OUT='+JSON.stringify(out),
+    'mod.STATS_OUT='+JSON.stringify(statsOut),
     'mod.main()',
   ].join('\n');
-  const res=spawnSync('python3',['-c',py],{cwd:root,encoding:'utf8'});
+  const res=spawnSync('python3',['-c',py],{cwd:root,encoding:'utf8',env:{...process.env,REGALIA_SOURCE_ROOT:root}});
   let bytes=null;
   try{
     if(res.status===0&&fs.existsSync(out))bytes=fs.readFileSync(out);
@@ -192,7 +198,12 @@ function makeSandbox(){
     btoa(s){return Buffer.from(s,'binary').toString('base64')},
     atob(s){return Buffer.from(s,'base64').toString('binary')}};
   sandbox.window=sandbox;sandbox.self=sandbox;sandbox.globalThis=sandbox;
-  vm.createContext(sandbox);
+  // v1.2.4 round-188 (F-05): language-level isolation. Disable dynamic code
+  // generation so the known Date.constructor('return process') escalation is
+  // rejected inside the harness. This is defence in depth, not a claim that
+  // vm alone is a security boundary; the workflow also runs the battery in a
+  // trusted-verifier/trusted-builder context.
+  vm.createContext(sandbox,{codeGeneration:{strings:false,wasm:false}});
   return sandbox;
 }
 

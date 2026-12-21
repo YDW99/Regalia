@@ -30,7 +30,7 @@ const root=path.resolve(__dirname,'../..');
 const SRC=path.join(root,'src/main/assets/chess.src');
 // fenToState lives in tablebase.js; the modules before it provide the
 // board primitives it builds on.
-const MODULES=['game-logic.js','chess960.js','pgn-standard.js','state-store.js','tablebase.js'];
+const MODULES=['position-notation.js','evaluation-report.js','game-logic.js','chess960.js','pgn-standard.js','state-store.js','tablebase.js'];
 
 let passed=0,total=0;
 function check(ok,label){total++;if(!ok){console.log('FAIL '+label);process.exitCode=1;}else{passed++;console.log('PASS '+label);}}
