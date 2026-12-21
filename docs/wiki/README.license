@@ -62,3 +62,5 @@ the wiki source page count is now 19; no license classification change.
 v1.2.4 round-184 (2026-12-20): Architecture.md, Code-Map.md, Known-Issues.md, Security-Posture.md, Verification.md and Engine-Integration.md updated for Java scale and round-184 facts; no license classification change.
 
 v1.2.4 round-185 (2026-12-20): wiki facts and round-185 notes synchronised (Architecture, Code-Map, Known-Issues, Security-Posture, Accessibility, Engine-Integration, Verification); 19 wiki pages + this ledger remain AGPL v3; no license classification change.
+
+v1.2.4 round-192 (2026-12-22): Architecture.md, Known-Issues.md, Security-Posture.md, Verification.md and License.md synchronised for V-01 bounded PGN RAV expansion, the 28-script / 1415-assertion battery and current bundle/Java facts; 19 wiki pages remain AGPL v3; no license classification change.

@@ -111,6 +111,12 @@ round-183（R2/P1/S2）为 `AtomicFileStore` 增加 `PreparedWrite` 两段式发
 - **统计回传去脚本拼接（185-C）**：`MainActivity` 回传统计 PGN 不再使用 `JSONObject.quote` 拼接 JS，而是以 `Base64.NO_WRAP` 传递固定算法字符串并由页面 `atob`+`Uint8Array`+`TextDecoder('utf-8')` 解码；编码失败记录日志并保留待重试，不丢数据。
 - **验证器 ReDoS/CodeQL 闭环**：7 个 verifier 文件以线性 `_extractFirstInlineScript` 字符扫描替代回溯正则并删除旧 `codeql[...]` 抑制注释；对应行为契约由 `round185-fix-contract-test.js` 覆盖。`AtomicFileStore.java:159` 经人工分诊为 CodeQL 注释归属误报，未添加抑制注释。
 
+## round-192 加固补充
+
+- **V-01 PGN 嵌套变例资源边界（round-192）**：主页面 `_parsePGNText` 的 RAV 扁平化改为显式栈迭代，避免深层嵌套导致递归爆栈；同时在函数体内定义硬预算——深度 1000、复制 20,000 token、字符 200,000。每帧在任何数组复制/切片前先扣预算，并用 O(1) token 长度前缀和替代反复求和/切片，阻断二次方级时间与内存放大。任一预算超限即整批清空 `variations`、保留完整主线并返回 `overBudget:true`，只记一条 `RAV` 诊断 warning，不再回放不可信变例 token。
+- **同源与降级语义**：预算常量位于 `_parsePGNText` 函数体内，`_pgnWorkerSource()` 将同一函数源码发送给 Worker，因此同步路径与大 PGN 的异步 Worker 路径共用同一上限。超限导入成功后主线程显示 5 秒中英文 Toast，明确告知变例已省略、主线已保留；多局提示优先于该提示，失败/回滚清理待处理标记。仅新增 Toast，不改变返回键层级或任何权限。
+- **与统计页预算的差异**：统计页（`stats.html`）只做文本级变例展示、不做逐步合法性回放，故保留其较高的 500,000 token / 2,000,000 字符预算；主页面 `importPGN` 需要把每条变例 token 经合法走法生成器回放，因此采用更低的 20,000 token / 200,000 字符 / 深度 1000。两页均不新增网络请求，PGN 与诊断信息始终留在本机。
+
 ## 隐私
 
 不收集任何个人数据，无账号、无埋点、无广告 SDK。完整法定口径见仓库的 [PRIVACY.md](https://github.com/YDW99/Regalia/blob/upload/PRIVACY.md)。

@@ -1,6 +1,25 @@
-> **交付轮次**：本文件已同步至 **round-189**（2026-12-21），最近新增的披露条目为下方 round-189、round-188、round-186 与 round-180～187 汇总；2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
+> **交付轮次**：本文件已同步至 **round-192**（2026-12-22），最近新增披露条目为下方 round-192、round-189、round-188 与 round-186；2026-12-08 已实施 round-122 的文档口径收口；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
 
 # Privacy Policy — Regalia
+
+## v1.2.4 round-192 (2026-12-22)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** The bounded PGN variation-tree expansion and its success Toast are
+entirely local.
+
+- **Bounded PGN parsing.** On the main page, nested PGN variations are expanded
+  with hard limits of 1000 levels, 20,000 copied tokens and 200,000 characters
+  (same implementation in the synchronous and Worker paths). If any limit is
+  exceeded, all variations are discarded, the complete main line is retained,
+  and the game imports locally; a five-second Chinese/English Toast explains
+  that variations were omitted. No PGN text, diagnostics or device data leave
+  the app, and no new preference is stored.
+- **Round-192 bundle pin.** `chess.html` SHA-256
+  `f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4` /
+  2,116,312 bytes / 34,545 LF; `stats.html` is unchanged at 7,825 LF /
+  415,052 bytes. Version remains `1.2.4` / `10204`; no Android permission,
+  manifest, dependency or network-security configuration changed.
 
 ## v1.2.4 round-189 (2026-12-21)
 

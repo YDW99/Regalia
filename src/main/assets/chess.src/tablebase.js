@@ -1412,11 +1412,23 @@ function _parsePGNText(pgnText){
   // SubVarRef: { tree: TreeNode, attachToMoveIdx: number, parentPrefix: string[] }
   //
   // For the root (main line), tokens = main-line moves, mainMoveIdx is N/A.
+  // v1.2.4 round-192 (V-01): bounded RAV expansion. The budgets live INSIDE
+  //   this function because _pgnWorkerSource() serializes it with
+  //   Function#toString(). The stats page (text rendering only) can afford
+  //   500000/2000000, but importPGN replays every variation token through the
+  //   legal-move generator on the main thread, so the main parser uses the
+  //   confirmed lower ceilings 20000 tokens / 200000 chars / depth 1000.
+  const _RAV_DEPTH_BUDGET=1000;
+  const _RAV_COPY_BUDGET=20000;
+  const _RAV_CHAR_BUDGET=200000;
+  let _ravOverBudget=false;
   const rootFrame={tokens:[],subVars:[],localMoveIdx:0,attachToMoveIdx:-1,mainMoveIdx:-1};
   const stack=[rootFrame];
 
   for(const token of rawTokens){
     if(token==='('){
+      // Depth is counted in open frames; root is already on the stack.
+      if(stack.length>_RAV_DEPTH_BUDGET){_ravOverBudget=true;break;}
       // Open a new variation frame, attached to the LAST move in the current frame.
       const parent=stack[stack.length-1];
       // PGN spec: RAV attaches to "the move that appears immediately prior to the RAV".
@@ -1461,27 +1473,47 @@ function _parsePGNText(pgnText){
   // in the sanTokens so the existing Type A/B matching logic in importPGN
   // handles them uniformly.
   const variations=new Map();
-  function _flattenVariationTree(frame, parentPrefixTokens){
-    // Emit this variation's own tokens (with parent prefix prepended)
-    if(frame.tokens.length>0){
-      const combinedSanTokens=parentPrefixTokens.concat(frame.tokens);
-      const mi=frame.mainMoveIdx;
-      if(!variations.has(mi))variations.set(mi,[]);
-      variations.get(mi).push({sanTokens:combinedSanTokens});
+  if(!_ravOverBudget&&rootFrame.subVars.length>0){
+    let _copyBudget=_RAV_COPY_BUDGET;
+    let _charBudget=_RAV_CHAR_BUDGET;
+    const _work=[];
+    // Push top-level variations in reverse so popping preserves original order.
+    for(let _ri=rootFrame.subVars.length-1;_ri>=0;_ri--){
+      _work.push({frame:rootFrame.subVars[_ri].tree,prefix:[],prefixChars:0});
     }
-    // Recurse into sub-variations.
-    // For each sub-var, the prefix is: parentPrefixTokens + frame.tokens[0..attachToMoveIdx-1]
-    // (i.e., everything played BEFORE the branching move, since the sub-var's first
-    // move REPLACES the branching move per PGN spec).
-    for(const sv of frame.subVars){
-      const subPrefix=parentPrefixTokens.concat(frame.tokens.slice(0, sv.attachToMoveIdx));
-      _flattenVariationTree(sv.tree, subPrefix);
+    while(_work.length>0&&!_ravOverBudget){
+      const _it=_work.pop();
+      const frame=_it.frame;
+      const _toks=frame.tokens;
+      const _n=_toks.length;
+      // Per-frame token-length prefix sums make every cut O(1) instead of
+      // repeatedly summing/slicing the same prefix (no nested quadratic cost).
+      const _cp=new Array(_n+1);
+      _cp[0]=0;
+      for(let _ci=0;_ci<_n;_ci++)_cp[_ci+1]=_cp[_ci]+_toks[_ci].length;
+      if(_n>0){
+        _copyBudget-=(_it.prefix.length+_n);
+        _charBudget-=(_it.prefixChars+_cp[_n]);
+        if(_copyBudget<0||_charBudget<0){_ravOverBudget=true;break;}
+        const combinedSanTokens=_it.prefix.concat(_toks);
+        const mi=frame.mainMoveIdx;
+        if(!variations.has(mi))variations.set(mi,[]);
+        variations.get(mi).push({sanTokens:combinedSanTokens});
+      }
+      for(let _si=frame.subVars.length-1;_si>=0;_si--){
+        const sv=frame.subVars[_si];
+        let _cut=sv.attachToMoveIdx;
+        if(!(_cut>0))_cut=0;
+        if(_cut>_n)_cut=_n;
+        _copyBudget-=(_it.prefix.length+_cut);
+        _charBudget-=(_it.prefixChars+_cp[_cut]);
+        if(_copyBudget<0||_charBudget<0){_ravOverBudget=true;break;}
+        _work.push({frame:sv.tree,prefix:_it.prefix.concat(_toks.slice(0,_cut)),
+                    prefixChars:_it.prefixChars+_cp[_cut]});
+      }
     }
-  }
-  // Flatten top-level variations (children of rootFrame).
-  // For top-level vars, parentPrefixTokens is empty (they branch from the main line).
-  for(const sv of rootFrame.subVars){
-    _flattenVariationTree(sv.tree, []);
+    // All-or-nothing: never replay a partial variation set.
+    if(_ravOverBudget)variations.clear();
   }
 
   // ---- Phase 3: Rebuild clean main-line tokens ----
@@ -1501,12 +1533,19 @@ function _parsePGNText(pgnText){
 
   if(mainTokens.length===0)return null;
 
+  if(_ravOverBudget){
+    _warnings.push('_parsePGN: RAV budget exceeded — variations omitted, main line kept');
+  }
+  // v1.2.4 round-192 (V-01): overBudget is a TEXT-stage fact consumed by the
+  //   main thread's notification glue; _replayPGNText intentionally does not
+  //   forward it, so _parsePGN's public result shape stays unchanged.
   // v1.2.4 round-112 (O-04): the TEXT stage ends here. Everything above is
   //   pure string processing — it touches no game state and needs no move
   //   generator — so it can run inside a Web Worker. The SAN replay below
   //   produces the post-move states that importPGN stores, so it stays on
   //   the main thread.
   return{startFEN,variant:pgnVariant,mainTokens,variations,
+         overBudget:_ravOverBudget,
          extractedEvals:_extractedEvals,
          extractedAnnotations:_extractedAnnotations,
          extractedComments:_extractedComments,
@@ -1614,6 +1653,7 @@ function _parsePGN(pgnText){
   const _text=_parsePGNText(pgnText);
   if(!_text)return null;
   _pgnNotifyMultiGame(_text.multiGame);
+  _pgnNotifyRavOverBudget(_text.overBudget);
   _pgnLogParseWarnings(_text.warnings);
   return _replayPGNText(_text);
 }
@@ -2030,6 +2070,7 @@ function importPGN(pgnText,preText){
   // v1.2.4 round-120 (R120-19): a stale scope flag must never survive into the
   //   next import — the parse below sets it for THIS pgnText only.
   _pgnMultiGamePending=false;
+  _pgnRavOverBudgetPending=false;
   if(!pgnText||typeof pgnText!=='string')return;
   // round-99 (CodeRabbit C5 / Sonar S2392): the rollback snapshot MUST be
   //   declared OUTSIDE the try block. A block-scoped `const` inside `try{}`
@@ -3039,7 +3080,11 @@ function importPGN(pgnText,preText){
   // v1.2.4 round-120 (R120-19): state success AND scope in one message.
   if(_pgnMultiGamePending){
     _pgnMultiGamePending=false;
+    _pgnRavOverBudgetPending=false;
     showToast(T('pgn_imported_multi_game'),5000);
+  }else if(_pgnRavOverBudgetPending){
+    _pgnRavOverBudgetPending=false;
+    showToast(T('pgn_imported_variations_omitted'),5000);
   }else if(_derived960FromFEN){
     showToast(T('chess960_from_fen_notice'),4000);
   }else{
@@ -3349,6 +3394,12 @@ let _pgnMultiGamePending=false;
 function _pgnNotifyMultiGame(multiGame){
   _pgnMultiGamePending=!!multiGame;
 }
+// v1.2.4 round-192 (V-01): the RAV-budget notice is also raised on the MAIN
+//   thread, because the worker's _parsePGNText only returns the overBudget bit.
+let _pgnRavOverBudgetPending=false;
+function _pgnNotifyRavOverBudget(overBudget){
+  _pgnRavOverBudgetPending=!!overBudget;
+}
 
 // v1.2.4 round-112 (O-04): replay the diagnostics the text stage collected
 //   (it runs in a worker, whose console is not the page console).
@@ -3372,6 +3423,7 @@ function _importPGNParse(pgnText,preText){
     if(!preText.result)return null;
     const _t=preText.result;
     _pgnNotifyMultiGame(_t.multiGame);
+    _pgnNotifyRavOverBudget(_t.overBudget);
     _pgnLogParseWarnings(_t.warnings);
     return _replayPGNText(_t);
   }

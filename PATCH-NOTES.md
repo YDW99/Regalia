@@ -2691,3 +2691,14 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 
 - **缺口与测试**：① stats 头部扫描器（round-190 拆出的 `_statsHdr*` 助手）补齐 `%` 转义行整行跳过（首列 `%` vs 缩进 `%`）、转义行伪 `[TimeControl]` 不劫持真实时钟、畸形标签按 `]`/换行终止后继续恢复：`round114-stats-tactics-contract-test.js` 87→**90**（R191）。② 共享 `position-notation.js` 严格 FEN 校验补齐字段/行数、连续数字、空行、未知棋子、缺失/重复王、非正回合数/负半回合计数、非法易位字符、EP 错误行/兵色/占位/起点占用与无吃子目标归一化、非行棋方被将拒绝、200/201 字符边界与制表符分隔，及 stats 包装一致性：`round188-position-notation-test.js` 16→**22**（P13–P18）。③ 共享 `evaluation-report.js` 补齐全部 9 桶正负阈值、emoji/描述键、非有限与非数字输入返回 null，以及生成物 `stats.html` 副本在边界语料上的行为一致性：`round188-evaluation-pov-test.js` 11→**16**（E12–E16）。④ `StatsActivity.statsCancelPendingImports()` 从 round-188 F01/F02 纯源码正则升级为 host-Java 行为：在途线程被中断、旧代次成功/失败回执均被丢弃、null/已死亡线程不崩溃、代次守卫在 UI 线程执行时复查：`round112-caps-test.py` 9→**13**。
 - **验证 / 先红后绿**：分别临时移除 `%` 跳过分支、放宽 FEN 字段数边界、将 `> 600` 改为 `>= 600`、删除 `pendingRead.interrupt()`、关闭 `statsImportGeneration` 守卫，对应新增断言均 FAIL；恢复后全绿。`round114-run-all.py` **27 scripts / 1341 assertions**；`syntax-checks`、`source-checks` 28/28、`wiki-facts`/`wiki-links`/`wiki-ledger` 均通过。证据层级：Node bundle/sandbox fixture（stats 扫描器、严格 FEN、评估报告）与 host-Java JDK 17（StatsActivity 取消链）；未改生产源码/生成物/bundle pin，未构建 APK、未跑模拟器/真机/Chromium/远端 CI（未本地验证）。
+
+
+## round-192（2026-12-22，基线 upload@0482ea3）— V-01 PGN 嵌套变例展开预算与双语导入提示
+
+- **发现 / 根因**：`_parsePGNText` 在扁平化变例树时递归中反复 `parentPrefixTokens.concat(...)` 与 `slice`，深层/大量分支 RAV 可造成二次方级时间与内存，并在足够深度下递归爆栈；随后 `importPGN` 逐 token 走合法走法生成器，进一步放大代价。
+- **修复**：显式栈迭代处理全部变例；在 `_parsePGNText` 函数体内定义深度 1000 / 复制 20,000 token / 字符 200,000 三项预算（Worker 通过 `Function#toString()` 自动共享）。每帧分配前先扣预算，token 长度前缀和使每次 cut 为 O(1)，超限整批清空 `variations`、保留完整主线、`overBudget:true` + 单条 `RAV` warning；`_parsePGN` 与 `_replayPGNText` 返回形状保持 7 键不变。
+- **提示 / 返回键**：新增 `pgn_imported_variations_omitted` 中英双语 Toast，超限导入成功后显示 5 秒；多局提示优先并清除待处理标志，入口与失败路径清理避免串扰。仅新增 Toast，不新增弹窗或返回键层；既有逐级返回与多选弹窗消极选择契约保持通过。
+- **测试**：新增 `verifier/v13/round192-rav-budget-test.js` 74 条断言（深度/复制/字符精确边界、合法语料冻结输出、Worker 隔离、双语提示与优先级、结果形状、512 KiB 无误报）；旧实现红灯探针失败，修复后全绿；`round114-run-all.py` **28 scripts / 1415 assertions**。
+- **Bundle**：`chess.html` **34,545 LF / 2,116,312 B / SHA-256 `f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4`**；`stats.html` 不变（7,825 LF / 415,052 B）；v11/v13 pin 与 v13 helper pin 同步。
+- **文档/审计**：逐个检查全部含 README/LICENSE/NOTICE 的文件；未新增目录/第三方组件，15 份 README.license 不变，许可分类不变；更新 8 处台账摘要、README 与 `.github/README.md` 目录树、BUILDING、PRIVACY、NOTICE 审计说明、wiki Architecture/Known-Issues/Security-Posture/Verification/License、中英文手册（新增真实 Chromium 深色主题 Toast 图、补全全部 alt、更新日志新→旧、预算说明）。
+- **交付**：根 `upload.zip`、受保护文件直推补丁包、使用用户上传 release keystore 签名的 v1/v2/v3 release APK；签名材料仅存于隔离临时目录、未入库。

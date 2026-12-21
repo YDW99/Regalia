@@ -1,8 +1,8 @@
 # 许可
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `0482ea3`
 > **事实来源**：`LICENSE`、`NOTICE`、`NOTICE-DroidFish`、`AUTHORS-stockfish`、`LICENSES/README.md`、`src/main/**/README.license`
-> **最后核对**：2026-12-05 · 核对方式：`ls LICENSES/ && cat LICENSES/README.md`
+> **最后核对**：2026-12-22 · 核对方式：`ls LICENSES/ && cat LICENSES/README.md`
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->
@@ -71,9 +71,13 @@ verifier/README.license
 
 `src/main/README.license` 是**只追加的历史台账**：每条记录写的是「当时的版本号 + 当时的文件数」。其中 `java/*.java (16 files` 属于 v1.2.3 round-77 条目、`(15 files` 属于 round-71 条目 —— 它们是历史记录，不是当前声明，v13 门禁也**有意钉住**这两个字符串（`Round-71 historical license counts retained`）。台账顶部写明「本行是唯一的「当前值」指针」。
 
-所以**不要**拿这些历史计数去和今天的 20 个文件比对，那是把历史当现状。真正要保证的是**每个现存文件都有许可归属记录** —— 实测 20 个 `src/main/java/com/Regalia/*.java` **全部**已在 `src/main/java/com/Regalia/README.license` 中登记；另有 10 个已删除文件的名字留在历史条目里，属正常。
+所以**不要**拿这些历史计数去和今天的 21 个文件比对，那是把历史当现状。真正要保证的是**每个现存文件都有许可归属记录** —— 实测 21 个 `src/main/java/com/Regalia/*.java` **全部**已在 `src/main/java/com/Regalia/README.license` 中登记；另有 10 个已删除文件的名字留在历史条目里，属正常。
 
 当前值由门禁守住：`python3 verifier/v13/wiki-ledger.py` 核对台账顶部的 bundle 指针（SHA-256 / 字节 / 行数）与真实 `chess.html` 一致。
+
+### round-192 许可核对（2026-12-22）
+
+本轮逐个检查了仓库内所有文件名含 `README`、`LICENSE` 或 `NOTICE` 的文件（含无后缀文件 `LICENSE`、`NOTICE`、`NOTICE-DroidFish`、`NOTICE-gradle` 及 `LICENSE&NOTICE.zip`）。产品改动仍落在既有 GPL v3 JS 源文件与 AGPL v3 验证器文件中，未新增目录、未新增模块、未新增第三方组件，因此 **15 份 `README.license` / 许可台账不变**，`LICENSE&NOTICE.zip` 继续由维护者人工维护、保持原字节；各台账顶部当前 bundle 指针已同步为 `f022ddb1…`（34,545 LF / 2,116,312 B），Java 数量仍为 21 个（7 AGPL v3 / 14 GPL v3）。
 
 ## 商标
 

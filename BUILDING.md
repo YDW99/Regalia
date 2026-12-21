@@ -3,6 +3,16 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-192（2026-12-22）— V-01 PGN 嵌套变例展开预算与导入提示（bundle 重建）
+
+> 基线 `upload@0482ea3`（round-191 测试批后的树）。实施 V-01：`tablebase.js:_parsePGNText` 的嵌套变例（RAV）扁平化由递归改为显式栈迭代，并在函数体内定义三项硬预算——深度 1000、复制 20,000 token、字符 200,000。每帧处理前先扣预算再分配（O(1) token 长度前缀和，不做嵌套切片），任一超限即整批清空 `variations`、保留完整主线并返回 `overBudget=true` 与一条诊断 warning。预算常量位于 `_parsePGNText` 函数体内，`_pgnWorkerSource()` 自动携带同一实现，同步/异步路径行为一致；`_parsePGN` 与 `_replayPGNText` 对外结果形状不变。
+>
+> 主线程新增 `_pgnNotifyRavOverBudget` 与 `_pgnRavOverBudgetPending`；`importPGN` 入口及多局分支均清理待处理标志，成功导入时多局提示优先，其次显示 5 秒中英双语 Toast `pgn_imported_variations_omitted`（“导入成功（变例过多或嵌套过深，已省略变例，仅保留主线）” / “Imported — variations omitted (too many or too deeply nested); main line kept”）。仅新增 Toast，不新增弹窗或权限，不改变现有返回键层级。
+>
+> 新增 `verifier/v13/round192-rav-budget-test.js`（74 条断言：A 恶意载荷、B 精确边界、C 合法语料冻结输出、D Worker 隔离同源、E 导入提示/多局优先/失败回滚、F 结果形状、G 512 KiB 主线无误报），接入 `round114-run-all.py`（**28 scripts / 1415 assertions**）与 `LIVE-MANIFEST.md`；旧实现红灯证据：d=1001/141/char=250000 均未置预算位，d=141 仍展开 10,152 token。
+>
+> 当前 `src/main/assets/chess.html`：**34,545 LF / 2,116,312 B** / SHA-256 `f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4`（`build-chess.py` 两次重建逐字节一致）；`stats.html` 保持 **7,825 LF / 415,052 B** 且与基线逐字节相同。中英文说明书新增真实 DOM 重拍的导入提示 Toast 图（32 图）与 round-192 更新日志（新→旧），README 目录树、PRIVACY、许可台账、wiki、PATCH-NOTES、worklog 同步。版本号保持 `1.2.4` / `10204`，权限、依赖与构建配置不变。
+
 ## v1.2.4 round-189（2026-12-21）— 提交后正确性审计（bundle 重建）
 
 > 基线 `upload@7df41c6`（round-188 工作树）。修复 H-1 `_needsShredderFEN` 指定内车检查、H-2 统计页 `executeMove` 指定车优先易位权、M-1 开头标签扫描（含畸形带引号标签整体拒绝）、M-2 `StatsActivity.statsCancelPendingImports()` 中断后台 PGN 读线程；补充黑方/后翼对称测试与负例。round-188 历史构建与发布记录保持原值。

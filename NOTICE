@@ -315,3 +315,13 @@ data set, dependency or network endpoint); the Java classification remains
 AGPL v3 = 7 files, GPL v3 = 14 files (21 total). `LICENSE&NOTICE.zip` is
 deliberately left untouched; root `NOTICE` is the current classification list,
 and the archive still records the owner-maintained prior snapshot.
+
+Round-192 note (2026-12-22): no Java file, JS module, third-party component,
+data set, dependency or network endpoint was added or reclassified. The
+change is limited to existing GPL v3 JS source files (`tablebase.js`,
+`game-logic.js`), the rebuilt `chess.html`, AGPL v3 verifier/documentation
+files and an embedded figure in the manual. The Java classification remains
+AGPL v3 = 7 files, GPL v3 = 14 files (21 total), and the 15 license ledgers
+are unchanged. `LICENSE&NOTICE.zip` is deliberately untouched; the
+maintainer-updated archive remains authoritative and root `NOTICE` is the
+current classification list.

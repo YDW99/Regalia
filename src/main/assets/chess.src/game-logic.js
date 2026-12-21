@@ -285,6 +285,8 @@ const _i18n={
 // v1.2.4 round-86 (P0-27): multi-game PGN import notice.
 'pgn_multi_game_notice':{zh:'该 PGN 含多局，仅导入第 1 局',en:'This PGN contains multiple games — only the first was imported'},
 'pgn_imported_multi_game':{zh:'导入成功（该 PGN 含多局，仅导入第 1 局）',en:'Imported — this PGN contains multiple games, only the first was imported'},
+// v1.2.4 round-192 (V-01): variations omitted by the bounded RAV expansion.
+'pgn_imported_variations_omitted':{zh:'导入成功（变例过多或嵌套过深，已省略变例，仅保留主线）',en:'Imported — variations omitted (too many or too deeply nested); main line kept'},
 'pgn_file_read_stale':{zh:'已忽略较早选择的文件（对局已更新）',en:'Ignored an earlier file selection — the game has moved on.'},
 // v1.2.4 round-123 (R123-21 / R123-20): only ONE pending PGN file picker at a
 //   time, and the localized text for a failed PGN file read.

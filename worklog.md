@@ -1994,3 +1994,12 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - Bundle：**34,481 LF / 2,112,746 B / SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`**；stats 7,663 LF / 416,762 B。`build-chess.py` 两次重建逐字节一致。
 - 文档/手册：README 与 .github README 目录树、BUILDING、PRIVACY、NOTICE、LICENSES/各 README.license、wiki facts、PATCH-NOTES/worklog 同步；中英文说明书用真实 Playwright/Chromium 重渲染统计页示意图、新增玩家评估图与 round188 新→旧日志。
 - 构建/发布：本地生成 unsigned release 验证包（assets/chess.html 与最终 bundle 一致），验证 Java/资源/R8/打包；宿主安全策略阻止读取用户上传的 `.keystore`，未产出 v1/v2/v3 签名 release APK。未改 key、未 push；真机/模拟器与远端 CI 结果不在本记录中冒充已验证。
+
+## round-192 V-01 PGN 嵌套变例展开预算与双语导入提示（2026-12-22，基线 upload@0482ea3）：bundle 重建
+
+- 变更：`tablebase.js:_parsePGNText` 改为显式栈迭代扁平化，内置深度 1000 / 复制 20,000 token / 字符 200,000 三项硬预算，先扣费后分配，使用 O(1) token 长度前缀和；超限时整批丢弃变例、保留主线、返回 `overBudget:true` 并记录一条 `RAV` 诊断 warning。Worker 源码由 `Function#toString()` 携带同一函数，因此同步/异步路径共享预算。
+- 提示：`game-logic.js` 新增中英双语 `pgn_imported_variations_omitted`；`_pgnNotifyRavOverBudget` 镜像文本阶段标志，成功导入后显示 5 秒 Toast；多局提示优先并在多局分支清标志，`importPGN` 入口同样清标志，失败回滚不泄漏。无新增弹窗、权限或返回键层级变化。
+- 测试：新增 `verifier/v13/round192-rav-budget-test.js` **74 条断言**（A 恶意深度/规模、B 精确边界、C 合法输入冻结差分、D Worker 隔离同源、E 提示/多局/失败优先级、F 结果形状、G 512 KiB 无误报）；旧实现红灯证据 d=1001/141/char=250000 均未识别，d=141 仍展开 10,152 token。接入 `round114-run-all.py`：**28 scripts / 1415 assertions**。
+- Bundle：`build-chess.py` 两次重建逐字节一致，**34,545 LF / 2,116,312 B / SHA-256 f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4**；`stats.html` 与基线逐字节相同（7,825 LF / 415,052 B）。v11/v13 `BUNDLE_SHA256` 与 v13 helper pin 同步。
+- 文档/手册：8 处台账摘要头、`verifier/README.md`、`LIVE-MANIFEST.md`、README 与 `.github/README.md` 目录树、BUILDING、PRIVACY、PATCH-NOTES、wiki facts/ledger、NOTICE 与 README/LICENSE 审计记录同步；中英文 HTML 手册新增由当前生产 bundle 在 Chromium 深色主题真实渲染的 round-192 Toast 图（共 32 图，所有 `img` 均有 alt）、预算说明与最新→最旧更新日志。
+- 构建/交付：以用户上传的 `apk key.zip` 中 release keystore 在隔离临时目录构建 release APK（v1+v2+v3 签名，key 不入库），交付根 `upload.zip`、直推补丁包与签名 APK；未执行远端 GitHub 写入（直推清单交用户/确认后执行）。
