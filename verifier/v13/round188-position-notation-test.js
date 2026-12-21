@@ -88,6 +88,66 @@ for (const key of ['badKings', 'badPawn', 'badSide', 'badClock', 'badEp']) {
 check(mainResults.goodEp === true, 'P07 a structurally valid en-passant target is accepted', mainResults.goodEp);
 check(mainResults.missingAdapter === false, 'P08 missing inCheck adapter fails closed');
 
+// v1.2.4 round-191: the strict FEN validator's remaining rejection boundaries.
+//   Each group is a negative corpus for one validation rule (structure, clocks/
+//   castling, en-passant geometry, side-not-to-move check, length/separators).
+{
+  const boundary = H.run(sandbox, `(function(){
+    const valid='4k3/8/8/8/8/8/8/4K3 w - - 0 1';
+    const fens={
+      tooMany: valid+' x',
+      oneField: '4k3/8/8/8/8/8/8/4K3',
+      nineRanks: '4k3/8/8/8/8/8/8/8/4K3 w - - 0 1',
+      shortRank: '4k3/8/8/8/8/8/8/4K2 w - - 0 1',
+      doubleDigit: '4k3/8/8/8/8/8/8/44K3 w - - 0 1',
+      emptyRank: '4k3//8/8/8/8/8/4K3 w - - 0 1',
+      badPiece: '4k3/8/8/8/8/8/8/4K2X w - - 0 1',
+      noBlackKing: '8/8/8/8/8/8/8/4K3 w - - 0 1',
+      twoBlackKings: '3k1k2/8/8/8/8/8/8/4K3 w - - 0 1',
+      fullZero: '4k3/8/8/8/8/8/8/4K3 w - - 0 0',
+      fullNeg: '4k3/8/8/8/8/8/8/4K3 w - - 0 -1',
+      halfNeg: '4k3/8/8/8/8/8/8/4K3 w - - -1 1',
+      halfPlus: '4k3/8/8/8/8/8/8/4K3 w - - +1 1',
+      castlingBad: '4k3/8/8/8/8/8/8/4K3 w KQx - 0 1',
+      castlingUnknown: '4k3/8/8/8/8/8/8/4K3 w Z - 0 1',
+      epWrongRank: '4k3/8/8/8/8/8/8/4K3 w - e6 0 1',
+      epWrongPawn: '4k3/8/8/3Pp3/8/8/8/4K3 w - d6 0 1',
+      epOccupied: '4k3/8/8/8/3pP3/4P3/8/4K3 b - e3 0 1',
+      epOriginOccupied: '4k3/3p4/8/3pP3/8/8/8/4K3 w - d6 0 1',
+      nonMoverCheck: '4k3/4R3/8/8/8/8/8/4K3 w - - 0 1'
+    };
+    const out={};
+    for(const k in fens) out[k]=!!fenToState(fens[k]);
+    out.moverCheckLegal=!!fenToState('4k3/4R3/8/8/8/8/8/4K3 b - - 0 1');
+    const noCapturer=fenToState('4k3/8/8/3p4/8/8/8/4K3 w - d6 0 1');
+    out.epNoCapturer=!!noCapturer;
+    out.epNoCapturerTarget=noCapturer?JSON.stringify(noCapturer.enPassantTarget):'missing';
+    const blackEp=fenToState('4k3/8/8/8/2pP4/8/8/4K3 b - d3 0 1');
+    out.epBlackValid=!!blackEp;
+    out.epBlackTarget=blackEp?JSON.stringify(blackEp.enPassantTarget):'missing';
+    out.pad200=!!fenToState(valid.padEnd(200,' '));
+    out.pad201=!!fenToState(valid.padEnd(201,' '));
+    out.tabs=!!fenToState('4k3/8/8/8/8/8/8/4K3\\tw\\t-\\t-\\t0\\t1');
+    return out;
+  })()`);
+  const structural=['tooMany','oneField','nineRanks','shortRank','doubleDigit','emptyRank','badPiece','noBlackKing','twoBlackKings'];
+  check(structural.every(k=>boundary[k]===false),
+    'P13 strict parser rejects wrong field/rank counts, consecutive digits, unknown pieces and missing/duplicate kings', boundary);
+  const clocksCastling=['fullZero','fullNeg','halfNeg','halfPlus','castlingBad','castlingUnknown'];
+  check(clocksCastling.every(k=>boundary[k]===false),
+    'P14 strict parser rejects non-positive fullmove/negative clocks and illegal castling characters', boundary);
+  check(boundary.nonMoverCheck===false&&boundary.moverCheckLegal===true,
+    'P15 a position where the side not to move is in check is rejected while the mover in check is legal', boundary);
+  check(boundary.epWrongRank===false&&boundary.epWrongPawn===false
+      &&boundary.epOccupied===false&&boundary.epOriginOccupied===false
+      &&boundary.epNoCapturer===true&&boundary.epNoCapturerTarget==='null'
+      &&boundary.epBlackValid===true&&boundary.epBlackTarget==='{"row":5,"col":3}',
+    'P16 structurally impossible en-passant targets are rejected; a valid target with no capturer parses without a capture right, and the black-turn target works',
+    boundary);
+  check(boundary.pad200===true&&boundary.pad201===false&&boundary.tabs===true,
+    'P17 the 200-character FEN boundary is inclusive, 201 is rejected, and tabs separate fields', boundary);
+}
+
 // The Statistics page wrapper must agree with the main page on the same
 // fixtures. It is evaluated from the generated stats.html, not a source copy.
 {
@@ -109,6 +169,12 @@ check(mainResults.missingAdapter === false, 'P08 missing inCheck adapter fails c
     'P09 stats wrapper has the same F-02 result', sK && sK.castlingRights);
   check(!!sTwo && !sBadKings && !sBadPawn,
     'P10 stats wrapper accepts two fields and rejects illegal kings/pawn like the main page');
+  const sBadCastling=statsFen('4k3/8/8/8/8/8/8/4K3 w KQx - 0 1');
+  const sBadEp=statsFen('4k3/8/8/8/8/8/8/4K3 w - e6 0 1');
+  const sPad200=statsFen('4k3/8/8/8/8/8/8/4K3 w - - 0 1'.padEnd(200,' '));
+  const sPad201=statsFen('4k3/8/8/8/8/8/8/4K3 w - - 0 1'.padEnd(201,' '));
+  check(!sBadCastling && !sBadEp && !!sPad200 && !sPad201,
+    'P18 stats wrapper rejects the same castling/en-passant boundaries and enforces the 200-character limit');
 }
 
 // Every page wrapper must call the shared implementation, not a private copy.
