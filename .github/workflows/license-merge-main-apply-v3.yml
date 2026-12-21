@@ -1,0 +1,41 @@
+name: license-rebase-upload-apply
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/license-merge-main-apply-v3.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  rebase-upload-on-main:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout upload
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: upload
+          fetch-depth: 1
+      - name: Recreate upload snapshot as one linear commit on main
+        run: |
+          exec > >(tee /tmp/rebase-bridge.log) 2>&1
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "::error title=rebase-bridge::$rc $(tail -12 /tmp/rebase-bridge.log | tr "\n" " ")"; fi' EXIT
+          set -euxo pipefail
+          git rm -- .github/workflows/license-merge-main-apply.yml .github/workflows/license-merge-main-apply-v2.yml .github/workflows/license-merge-main-apply-v3.yml
+          git add -A
+          TREE=$(git write-tree)
+          UP_HEAD=$(git rev-parse HEAD)
+          git fetch --depth 1 origin main
+          MAIN_TIP=$(git rev-parse FETCH_HEAD)
+          echo "upload_head=$UP_HEAD"
+          echo "main_tip=$MAIN_TIP"
+          echo "tree=$TREE"
+          test "$TREE" = "1017db70199cbbb5ec64175b9dbc659c28db8036"
+          test "$MAIN_TIP" = "f7426b71a6fb1bd3abb42afdcf0c33feeb31867b"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          NEW=$(git commit-tree "$TREE" -p "$MAIN_TIP" -m 'docs(license): sync v13 pin and docs to owner-updated LICENSE&NOTICE.zip')
+          echo "new_commit=$NEW"
+          git push --force-with-lease=refs/heads/upload:"$UP_HEAD" origin "$NEW:refs/heads/upload"
