@@ -122,5 +122,68 @@ check(model.mw.score === '#+1' && model.mb.score === '#+1' &&
   check(call.w.includes('role="status"') && call.w.includes('aria-label='),
     'E11 stats summary is announced as a status with an accessible label');
 }
+// v1.2.4 round-191: the shared threshold/emoji/description contract and the
+//   generated stats copy must stay identical at every bucket boundary.
+{
+  const buckets = H.run(sandbox, `(function(){
+    const evs=[-601,-600,-599,-351,-350,-349,-151,-150,-149,-51,-50,-49,0,50,51,150,151,350,351,600,601];
+    return {
+      map: evs.map(function(v){return [v, evalBucketForCp(v)];}),
+      emoji: [-4,-3,-2,-1,0,1,2,3,4].map(function(b){return evalPlayerEmoji(b);}),
+      desc: [-4,-3,-2,-1,0,1,2,3,4].map(function(b){return evalPlayerDescKey(b);}),
+      nonFinite: {
+        infW: evalPlayerValue(Infinity,'white'),
+        infB: evalPlayerValue(-Infinity,'black'),
+        nan: evalPlayerValue(NaN,'black'),
+        str: evalPlayerValue('151','white'),
+        report: evalPlayerReport(Infinity,'black'),
+        bucket: evalPlayerBucket(NaN,'white')
+      }
+    };
+  })()`);
+  const expectedMap = {
+    '-601':-4,'-600':-4,'-599':-3,'-351':-3,'-350':-3,'-349':-2,
+    '-151':-2,'-150':-2,'-149':-1,'-51':-1,'-50':-1,'-49':0,
+    '0':0,'50':0,'51':1,'150':1,'151':2,'350':2,'351':3,'600':3,'601':4
+  };
+  const gotMap = {};
+  for (const [ev, bucket] of buckets.map) gotMap[String(ev)] = bucket;
+  check(Object.keys(expectedMap).every(k => gotMap[k] === expectedMap[k]),
+    'E12 evalBucketForCp keeps the exact positive/negative threshold boundaries', gotMap);
+  const emoji = ['💀','😱','😰','😟','😐','🙂','😊','😄','🏆'];
+  check(JSON.stringify(buckets.emoji) === JSON.stringify(emoji),
+    'E13 every bucket -4..4 maps to its exact player-report emoji', buckets.emoji);
+  const desc = ['you_losing','huge_dis','disadvantage','slight_dis','equal_pos',
+    'slight_adv','advantage','huge_adv','you_winning'];
+  check(JSON.stringify(buckets.desc) === JSON.stringify(desc),
+    'E14 every bucket -4..4 maps to its exact description key', buckets.desc);
+  check(buckets.nonFinite.infW === null && buckets.nonFinite.infB === null
+      && buckets.nonFinite.nan === null && buckets.nonFinite.str === null
+      && buckets.nonFinite.report === null && buckets.nonFinite.bucket === null,
+    'E15 non-finite and non-numeric eval inputs return null instead of a bucket or report',
+    buckets.nonFinite);
+
+  const html = fs.readFileSync(path.join(ROOT, 'src/main/assets/stats.html'), 'utf8');
+  const names = ['evalPlayerSign','evalBucketForCp','evalPlayerValue','evalPlayerBucket',
+    'evalPlayerEmoji','evalPlayerDescKey','evalPlayerReport'];
+  const statsSource = names.map(n => extractFunction(html, n)).join('\n');
+  const statsCtx = vm.createContext({});
+  vm.runInContext(statsSource, statsCtx);
+  const corpus = [-601,-600,-599,-351,-350,-150,-149,-51,-50,-49,0,50,51,150,151,350,351,600,601,
+    NaN, Infinity, -Infinity, '151'];
+  let parityBad = [];
+  for (const v of corpus) {
+    for (const color of ['white','black']) {
+      const a = H.run(sandbox, 'JSON.stringify(evalPlayerReport(' +
+        (Number.isNaN(v) ? 'NaN' : String(v)) + ',' + JSON.stringify(color) + '))');
+      const b = vm.runInContext('JSON.stringify(evalPlayerReport(' +
+        (Number.isNaN(v) ? 'NaN' : String(v)) + ',' + JSON.stringify(color) + '))', statsCtx);
+      if (a !== b) parityBad.push({v: String(v), color, main: a, stats: b});
+    }
+  }
+  check(parityBad.length === 0 && names.every(n => statsSource.includes('function ' + n + '(')),
+    'E16 the generated stats.html player-report copy matches the shared module across all boundaries',
+    parityBad);
+}
 console.log('round188-evaluation-pov: passed=' + passed + ' failed=' + failed + ' total=' + (passed + failed));
 if (failed) process.exitCode = 1;

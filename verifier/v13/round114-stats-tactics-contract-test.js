@@ -353,6 +353,45 @@ function renderWithEvals(pgn,evals){
     'B14 %emt before the first move and after the result is discarded; per-move %emt stays aligned',emt.usedTimes);
   check(emt.usedTimes.reduce((a,b)=>a+b,0)===5,'B14 per-move %emt totals 5s across the two moves');
 }
+// v1.2.4 round-191: the extracted stats header scanner's '%' escape-line branch
+//   and malformed-tag recovery. A '%' in column 0 is a PGN escape line; a fake
+//   [FEN]/[TimeControl] there must not hijack the real header, while an indented
+//   '%' is ordinary text and ends the opening tag section.
+{
+  const realFen='4k3/8/8/8/8/8/8/4K3 w - - 0 1';
+  const fakeFen='8/8/8/8/8/8/8/8 b - - 0 1';
+  const pctBefore='%[FEN "'+fakeFen+'"]\n[FEN "'+realFen+'"]\n1. e4 *';
+  const pctOnly='%[FEN "'+fakeFen+'"]\n1. e4 *';
+  const pctAfter='[FEN "'+realFen+'"]\n%[FEN "'+fakeFen+'"]\n1. e4 *';
+  const pctIndented='  %[FEN "'+fakeFen+'"]\n1. e4 *';
+  check(run('_statsFindFenHeader('+JSON.stringify(pctBefore)+')')===realFen
+      &&run('_statsFindFenHeader('+JSON.stringify(pctOnly)+')')===null
+      &&run('_statsFindFenHeader('+JSON.stringify(pctAfter)+')')===realFen
+      &&run('_statsFindFenHeader('+JSON.stringify(pctIndented)+')')===null,
+    'R191 a first-column % escape line is skipped whole while an indented % ends the tag section',
+    {before:run('_statsFindFenHeader('+JSON.stringify(pctBefore)+')'),
+     only:run('_statsFindFenHeader('+JSON.stringify(pctOnly)+')'),
+     after:run('_statsFindFenHeader('+JSON.stringify(pctAfter)+')')});
+  const pctTc='%[TimeControl "999+0"]\n[TimeControl "60+5"]\n1. e4 {[%clk 0:00:55]} e5 {[%clk 0:00:50]} *';
+  const pctTcOnly='%[TimeControl "999+0"]\n1. e4 {[%clk 0:00:55]} e5 {[%clk 0:00:50]} *';
+  const tmPct=run('extractMoveTimes('+JSON.stringify(pctTc)+')');
+  const tmPctOnly=run('extractMoveTimes('+JSON.stringify(pctTcOnly)+')');
+  check(tmPct.hasTimeControl===true&&tmPct.baseTime===60&&tmPct.increment===5
+      &&tmPct.usedTimes[0]===10&&tmPct.usedTimes[1]===15
+      &&tmPctOnly.hasTimeControl===false&&tmPctOnly.usedTimes[0]===null&&tmPctOnly.usedTimes[1]===null,
+    'R191 an escape-line [TimeControl] neither overrides the real clock header nor fabricates move times',
+    {base:tmPct.baseTime,inc:tmPct.increment,used:tmPct.usedTimes,only:tmPctOnly.hasTimeControl});
+  const badQuoted='[Bad "x" trailing]\n[FEN "'+realFen+'"]\n1. e4 *';
+  const badUnquoted='[Bad '+realFen+' b trailing]\n[FEN "'+realFen+'"]\n1. e4 *';
+  const badOnly='[FEN "'+fakeFen+'" trailing]\n1. e4 *';
+  check(run('_statsFindFenHeader('+JSON.stringify(badQuoted)+')')===realFen
+      &&run('_statsFindFenHeader('+JSON.stringify(badUnquoted)+')')===realFen
+      &&run('_statsFindFenHeader('+JSON.stringify(badOnly)+')')===null,
+    'R191 malformed tags skip to their terminator and parsing resumes at the next real FEN tag',
+    {quoted:run('_statsFindFenHeader('+JSON.stringify(badQuoted)+')'),
+     unquoted:run('_statsFindFenHeader('+JSON.stringify(badUnquoted)+')'),
+     only:run('_statsFindFenHeader('+JSON.stringify(badOnly)+')')});
+}
 // v1.2.4 round-166 (B15): both import entry points clear the FEN view selection.
 {
   // v1.2.4 round-180 (D05): paste now runs through the in-page dialog instead of
