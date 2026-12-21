@@ -7,7 +7,7 @@
 
 > 基线 `upload@7df41c6`（round-188 工作树）。修复 H-1 `_needsShredderFEN` 指定内车检查、H-2 统计页 `executeMove` 指定车优先易位权、M-1 开头标签扫描（含畸形带引号标签整体拒绝）、M-2 `StatsActivity.statsCancelPendingImports()` 中断后台 PGN 读线程；补充黑方/后翼对称测试与负例。round-188 历史构建与发布记录保持原值。
 >
-> 当前 `src/main/assets/chess.html`：**34,491 LF / 2,113,606 B** / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**7,698 LF / 418,842 B**。版本号保持 `1.2.4` / `10204`，不改签名配置、权限或构建依赖。
+> 当前 `src/main/assets/chess.html`：**34,491 LF / 2,113,606 B** / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**7,825 LF / 415,052 B**。版本号保持 `1.2.4` / `10204`，不改签名配置、权限或构建依赖。
 
 ## v1.2.4 round-188（2026-12-21）— 共享 Position Notation、可信构建与 unsigned release 验证（bundle 重建）
 

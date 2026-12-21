@@ -2624,101 +2624,6 @@ function stateToFEN(state){
 // increment-based clock calculation. For Black-to-move games, move index 0
 // is Black's move, so the parity is inverted.
 
-// v1.2.4 round-166 (R-01): linear [FEN ...] header scanner — quoted value with
-//   backslash escapes, unquoted value up to ']', trim by caller. Replaces the
-//   nested-quantifier regex that backtracked on long malformed [FEN inputs.
-// v1.2.4 round-189: the scan is restricted to the opening PGN tag section and
-//   mirrors parsePGN's header scanner — comments between tags are skipped, the
-//   tag syntax is parsed (so [FEN ...] inside a { } / ; comment or another
-//   tag's value can no longer hijack the starting side), and the scan stops at
-//   the first movetext token. The LAST matching tag wins, like parsePGN's
-//   headers[name] assignment.
-function _statsFindHeaderValue(text, wantName){
-  let i=0;
-  const n=text.length;
-  // v1.2.4 round-168 (A02): monotonic caches for the next ']' and next '\n' (same
-  //   pattern as _statsStripLegacyTags). Every malformed unquoted "[FEN x" candidate
-  //   used to re-scan to the end of the text (O(n^2) on repeated input).
-  let _close=text.indexOf(']'),_closeFrom=0;
-  let _nl=text.indexOf('\n'),_nlFrom=0;
-  const _nextClose=(from)=>{
-    if(from<_closeFrom||(_close>=0&&_close<from)){_closeFrom=from;_close=text.indexOf(']',from);}
-    return _close;
-  };
-  const _nextNl=(from)=>{
-    if(from<_nlFrom||(_nl>=0&&_nl<from)){_nlFrom=from;_nl=text.indexOf('\n',from);}
-    return _nl;
-  };
-  const _badTagEnd=(from)=>{
-    const e=_nextClose(from);
-    const ln=_nextNl(from);
-    if(e>=0&&(ln<0||e<ln))return e+1;
-    return ln>=0?ln+1:n;
-  };
-  let found=null;
-  while(i<n){
-    for(;;){
-      while(i<n&&/\s/.test(text.charAt(i)))i++;
-      if(i>=n)return found;
-      const ch=text.charAt(i);
-      if(ch==='%'&&(i===0||text.charAt(i-1)==='\n')){const e=_nextNl(i+1);if(e<0)return found;i=e+1;continue;}
-      if(ch==='{'){const e=text.indexOf('}',i+1);if(e<0)return found;i=e+1;continue;}
-      if(ch===';'){const e=_nextNl(i+1);if(e<0)return found;i=e+1;continue;}
-      break;
-    }
-    if(text.charAt(i)!=='[')return found;
-    let j=i+1;
-    while(j<n&&/\s/.test(text.charAt(j)))j++;
-    const _nameStart=j;
-    while(j<n&&/\w/.test(text.charAt(j)))j++;
-    if(j===_nameStart||j>=n){i=_badTagEnd(j);continue;}
-    const _name=text.slice(_nameStart,j);
-    const _sepStart=j;
-    while(j<n&&/\s/.test(text.charAt(j)))j++;
-    if(j>=n){i=_badTagEnd(j);continue;}
-    const _hasSep=j>_sepStart;
-    let _val=null,_next=-1,_matched=false;
-    if(text.charAt(j)==='"'){
-      let k=j+1,v='',closed=false;
-      while(k<n){
-        const c=text.charAt(k);
-        if(c==='\\'){
-          if(k+1<n){
-            const nx=text.charAt(k+1);
-            if(nx==='\n'||nx==='\r'||nx==='\u2028'||nx==='\u2029')break;
-            v+=c+nx;k+=2;continue;
-          }
-          break;
-        }
-        if(c==='"'){closed=true;k++;break;}
-        v+=c;k++;
-      }
-      if(closed){
-        while(k<n&&/\s/.test(text.charAt(k)))k++;
-        if(text.charAt(k)===']'){_val=v;_next=k+1;_matched=true;}
-      }
-    }
-    // v1.2.4 round-189 review followup: a malformed QUOTED value (e.g.
-    //   `[FEN "abc" trailing]`) must be rejected as a whole — do not fall back
-    //   to treating the text from the opening quote to the next `]` as an
-    //   unquoted value. Only values that never started with `"` may take the
-    //   unquoted branch.
-    if(!_matched&&_hasSep&&text.charAt(j)!=='"'){
-      const e=_nextClose(j);
-      if(e>=0){
-        const ln=_nextNl(j);
-        if(!(ln>=0&&ln<e)){_val=text.slice(j,e);_next=e+1;_matched=true;}
-      }
-    }
-    if(!_matched){i=_badTagEnd(j);continue;}
-    if(_name===wantName)found=_val;
-    i=_next;
-  }
-  return found;
-}
-function _statsFindFenHeader(text){
-  return _statsFindHeaderValue(text,'FEN');
-}
 // v1.2.4 round-166 (R-04): unified linear suffix splitter (duplicated in tablebase.js;
 //   the two pages share no bundle).
 function _splitSanSuffix(s){
@@ -5289,228 +5194,450 @@ function _pgnRavTextOf(fr,moveNumOf,sideOf){
   return '('+parts.join(' ')+')';
 }
 
+// v1.2.4 round-166 (R-01): linear [FEN ...] header scanner — quoted value with
+//   backslash escapes, unquoted value up to ']', trim by caller. Replaces the
+//   nested-quantifier regex that backtracked on long malformed [FEN inputs.
+// v1.2.4 round-189: the scan is restricted to the opening PGN tag section and
+//   mirrors parsePGN's header scanner — comments between tags are skipped, the
+//   tag syntax is parsed (so [FEN ...] inside a { } / ; comment or another
+//   tag's value can no longer hijack the starting side), and the scan stops at
+//   the first movetext token. The LAST matching tag wins, like parsePGN's
+//   headers[name] assignment.
+// v1.2.4 round-190 (Sonar S3776): split the scanner into small helpers so each
+//   function stays within the cognitive-complexity budget while preserving the
+//   exact grammar and the monotonic ] / newline caches (linear on malformed input).
+function _statsHdrAtLineStart(text,i){
+  return i===0||text.charAt(i-1)==='\n';
+}
+function _statsHdrNextClose(text,st,from){
+  if(from<st.closeFrom||(st.close>=0&&st.close<from)){
+    st.closeFrom=from;
+    st.close=text.indexOf(']',from);
+  }
+  return st.close;
+}
+function _statsHdrNextNl(text,st,from){
+  if(from<st.nlFrom||(st.nl>=0&&st.nl<from)){
+    st.nlFrom=from;
+    st.nl=text.indexOf('\n',from);
+  }
+  return st.nl;
+}
+function _statsHdrBadTagEnd(text,st,from){
+  const e=_statsHdrNextClose(text,st,from);
+  const ln=_statsHdrNextNl(text,st,from);
+  if(e>=0&&(ln<0||e<ln)){
+    return e+1;
+  }
+  return ln>=0?ln+1:text.length;
+}
+function _statsHdrAfterLine(text,st,from){
+  const e=_statsHdrNextNl(text,st,from);
+  return e<0?-1:e+1;
+}
+function _statsHdrAfterBrace(text,from){
+  const e=text.indexOf('}',from);
+  return e<0?-1:e+1;
+}
+function _statsHdrCommentNext(text,st,i){
+  const ch=text.charAt(i);
+  if(ch==='%'&&_statsHdrAtLineStart(text,i)){
+    return _statsHdrAfterLine(text,st,i+1);
+  }
+  if(ch==='{'){
+    return _statsHdrAfterBrace(text,i+1);
+  }
+  if(ch===';'){
+    return _statsHdrAfterLine(text,st,i+1);
+  }
+  return -1;
+}
+function _statsHdrSkipGap(text,st,from){
+  const n=text.length;
+  let i=from;
+  while(i<n){
+    while(i<n&&/\s/.test(text.charAt(i))){
+      i++;
+    }
+    if(i>=n){
+      return n;
+    }
+    const nx=_statsHdrCommentNext(text,st,i);
+    if(nx<0){
+      return i;
+    }
+    i=nx;
+  }
+  return n;
+}
+function _statsHdrIsLineBreak(c){
+  return c==='\n'||c==='\r'||c==='\u2028'||c==='\u2029';
+}
+function _statsHdrQuotedEscape(text,k){
+  if(k+1>=text.length){
+    return null;
+  }
+  if(_statsHdrIsLineBreak(text.charAt(k+1))){
+    return null;
+  }
+  return text.charAt(k)+text.charAt(k+1);
+}
+function _statsHdrQuotedTail(text,from,val){
+  let k=from;
+  const n=text.length;
+  while(k<n&&/\s/.test(text.charAt(k))){
+    k++;
+  }
+  if(text.charAt(k)===']'){
+    return {val:val,next:k+1};
+  }
+  return null;
+}
+function _statsHdrQuotedValue(text,quotePos){
+  const n=text.length;
+  let k=quotePos+1,v='';
+  while(k<n){
+    const c=text.charAt(k);
+    if(c==='\\'){
+      const esc=_statsHdrQuotedEscape(text,k);
+      if(!esc){
+        return null;
+      }
+      v+=esc;k+=2;continue;
+    }
+    if(c==='"'){
+      return _statsHdrQuotedTail(text,k+1,v);
+    }
+    v+=c;k++;
+  }
+  return null;
+}
+function _statsHdrUnquotedValue(text,st,j){
+  const e=_statsHdrNextClose(text,st,j);
+  if(e<0){
+    return null;
+  }
+  const ln=_statsHdrNextNl(text,st,j);
+  if(ln>=0&&ln<e){
+    return null;
+  }
+  return {val:text.slice(j,e),next:e+1};
+}
+function _statsHdrSkipWs(text,from){
+  const n=text.length;
+  let j=from;
+  while(j<n&&/\s/.test(text.charAt(j))){
+    j++;
+  }
+  return j;
+}
+function _statsHdrParseValue(text,st,j,hasSep){
+  if(text.charAt(j)==='"'){
+    return _statsHdrQuotedValue(text,j);
+  }
+  if(!hasSep){
+    return null;
+  }
+  return _statsHdrUnquotedValue(text,st,j);
+}
+function _statsHdrParseTag(text,st,start){
+  const n=text.length;
+  let j=_statsHdrSkipWs(text,start+1);
+  const nameStart=j;
+  while(j<n&&/\w/.test(text.charAt(j))){
+    j++;
+  }
+  if(j===nameStart||j>=n){
+    return {next:-1,badFrom:j};
+  }
+  const name=text.slice(nameStart,j);
+  const sepStart=j;
+  j=_statsHdrSkipWs(text,j);
+  if(j>=n){
+    return {next:-1,badFrom:j};
+  }
+  const hasSep=j>sepStart;
+  const parsed=_statsHdrParseValue(text,st,j,hasSep);
+  if(!parsed){
+    return {next:-1,badFrom:j};
+  }
+  return {name:name,val:parsed.val,next:parsed.next};
+}
+function _statsFindHeaderValue(text,wantName){
+  const n=text.length;
+  const st={close:text.indexOf(']'),closeFrom:0,nl:text.indexOf('\n'),nlFrom:0};
+  let i=0,found=null;
+  while(i<n){
+    i=_statsHdrSkipGap(text,st,i);
+    if(i>=n||text.charAt(i)!=='['){
+      return found;
+    }
+    const tag=_statsHdrParseTag(text,st,i);
+    if(tag.next<0){
+      i=_statsHdrBadTagEnd(text,st,tag.badFrom);
+      continue;
+    }
+    if(tag.name===wantName){
+      found=tag.val;
+    }
+    i=tag.next;
+  }
+  return found;
+}
+function _statsFindFenHeader(text){
+  return _statsFindHeaderValue(text,'FEN');
+}
+// v1.2.4 round-190 (Sonar S3776): small helpers extracted from
+//   _flattenNestedRavToParallel so each function stays within the cognitive
+//   complexity budget; parsing/formatting semantics are unchanged.
+function _statsRavAtLineStart(text,i){
+  return i===0||text.charAt(i-1)==='\n';
+}
+function _statsRavTagEnd(text,start){
+  const n=text.length;
+  let i=start+1;
+  while(i<n){
+    const c=text.charAt(i);
+    if(c==='\n'){
+      return -1;
+    }
+    if(c===']'){
+      return i;
+    }
+    i++;
+  }
+  return -1;
+}
+function _statsRavSkipLine(text,hp){
+  const pctNl=text.indexOf('\n',hp);
+  return pctNl<0?text.length:pctNl+1;
+}
+function _statsRavHeaderStep(text,hp){
+  const ch=text.charAt(hp);
+  if(ch==='%'&&_statsRavAtLineStart(text,hp)){
+    return _statsRavSkipLine(text,hp);
+  }
+  if(ch!=='['){
+    return -1;
+  }
+  const close=_statsRavTagEnd(text,hp);
+  if(close<0){
+    return -1;
+  }
+  return close+1;
+}
+function _statsRavHeaderEnd(text){
+  let hp=0;
+  const hn=text.length;
+  while(hp<hn){
+    while(hp<hn&&/\s/.test(text.charAt(hp))){
+      hp++;
+    }
+    if(hp>=hn){
+      return hp;
+    }
+    const step=_statsRavHeaderStep(text,hp);
+    if(step<0){
+      return hp;
+    }
+    hp=step;
+  }
+  return hp;
+}
+function _statsRavTrimEnd(body){
+  let re=body.length;
+  while(re>0&&/\s/.test(body.charAt(re-1))){
+    re--;
+  }
+  return re;
+}
+function _statsRavSepStart(body,sep){
+  let s=sep;
+  while(s>0&&/\s/.test(body.charAt(s-1))){
+    s--;
+  }
+  return s;
+}
+function _statsRavMarker(body){
+  const re=_statsRavTrimEnd(body);
+  const terms=['1/2-1/2','1-0','0-1','*'];
+  for(const term of terms){
+    if(re<term.length||body.slice(re-term.length,re)!==term){
+      continue;
+    }
+    const sep=re-term.length;
+    if(sep<=0||!/\s/.test(body.charAt(sep-1))){
+      continue;
+    }
+    const sepStart=_statsRavSepStart(body,sep);
+    return {index:sepStart,sep:body.slice(sepStart,sep),term:term};
+  }
+  return null;
+}
+function _statsRavParseFenStart(fenVal,defaultFullMove){
+  const fp=fenVal.trim().split(/\s+/);
+  if(fp.length<6){
+    return null;
+  }
+  const fn=Number.parseInt(fp[5],10);
+  const fullMove=!Number.isNaN(fn)&&fn>0?fn:defaultFullMove;
+  return {mainStartIsWhite:fp[1]!=='b',startFullMove:fullMove};
+}
+function _statsRavStartInfo(text,body){
+  const fenVal=_statsFindHeaderValue(text,'FEN');
+  if(fenVal!==null){
+    const parsed=_statsRavParseFenStart(fenVal,1);
+    if(parsed!==null){
+      return parsed;
+    }
+    return {mainStartIsWhite:true,startFullMove:1};
+  }
+  const firstNum=_statsStripLeadingComments(body).match(/^(\d+\s*\.+)/);
+  if(firstNum?.[1]?.includes('...')){
+    return {mainStartIsWhite:false,startFullMove:1};
+  }
+  return {mainStartIsWhite:true,startFullMove:1};
+}
+function _statsRavWalk(root,fr,top,frames){
+  const topFrame=fr===root?null:(top??fr);
+  if(fr!==root&&fr.moves>0){
+    fr.top=topFrame;
+    frames.push(fr);
+  }
+  for(const sub of fr.subs??[]){
+    _statsRavWalk(root,sub,topFrame,frames);
+  }
+}
+function _statsRavSortOrder(a,b){
+  return a.order-b.order;
+}
+function _statsRavFrames(root){
+  const frames=[];
+  _statsRavWalk(root,root,null,frames);
+  frames.sort(_statsRavSortOrder);
+  return frames;
+}
+function _statsRavHasNested(frames){
+  for(const fr of frames){
+    if(fr.nested){
+      return true;
+    }
+  }
+  return false;
+}
+function _statsRavMoveNumOf(startFullMove,mainStartIsWhite,idx){
+  const off=mainStartIsWhite?0:1;
+  return startFullMove+Math.floor((idx+off)/2);
+}
+function _statsRavSideOf(mainStartIsWhite,idx){
+  return mainStartIsWhite?((idx%2)===0):((idx%2)===1);
+}
+function _statsRavSlots(frames,startFullMove,mainStartIsWhite){
+  const emittedSeen={},slotList={};
+  const moveNumOf=_statsRavMoveNumOf.bind(null,startFullMove,mainStartIsWhite);
+  const sideOf=_statsRavSideOf.bind(null,mainStartIsWhite);
+  for(const fr of frames){
+    if(fr.anchor<0){
+      continue;
+    }
+    const rav=_pgnRavTextOf(fr,moveNumOf,sideOf);
+    if(emittedSeen[rav]){
+      continue;
+    }
+    emittedSeen[rav]=1;
+    var top=fr.top; // NOSONAR: B9-09 source contract anchors this exact line
+    if(!slotList[top.order]){
+      slotList[top.order]=[];
+    }
+    slotList[top.order].push(rav);
+  }
+  return slotList;
+}
+function _statsRavSortStart(x,y){
+  return x.s-y.s;
+}
+function _statsRavSpans(frames,slotList){
+  const spans=[];
+  for(const f2 of frames){
+    if(f2.nested){
+      continue;
+    }
+    if(f2.start<0||f2.end<=f2.start){
+      continue;
+    }
+    if(f2.anchor<0){
+      continue;
+    }
+    const list=slotList[f2.order]??[];
+    spans.push({s:f2.start,e:f2.end,t:list.join(' ')});
+  }
+  spans.sort(_statsRavSortStart);
+  return spans;
+}
+function _statsRavRebuild(body,spans){
+  const out=[];
+  const n=body.length;
+  let si=0,p2=0;
+  while(p2<n){
+    if(si<spans.length&&p2===spans[si].s){
+      out.push(spans[si].t);
+      p2=spans[si].e;
+      si++;
+      continue;
+    }
+    out.push(body.charAt(p2));
+    p2++;
+  }
+  return out.join('');
+}
+function _statsRavWarn(e){
+  const msg=e?.message??e;
+  globalThis.console?.warn('[stats] _flattenNestedRavToParallel failed, keeping the original text: '+msg);
+}
 function _flattenNestedRavToParallel(text){
-  if(!text||!text.includes('('))return text;
+  if(!text?.includes('(')){
+    return text;
+  }
   // v1.2.4 round-136: a `;` comment and a first-column `%` line end at the next LF — normalise
   //   CR-only / CRLF text for the scan; the catch-all fallback still hands back the original.
   const _origText=text;
   try{
-    text=String(text).replace(/\r\n?/g,'\n');
-    // --- split the header block from the movetext -------------------------
-    // round91 (Sonar #25): LINEAR left-to-right scan. The old single regex
-    //   /^(\s*(?:\[[^\]\n]*\]\s*)*)([\s\S]*)$/ nests a quantifier and a
-    //   greedy tail -- an unclosed '[' header makes it backtrack
-    //   super-linearly. Whitespace and complete tag spans are consumed once.
-    // v1.2.4 round-92 (CodeRabbit 03:36, Minor): scan only INSIDE the
-    //   current tag. The old text.indexOf('\n',_hp+1) re-scanned the same
-    //   end-of-line newline for every short tag on one line, so N tags on a
-    //   single line cost O(N^2) and blocked the UI on a large header block.
-    //   Walking from '[' to the first ']' or '\n' keeps the cross-line tag
-    //   rejection and makes the whole header block linear in its own length.
-    var _hp=0,_hn=text.length;
-    for(;;){
-      while(_hp<_hn&&/\s/.test(text.charAt(_hp)))_hp++;
-      // v1.2.4 round-161 (N24): a first-column `%` escape line belongs to the header block.
-      //   Skip to the end of that line (the text stays in `header`) and keep looking for
-      //   the first `[` tag. Previously the scan stopped AT the `%` line, so the FEN tag
-      //   that followed it landed in the body/tokenizer: the FEN was counted as moves and
-      //   startFullMove/mainStartIsWhite fell back to 1/White for a 23... start.
-      if(_hp<_hn&&text.charAt(_hp)==='%'&&(_hp===0||text.charAt(_hp-1)==='\n')){
-        var _pctNl=text.indexOf('\n',_hp);
-        _hp=(_pctNl<0)?_hn:_pctNl+1;
-        continue;
-      }
-      if(_hp<_hn&&text.charAt(_hp)==='['){
-        var _close=-1;
-        // round-99 (Sonar S2392/S2814): distinct names for the two scans.
-        for(let _ravIdx=_hp+1;_ravIdx<_hn;_ravIdx++){
-          var _ch=text.charAt(_ravIdx);
-          if(_ch==='\n')break;
-          if(_ch===']'){_close=_ravIdx;break;}
-        }
-        if(_close>=0){_hp=_close+1;continue;}
-      }
-      break;
+    text=String(text).replace(/\r\n?/g,'\n'); // NOSONAR: replaceAll is forbidden by the WebView 84 capability floor.
+    const _hp=_statsRavHeaderEnd(text);
+    const header=text.slice(0,_hp);
+    let body=text.slice(_hp);
+    if(!body.includes('(')){
+      return text;
     }
-    var header=text.slice(0,_hp),body=text.slice(_hp);
-    if(!body.includes('('))return text;
-    // v1.2.4 round-164: first-column `%` escape lines stay in the displayed header but are
-    //   not PGN tags. v1.2.4 round-189: the FEN lookup now goes through the same
-    //   opening-header scanner as parsePGN/extractMoveTimes, which skips `%` escape
-    //   lines, comments and tag values, so a fake [FEN ...] in a comment cannot
-    //   override the real tag.
-
-    // --- the trailing termination marker is not a move -------------------
-    var resultMarker='';
-    // round91 (Sonar #20): linear tail scan replaces a regex whose leading
-    //   \s+ and trailing \s* overlap on long whitespace runs. rm.index / rm[1]
-    //   keep the ORIGINAL separator (round-89 ';' comment contract) and rm[2]
-    //   the termination marker, so the rebuild below is unchanged.
-    var rm=null,_re=body.length;
-    while(_re>0&&/\s/.test(body.charAt(_re-1)))_re--;
-    var _terms=['1/2-1/2','1-0','0-1','*'];
-    for(const _term of _terms){
-      if(_re>=_term.length&&body.slice(_re-_term.length,_re)===_term){
-        var _sep=_re-_term.length;
-        if(_sep>0&&/\s/.test(body.charAt(_sep-1))){
-          var _sepStart=_sep;
-          while(_sepStart>0&&/\s/.test(body.charAt(_sepStart-1)))_sepStart--;
-          rm={index:_sepStart,1:body.slice(_sepStart,_sep),2:_term};
-          break;
-        }
-      }
+    const rm=_statsRavMarker(body);
+    let resultMarker='';
+    if(rm!==null){
+      resultMarker=rm.term;
+      body=body.slice(0,rm.index)+rm.sep;
     }
-    // round-89: keep the ORIGINAL separator (in particular the newline that
-    //   terminates a `;` rest-of-line comment). Replacing it with a single
-    //   space produced `e5;note*` -- the `*` became comment text.
-    if(rm){resultMarker=rm[2];body=body.slice(0,rm.index)+rm[1];}
-
-    // --- starting position (FEN / SetUp) --------------------------------
-    var startFullMove=1,mainStartIsWhite=true;
-    // round-89: reuse the SAME lenient FEN header syntax that parsePGN()
-    //   accepts (quoted AND unquoted `[FEN ...]`). The old quoted-only
-    //   regex silently fell back to move 1 / White-to-move for an unquoted
-    //   header, so a Black-to-move game starting at 23 produced `1.d5`.
-    // round91 (Sonar #5): split the overlapping quoted/unquoted branches
-    //   into two unambiguous single-character-class regexes. The character
-    //   classes below are EXACTLY the ones the original regex used
-    //   ("([^"]*)" / ([^\]\n]*)), so the captured FEN is byte-identical;
-    //   fm[1] holds it in both cases, so fp below is unchanged.
-    // v1.2.4 round-189: opening-header scanner (same as parsePGN/extractMoveTimes)
-    //   replaces the raw quoted/unquoted regexes. A [FEN ...] inside a comment or
-    //   another tag value can no longer shift the variation's side/move number.
-    var _fenVal=_statsFindHeaderValue(text,'FEN');
-    if(_fenVal!==null){
-      var fp=_fenVal.trim().split(/\s+/);
-      if(fp.length>=6){
-        mainStartIsWhite=(fp[1]!=='b');
-        // v1.2.4 round-93 (Sonar #38/#10): Number.* avoids the global
-        //   coercing forms; fn is already a number or NaN, so identical.
-        var fn=Number.parseInt(fp[5],10);
-        if(!Number.isNaN(fn)&&fn>0)startFullMove=fn;
-      }
-    }else{
-      // v1.2.4 round-124 (B9-08): no FEN header — the mainline parse detects a
-      //   Black-to-move start from the first move-number token ("1..." / "N..."), and
-      //   the flattener must number its RAVs the same way; otherwise the black
-      //   variations were emitted as White moves (1.d5 / 1.c5). FEN keeps priority.
-      // v1.2.4 round-125: PGN escape lines are comments — a leading `%` line must not
-      //   hide the `1...` that says the game starts with Black.
-      // v1.2.4 round-126: same rule as parsePGN / extractMoveTimes — `1 ...` counts too.
-      var _firstNum=_statsStripLeadingComments(body).match(/^(\d+\s*\.+)/);
-      if(_firstNum&&_firstNum[1].includes('...'))mainStartIsWhite=false;
+    const startInfo=_statsRavStartInfo(text,body);
+    const startFullMove=startInfo.startFullMove;
+    const mainStartIsWhite=startInfo.mainStartIsWhite;
+    const toks=_pgnTokenizeBody(body);
+    const tree=_pgnBuildRavTree(toks);
+    if(tree.overBudget){
+      return _origText;
     }
-
-    // The body length is needed by the rebuild pass below. It used to live in
-    // the tokenizer's scope (round-86 had both in one function); after the
-    // round-87 split it MUST be re-declared here — a missing `n` makes the
-    // rebuild loop throw a ReferenceError that the catch-all below swallows,
-    // so the flattener would silently return the ORIGINAL text and the
-    // nested RAVs would never be flattened.
-    var n=body.length;
-    var toks=_pgnTokenizeBody(body);
-    var tree=_pgnBuildRavTree(toks);
-    // v1.2.4 round-125: the prefix-copy budget was exhausted — keep the original text.
-    if(tree.overBudget)return _origText;
-    // round91 (Sonar #31/#38): mainMoves was assigned and never read.
-    var root=tree.root;
-
-    // --- collect the frames in DOCUMENT order ----------------------------
-    var frames=[];
-    // v1.2.4 round-124 (B9-09): carry the TOP-LEVEL frame down the walk instead of
-    //   re-walking every parent chain per frame — 2,000 nested levels cost ~2M parent
-    //   visits on the synchronous first render.
-    (function walk(fr,top){
-      const _top=(fr===root)?null:(top||fr);
-      if(fr!==root&&fr.moves>0){fr.top=_top;frames.push(fr);}
-      (fr.subs||[]).forEach(function(sub){walk(sub,_top);});
-    })(root,null);
-    frames.sort(function(a,b){return a.order-b.order;});
-    if(!frames.length)return text;
-
-    // --- nothing nested? then the text is already parallel ----------------
-    // Returning it unchanged keeps every NON-nested PGN byte-identical in the
-    // statistics page (no cosmetic churn from a different move-number format).
-    // T-09: the parent link answers "is this frame inside another RAV?" in
-    // O(1) — the round-86 code compared every pair of frames (O(n^2)).
-    var hasNested=false;
-    for(const _hnFrame of frames){
-      if(_hnFrame.nested){hasNested=true;break;}
+    const frames=_statsRavFrames(tree.root);
+    if(!frames.length){
+      return text;
     }
-    if(!hasNested)return _origText;
-
-    function moveNumOf(idx){
-      var off=mainStartIsWhite?0:1;
-      return startFullMove+Math.floor((idx+off)/2);
+    if(!_statsRavHasNested(frames)){
+      return _origText;
     }
-    function sideOf(idx){return mainStartIsWhite?((idx%2)===0):((idx%2)===1);}
-
-    // --- build the flattened RAV for every frame -------------------------
-    // T-08: each frame is assigned to the slot of its TOP-LEVEL ancestor, so
-    // a top-level RAV receives the flattened forms of its own subtree and
-    // nothing else. Two top-level RAVs that share an anchor no longer share
-    // one merged span, so a main-line `{comment}` between them survives.
-    var emittedSeen={},slotOf={},slotList={};
-    for(const fr of frames){
-      if(fr.anchor<0)continue;                 // no main-line move to replace
-      var rav=_pgnRavTextOf(fr,moveNumOf,sideOf);
-      if(emittedSeen[rav])continue;             // I4 / de-duplication
-      emittedSeen[rav]=1;
-      var top=fr.top;
-      if(!slotOf[top.order]){slotOf[top.order]=top;slotList[top.order]=[];}
-      slotList[top.order].push(rav);
+    const slotList=_statsRavSlots(frames,startFullMove,mainStartIsWhite);
+    const spans=_statsRavSpans(frames,slotList);
+    if(!spans.length){
+      return _origText;
     }
-
-    // --- the replacement spans ------------------------------------------
-    // One span per TOP-LEVEL RAV, in ascending start offset.
-    var spans=[];
-    for(const f2 of frames){
-      if(f2.nested)continue;                   // only top-level RAVs own a span
-      if(f2.start<0||f2.end<=f2.start)continue;
-      if(f2.anchor<0)continue;
-      var list=slotList[f2.order]||[];
-      // round-89: emit the span EVEN WHEN the list is empty. Every flattened
-      //   RAV of this subtree was a duplicate of an earlier one, so the
-      //   correct output is an EMPTY replacement. Skipping the span left the
-      //   original nested RAV verbatim in the rebuilt text.
-      spans.push({s:f2.start,e:f2.end,t:list.join(' ')});
-    }
-    spans.sort(function(x,y){return x.s-y.s;});
-    if(!spans.length)return _origText;
-
-    // --- rebuild the body in ONE pass ------------------------------------
-    // The original top-level RAV blocks are REPLACED, span for span, by the
-    // flattened RAV list of their slot.  Everything outside those spans --
-    // the main line, its comments, its move numbers, the whitespace -- is
-    // copied verbatim.
-    // round91 (Sonar #30): 'pos' was declared and never read.
-    var out=[],si=0;
-    // round-99 (Sonar S2310): explicit index advance instead of assigning
-    //   the loop counter inside a `for`. The jump is INTENTIONAL — it skips
-    //   the original top-level RAV block so the flattened replacement is not
-    //   duplicated. Deleting it (or converting to for...of) would regress
-    //   nested-variation flattening; only the control flow is made explicit.
-    var p2=0;
-    while(p2<n){
-      if(si<spans.length&&p2===spans[si].s){
-        out.push(spans[si].t);
-        p2=spans[si].e;           // skip to the char AFTER the RAV block
-        si++;
-        continue;
-      }
-      out.push(body.charAt(p2));
-      p2++;
-    }
-    return header+out.join('')+resultMarker;
+    return header+_statsRavRebuild(body,spans)+resultMarker;
   }catch(e){
-    // v1.2.4 round-87 (T-12): the failure strategy is "fall back to the
-    //   original text", but it must be LOUD in the console — a silently
-    //   un-flattened PGN is exactly the defect this function exists to
-    //   remove, and it was invisible while the rebuild pass threw a
-    //   ReferenceError that this catch swallowed.
-    if(typeof console!=='undefined'&&console&&console.warn){
-      console.warn('[stats] _flattenNestedRavToParallel failed, keeping the original text: '+(e&&e.message?e.message:e));
-    }
+    _statsRavWarn(e);
     return _origText;
   }
 }

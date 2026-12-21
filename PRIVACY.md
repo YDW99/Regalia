@@ -12,7 +12,7 @@ parsing, and cancellation of a superseded background PGN read are local fixes.
 - **Round-189 bundle pin.** `chess.html` SHA-256
   `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d` /
   2,113,606 bytes / 34,491 LF; `stats.html` is generated from
-  `stats.html.tpl` and the two shared modules (7,698 LF / 418,842 bytes). No
+  `stats.html.tpl` and the two shared modules (7,825 LF / 415,052 bytes). No
   Android device test was claimed for this round; host-Java/Node contracts are
   recorded in the delivery report. No signed or unsigned release APK was
   produced for this round and no signing key was replaced or created.
