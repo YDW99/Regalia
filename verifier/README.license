@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-189，2026-12-21）**：`chess.html` SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`
-> / 2113606 B / 34491 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-192，2026-12-22）**：`chess.html` SHA-256 `f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4`
+> / 2116312 B / 34545 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -698,3 +698,5 @@ v1.2.4 round-188 (2026-12-21): shared Position Notation + Evaluation Report, Sta
   - round-188: round188-tablebase-wdl-test.js, round188-position-notation-test.js, round188-evaluation-pov-test.js, round188-stats-variation-linear-test.js, round188-fix-contract-test.js and round188-tablebase-fixtures.json added; all test code is AGPL v3 with AI-GEN headers, the JSON fixture carries source/license/AI-GEN metadata; no new source category beyond test data.
 
 v1.2.4 round-189 (post-submission audit, 2026-12-21): X-FEN designated-rook parity in main _needsShredderFEN (generateFEN keeps F/B rights), stats executeMove designated-rook precedence, stats [FEN]/[TimeControl] opening-header scan (comment/tag-value hijack; malformed quoted tags rejected), StatsActivity cancel interrupts the in-flight PGN read; regression assertions added to round187 (31), round188-fix-contract (22) and stats-tactics (87); chess.html rebuilt: 34,491 LF / 2,113,606 B / SHA-256 be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d; stats.html regenerated: 7,825 LF / 415,052 B. License classification unchanged.
+
+v1.2.4 round-192 (2026-12-22): V-01 main-page PGN RAV expansion is iterative and hard-bounded (depth 1000, 20,000 copied tokens, 200,000 characters); budgets live inside _parsePGNText so Worker and synchronous parsing share them. Over-budget inputs discard all variations, leave variations empty and keep the complete main line, and show the five-second zh/en Toast 'pgn_imported_variations_omitted' (multi-game notice keeps priority; failure/rollback clears the pending flag). New verifier/v13/round192-rav-budget-test.js (74 assertions) wired into round114-run-all.py (28 scripts / 1415 assertions). chess.html rebuilt: 34,545 LF / 2,116,312 B / SHA-256 f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4; stats.html unchanged: 7,825 LF / 415,052 B. License classification unchanged; no new directory or README.license was needed.

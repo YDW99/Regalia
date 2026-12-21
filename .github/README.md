@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-189**（2026-12-21，基线 `upload@7df41c6`，含 round-188 内容与提交后正确性审计修复）：X-FEN 指定内车检测与 generateFEN 权利保留（H-1）、统计页 executeMove 指定车优先易位权（H-2）、统计页 [FEN]/[TimeControl] 开头标签扫描与畸形带引号标签拒绝（M-1）、StatsActivity 取消导入中断后台 PGN 读取（M-2）；回归测试（含黑方/后翼对称用例）与文档/台账同步。bundle：34,491 LF / 2,113,606 B / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`。
+> **交付轮次**：本树处于 **round-192**（2026-12-22，基线 `upload@0482ea3`）：实施 V-01——主页面 PGN 嵌套变例（RAV）展开改为迭代式并设置硬边界（深度 1000、复制 20,000 token、字符 200,000），超限时整批舍弃变例并保留完整主线；导入成功时按中英双语弹出 5 秒提示（多局提示优先，失败回滚不泄漏待处理状态）。回归测试（新增 74 条断言，28 脚本验证电池共 1415 条）与 README 目录树、说明书示意图/更新日志、BUILDING、PRIVACY、许可台账、wiki 同步。bundle：34,545 LF / 2,116,312 B / SHA-256 `f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4`。
 
 # Regalia ♔
 
@@ -39,7 +39,7 @@ Portrait mode — evaluation bar, move history, AI opponent display with ponder 
 - **Time-Control Chess** (v1.0.4 NEW) — Sudden Death / Fischer Increment / Bronstein Delay / US Delay modes; live clock display with low-time warning; auto-emits `[TimeControl "..."]` header and `[%clk HH:MM:SS]` per-move annotations; for untimed games, emits `[%emt HH:MM:SS]` (elapsed move time); flag-fall follows FIDE 6.9 — if the winner lacks mating material (incl. K+B+B same-color, KNN since round-40) the game is drawn
 - **Stats-page background heatmap** — the statistics page (stats.html) computes the full-game control heatmap in a page-inline Web Worker (Blob-URL, taskId-dispatched Promise API, sync fallback when Worker is unavailable); PGN import uses a generation-owned asynchronous pipeline: small inputs retain the paint-yield path, eligible large inputs use a dedicated Worker when available, cancellation or replacement by a newer import ends the current import, and only a timeout or Worker failure returns to the safe synchronous fallback (v1.2.4 round-114)
 - **8 Difficulty Levels** — presets 1–6 map to UCI_Elo 1320/1694/2068/2442/2816/3190, level 7 is unlimited strength (stored Skill Level, 20 = full strength) and level 8 is a manual Elo profile, plus Skill Level mode
-- **PGN Import** — paste PGN from clipboard, or select a PGN file from your device
+- **PGN Import** — paste PGN from clipboard, or select a PGN file from your device; nested variations are expanded under bounded budgets (depth 1000, 20,000 copied tokens, 200,000 characters; round-192). Over-budget input keeps the complete main line and shows a five-second bilingual notice that variations were omitted.
 - **Review Mode** — full game replay with evaluation trend chart, move-by-move analysis, move classification (brilliant/good/blunder), and engine evaluation cache. Scores, ordinary per-move deltas and the trend chart are White-POV (positive = White, negative = Black); emoji/text advantage reports remain player-POV; mate labels use `#+` / `#-`
 - **Player Evaluation summary (round-188)** — the Statistics page shows a bilingual “Player Evaluation” block for the selected position. The numeric score and mate label stay White-POV, while the emoji and advantage wording follow the player’s colour; the same `evaluation-report.js` model is shared with the main page.
 - **MultiPV Analysis** — 1–8 lines of analysis simultaneously
@@ -152,20 +152,20 @@ Regalia/
 │   │   ├── chess.src/          # Source files (JS + CSS + HTML template)
 │   │   │   ├── position-notation.js # Shared strict FEN/X-FEN parser (round-188; both pages)
 │   │   │   ├── evaluation-report.js # Shared White-POV/Player-POV evaluation report (round-188)
-│   │   │   ├── game-logic.js   # Chess rules, move generation, i18n, castling detection, move animation (round-86: live clock to the engine, dead-position ordering, FIDE 9.2/9.3 draw-claim statuses)
+│   │   │   ├── game-logic.js   # Chess rules, move generation, i18n, castling detection, move animation (round-86: live clock/ordering/draw claims; round-192: omitted-variations Toast)
 │   │   │   ├── chess960.js     # Chess960 SP-ID, Shredder-FEN, 960 castling rules (v1.0.4 NEW)
 │   │   │   ├── pgn-standard.js # Standardized PGN encoder/decoder, NAG, [%csl]/[%cal], TimeControl (v1.0.4 NEW)
 │   │   │   ├── state-store.js  # Global state store (Redux-like, v1.2.0 Phase 75 NEW)
 │   │   │   ├── ai-bridge.js    # Engine communication, eval display, PGN export, FEN sanitization, theme detection (round-86: MultiPV primary-line PV, single variation de-duplication point, draw_agreement wiring)
-│   │   │   ├── tablebase.js    # Lichess Syzygy tablebase queries + PGN import (round-86: multi-game import notice)
+│   │   │   ├── tablebase.js    # Lichess Syzygy tablebase queries + PGN import (round-86: multi-game notice; round-192: bounded iterative RAV expansion)
 │   │   │   ├── eco-data.js     # ECO opening classification data
 │   │   │   ├── ui-gameflow.js  # Game start + game-clock subsystem (v1.2.3 round-17 God-Class split NEW)
 │   │   │   ├── ui-interactions.js # Click handling, move execution, toolbar, setup, dialogs, back-press (v1.2.3 round-17 NEW)
 │   │   │   ├── ui.js           # Core rendering, review mode, ChessAudioEngine, eval bar (round-24 God Function split: 10 helpers extracted; round-30 _updateCtrlInfoPanel optimized + dead lastRenderRequest removed; round-36 posDesc→evalBucket dedup, ~7,100 lines)
 │   │   │   ├── index.html.tpl  # CSS template (theme variables, responsive layout, animation keyframes)
 │   │   │   └── README.license  # Per-file license classification for this directory
-│   │   ├── chess.html          # Built output (combined JS+CSS+HTML); round-188: 34,481 LF / 2,112,746 B / SHA-256 d303df24…
-│   │   ├── stats.html          # Generated Statistics page (📊统计) built from stats.html.tpl + shared modules (round-188: player evaluation, strict shared FEN/X-FEN, linear variation fallback)
+│   │   ├── chess.html          # Built output (combined JS+CSS+HTML); round-192: 34,545 LF / 2,116,312 B / SHA-256 f022ddb1…
+│   │   ├── stats.html          # Generated Statistics page (📊统计) built from stats.html.tpl + shared modules (round-188/191: player evaluation, strict shared FEN/X-FEN, linear variation fallback; round-192 unchanged)
 │   │   ├── stats.html.tpl      # Statistics-page source template (round-188; injected with position-notation.js/evaluation-report.js at build time)
 │   │   ├── AGPLv3_Logo.svg     # AGPL logo for About page
 │   │   ├── GPLv3_Logo.svg      # GPL logo for 💾HTML export dialog
@@ -185,7 +185,7 @@ Regalia/
 │   │       ├── SafPickerHelper.java      # SAF file picker: export/import settings & PGN (v1.2.0 Phase 73+ NEW)
 │   │       ├── EngineSettingsHelper.java # Engine settings query/export/import (v1.2.0 Phase 73+ NEW)
 │   │       ├── EngineConfigHelper.java   # Engine config: setAutoConfig/detectHardware/configure/setGameDifficulty (v1.2.0 Phase 81 NEW); round-186 forceFullStrength mirror invalidation + difficulty acknowledgements
-│   │       ├── StatsActivity.java  # Fullscreen WebView for 📊统计 statistics page; round-186 delegates WebView hardening to WebViewHardening.apply()
+│   │       ├── StatsActivity.java  # WebView host for 📊统计 statistics page (non-Fullscreen theme since round-188); round-186 delegates WebView hardening to WebViewHardening.apply()
 │   │       ├── ChessWebViewClient.java # Page load handler, render-process crash recovery
 │   │       ├── EngineService.java  # Foreground service for engine stability
 │   │       ├── ChessApp.java       # Application class, crash protection
@@ -221,8 +221,8 @@ Regalia/
                                 #   separately so the backup stays small and does not
                                 #   redistribute the ~100 MB binary.
 ├── Manual/                     # User manuals (HTML, self-contained)
-│   ├── Regalia-v1.2.4-manual-zh.html  # Chinese user manual (current v1.2.4)
-│   ├── Regalia-v1.2.4-manual-en.html  # English user manual (current v1.2.4)
+│   ├── Regalia-v1.2.4-manual-zh.html  # Chinese user manual (current v1.2.4; 32 DOM figures incl. round-192 Toast)
+│   ├── Regalia-v1.2.4-manual-en.html  # English user manual (current v1.2.4; 32 DOM figures incl. round-192 Toast)
 │   ├── Regalia-v1.2.3-manual-zh.html  # Chinese user manual (previous version, kept)
 │   ├── Regalia-v1.2.3-manual-en.html  # English user manual (previous version, kept)
 │   └── README.license          # Manual license classification
@@ -273,15 +273,17 @@ Regalia/
 │   │   ├── round185-fix-contract-test.js # Round-185 chess rules, atomic writer, canonical paths, Base64 transport, contrast Toast and docs contracts (38 assertions)
 │   │   ├── round186-fix-contract-test.js # Round-186 F-01/F-02/M-1/UI-1/UI-2/P3-1..4 contracts (34 assertions; includes real javac/JVM probes)
 │   │   ├── round186-pgn-linear-test.js # Round-186/186b PGN linear scaling/differential checks for _pgnGameResult and _slicePGNAtMove (26 assertions)
-│   │   ├── round187-xfen-castling-test.js # Round-187 X-FEN Chess960 castling rights in the main and stats parsers (16 assertions: all 960 starts, mixed/outer rooks, real O-O/O-O-O PGNs)
+│   │   ├── round187-xfen-castling-test.js # Round-187/189 X-FEN Chess960 castling rights in the main and stats parsers (31 assertions: all 960 starts, designated inner rooks, symmetric cases, real O-O/O-O-O PGNs)
 │   │   ├── round188-tablebase-wdl-test.js # Round-188 Tablebase top-level vs child WDL buckets, DTZ ordering and real Lichess fixtures (12 assertions)
-│   │   ├── round188-position-notation-test.js # Round-188 shared strict FEN/X-FEN, F-02 side selection and main/stats parity (16 assertions)
-│   │   ├── round188-evaluation-pov-test.js # Round-188 White-POV numbers and Player-POV report matrix, including the Statistics summary (11 assertions)
+│   │   ├── round188-position-notation-test.js # Round-188/191 shared strict FEN/X-FEN, F-02 side selection, boundary negatives and main/stats parity (22 assertions)
+│   │   ├── round188-evaluation-pov-test.js # Round-188/191 White-POV numbers and Player-POV report matrix, nine-bucket thresholds and Statistics summary (16 assertions)
 │   │   ├── round188-stats-variation-linear-test.js # Round-188 stats variation/mainline unknown digit-run linearisation (4 assertions)
-│   │   ├── round188-fix-contract-test.js # Round-188 StatsActivity theme, FEN-derived Chess960, wiki isolation and trusted-builder contracts (20 assertions)
+│   │   ├── round188-fix-contract-test.js # Round-188/189 StatsActivity theme, FEN-derived Chess960, wiki isolation, trusted builder and cancelled-read interrupt contracts (22 assertions)
 │   │   ├── round188-tablebase-fixtures.json # Saved real Lichess tablebase responses used by the offline round-188 WDL test
+│   │   ├── round192-rav-budget-test.js # Round-192 V-01 bounded RAV expansion (74 assertions: depth/copy/char budgets, legal parity, Worker parity, bilingual notice, failure/multi-game priority)
+│   │   ├── run-and-log.sh # Manual verifier runner/log helper (archived; not referenced by a workflow, still a required archive file)
 │   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 27 scripts / 1299 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188 contracts)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 28 scripts / 1415 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement

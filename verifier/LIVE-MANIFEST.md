@@ -122,6 +122,7 @@ _(none)_
 | `verifier/v13/round188-evaluation-pov-test.js` | live | round-188: White-POV 数值与 Player-POV 报告矩阵、统计页玩家摘要；已接入 round114-run-all.py |
 | `verifier/v13/round188-stats-variation-linear-test.js` | live | round-188: stats 变例未知数字串线性回退与输出保留；已接入 round114-run-all.py |
 | `verifier/v13/round188-fix-contract-test.js` | live | round-188/189: StatsActivity 主题、FEN 推导 Chess960、publish-wiki 凭据隔离、受信构建器、双生成物与取消读线程中断契约；已接入 round114-run-all.py |
+| `verifier/v13/round192-rav-budget-test.js` | live | round-192 V-01: main-page PGN RAV expansion budgets (depth 1000, 20,000 copied tokens, 200,000 chars), legal-input parity, isolated Worker parity, bilingual omitted-variations Toast and multi-game/failure priority — 74 assertions; wired into round114-run-all.py (28 scripts / 1415 assertions) |
 | `verifier/v13/round180-a11y-chromium.py` | manual | round-180 本地 Chromium + axe 矩阵、布局不变量与键盘 E2E；需要 Playwright/Chromium 与 REGALIA_AXE_MIN_JS，CI 不运行 |
 | `verifier/v13/run-and-log.sh` | archived | not referenced by any workflow, so it takes no part in the current gate execution; still a required file of the source archive |
 | `verifier/v13/source-checks.py` | live | invoked by a workflow, a live runner, or imported by one |
