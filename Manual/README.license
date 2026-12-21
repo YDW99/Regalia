@@ -1,9 +1,9 @@
 > **当前 bundle 摘要（round-189，2026-12-21）**：`chess.html` SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`
 > / 2113606 B / 34491 LF。下方变更台账**不是单一顺序**，分三段：
-> **当前交付手册摘要（round-189 复算，2026-12-21）**：`Regalia-v1.2.4-manual-en.html` 3564346 B /
-> SHA-256 `bf917e63b5c0963f3415d6ff0f9f1d61367b0059c83895ecabbeffca8e870d4a`；
-> `Regalia-v1.2.4-manual-zh.html` 3445487 B / SHA-256
-> `a16f87cdf563c6aedb5270d6a20fb4765e802310ba07a862af762975a86723c1`。
+> **当前交付手册摘要（round-189 复算，2026-12-21）**：`Regalia-v1.2.4-manual-en.html` 3565586 B /
+> SHA-256 `1ebc9b3cf019bfddd786e33abe7f3a6ec689ca6873e7850ea9a7a096c96ceaf8`；
+> `Regalia-v1.2.4-manual-zh.html` 3446606 B / SHA-256
+> `6181dcc0cf668e76dcec78406ef5d6fba152479912636a7e21457847b607d9ff`。
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -1263,4 +1263,4 @@ v1.2.4 round-187 (2026-12-21): Manual zh/en v1.2.4 HTML updated with the round-1
 
 v1.2.4 round-188 (2026-12-21): shared Position Notation + Evaluation Report, StatsActivity non-Fullscreen theme, stats.html generated from stats.html.tpl, F-01/F-02/F-04/F-13/F-14/F-17 fixes, trusted builder and round188 regression tests. License classification UNCHANGED; no engine binary, signing material, gradlew mode or version change. chess.html rebuilt: 34,481 LF / 2,112,746 B / SHA-256 d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597; stats.html generated: 7,663 LF / 416,762 B. 
 
-v1.2.4 round-189 (post-submission audit, 2026-12-21): X-FEN designated-rook parity in main _needsShredderFEN (generateFEN keeps F/B rights), stats executeMove designated-rook precedence, stats [FEN]/[TimeControl] opening-header scan (comment/tag-value hijack), StatsActivity cancel interrupts the in-flight PGN read; regression assertions added to round187 (25), round188-fix-contract (22) and stats-tactics (85); chess.html rebuilt: 34,491 LF / 2,113,606 B / SHA-256 be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d; stats.html regenerated: 7,693 LF / 418,487 B. License classification unchanged.
+v1.2.4 round-189 (post-submission audit, 2026-12-21): X-FEN designated-rook parity in main _needsShredderFEN (generateFEN keeps F/B rights), stats executeMove designated-rook precedence, stats [FEN]/[TimeControl] opening-header scan (comment/tag-value hijack; malformed quoted tags rejected), StatsActivity cancel interrupts the in-flight PGN read; regression assertions added to round187 (31), round188-fix-contract (22) and stats-tactics (87); chess.html rebuilt: 34,491 LF / 2,113,606 B / SHA-256 be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d; stats.html regenerated: 7,698 LF / 418,842 B. License classification unchanged.

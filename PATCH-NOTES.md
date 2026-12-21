@@ -2666,5 +2666,17 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **F-05（可信构建）**：`unzip-folder-optimized.yml` 从固定 `TRUSTED_SHA` 取 `build-chess.py`，通过 `REGALIA_TRUSTED_BUILD_SCRIPT` 提供给 `bundle-harness.js` 与 `build-concurrency.py`；候选源码经 `REGALIA_SOURCE_ROOT` 只读。JS harness 禁止动态代码生成；push 触发扩展至构建器/源码/verifier。
 - **评估双视角**：新增 `evaluation-report.js`；主页面 `evalBucket/posEmoji/posDesc` 与复盘视图共享阈值/符号规则；统计页新增双语「玩家评估」摘要，数值/将杀标签保持 White-POV，emoji/文字按 `_payload.playerColor`。
 - **文档/手册**：README/.github README 目录树、BUILDING、PRIVACY、NOTICE、LICENSES/各 README.license、wiki facts、PATCH-NOTES/worklog 同步；中英文 HTML 说明书更新统计页 7 幅示意图（真实 Playwright/Chromium DOM 重新渲染）、新增「玩家评估」示意图、更新 round188 更新日志（新→旧）与相关章节。
-- **Bundle / 测试**：`chess.html` 两次重建逐字节一致：**34,491 LF / 2,113,606 B / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`**；`stats.html` 7,663 LF / 416,762 B。新增 round188 测试 5 个共 **63 条**，接入 `round114-run-all.py` 后 **27 scripts / 1299 assertions**；`round187` 16/16、`round186` 26/26、`round184` 42/42、`round182` 53/53 等保持通过；`source-checks` 28/28、`syntax-checks` 12 modules、wiki facts/ledger 复算通过。
+- **Bundle / 测试**：`chess.html` 两次重建逐字节一致：**34,481 LF / 2,112,746 B / SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`**；`stats.html` 7,663 LF / 416,762 B。新增 round188 测试 5 个共 **63 条**，接入 `round114-run-all.py` 后 **27 scripts / 1299 assertions**；`round187` 16/16、`round186` 26/26、`round184` 42/42、`round182` 53/53 等保持通过；`source-checks` 28/28、`syntax-checks` 12 modules、wiki facts/ledger 复算通过。
 - 发布：本地已生成 unsigned release 验证包（82,190,132 B / SHA-256 `99cafe4c57d2a9703793838cf047e7a898498de005a6c03f41822b642d6142f5`；assets/chess.html = d303df24…，`libstockfish.so` = official sf_19；zipalign OK；apksigner 报告未签名），用于验证 Java/资源/R8/打包；但宿主安全策略阻止读取用户上传的 `.keystore` 文件，本次**未能生成 v1/v2/v3 签名 release APK**。未更换、未另造签名 key；签名与证书指纹仍须用户在可访问 keystore 的环境完成。
+
+## v1.2.4 round-189（2026-12-21）— 提交后正确性审计（bundle 重建）
+
+- **输入 / 基线**：`upload@7df41c6`（round-188 工作树）。处理 PR #87 审查意见：Kimi Code Review 指出的 `_statsFindHeaderValue` 畸形带引号标签误回退为无引号值，以及 round-188 历史记录被回填问题；恢复本文件、README、手册、PRIVACY、BUILDING 中 round-188 历史段为原值并独立追加本条。
+- **修复**：
+  - H-1（`ai-bridge.js`）：`_needsShredderFEN` 补齐四个方向的 `*RookFile` 指定车检查，Shredder FEN 的指定内车（如 f1/b1）导出保留 `F`/`B` 而不再改写为角车 `K`/`Q`。
+  - H-2（`stats.html.tpl`）：`executeMove` 移车/吃车改为指定车文件优先、角车文件回退，清除权利时同步清空 `*RookFile`；新增黑方王翼/后翼与白方后翼对称用例。
+  - M-1（`stats.html.tpl`）：新增 `_statsFindHeaderValue` 开头标签区扫描（跳过空白、`%` 行、`{}`/`;` 注释与标签值，遇着法即停，重复标签取最后值），`extractMoveTimes`、`_flattenNestedRavToParallel`、`renderPGNText` 统一使用；按审查意见拒绝畸形带引号标签（如 `[FEN "abc" trailing]`），不再回退为无引号值。
+  - M-2（`StatsActivity.java`）：`statsCancelPendingImports()` 递增代次后中断仍存活的 `_pgnReadThread`。
+- **文档 / 历史**：round-188 历史条目与本文件 round-188 块保持原值；README/.github README 顶栏更新为 round-189 与当前基线，目录树 round-188 摘要保持历史值；BUILDING、PRIVACY、中英文手册新增 round-189 条目；许可台账头与 wiki facts 指向 round-189 bundle；`source_archive.py` pin 与 `source-gate.py` helper pin 同步。
+- **Bundle / 测试**：`chess.html` 34,491 LF / 2,113,606 B / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`；`stats.html` 7,698 LF / 418,842 B（`build-chess.py` 两次重建逐字节一致）。round-188 的 unsigned 发布验证包（82,190,132 B / SHA-256 `99cafe4c57d2a9703793838cf047e7a898498de005a6c03f41822b642d6142f5`；assets/chess.html = `d303df24…`）保留为历史，不与本轮生成物混用。`round187-xfen-castling-test.js` 25→31、`round114-stats-tactics-contract-test.js` 85→87、`round188-fix-contract-test.js` 22/22；`round114-run-all.py` **27 scripts / 1327 assertions**。
+- **CI 状态说明**：PR #87 的 `verifier_gate` 红灯源于 FIX-19 可信快照取目标分支基线旧 `BUNDLE_SHA256`；按仓库规则需先将 verifier 侧 pin/测试/文档直推落到 `upload` 分支，再让 PR rebase 到新基线，不在本 PR 内放宽可信校验器。未新增 APK、未改版本号 `1.2.4/10204`、签名配置、权限或构建依赖。

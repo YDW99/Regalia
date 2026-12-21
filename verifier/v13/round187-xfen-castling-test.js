@@ -371,13 +371,30 @@ function extractFunction(src, name) {
       { row: 6, col: 5 }, { row: 7, col: 5 }, 'Rxf1');
     const standard = move(fenToState('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'),
       { row: 7, col: 7 }, { row: 6, col: 7 }, 'Rh2');
+    // v1.2.4 round-189 review followup: symmetric black-side and queenside
+    // designated-inner-rook cases (same precedence rule, both colours/sides).
+    const whiteQ = fenToState('4k3/8/8/8/8/8/8/RR2K3 w B - 0 1');
+    const whiteQOther = move(whiteQ, { row: 7, col: 0 }, { row: 6, col: 0 }, 'Ra2');
+    const whiteQDesignated = move(whiteQ, { row: 7, col: 1 }, { row: 6, col: 1 }, 'Rb2');
+    const blackK = fenToState('4kr1r/8/8/8/8/8/8/4K3 b f - 0 1');
+    const blackKOther = move(blackK, { row: 0, col: 7 }, { row: 1, col: 7 }, 'Rh7');
+    const blackKDesignated = move(blackK, { row: 0, col: 5 }, { row: 1, col: 5 }, 'Rf7');
+    const blackQ = fenToState('rr2k3/8/8/8/8/8/8/4K3 b b - 0 1');
+    const blackQOther = move(blackQ, { row: 0, col: 0 }, { row: 1, col: 0 }, 'Ra7');
+    const blackQDesignated = move(blackQ, { row: 0, col: 1 }, { row: 1, col: 1 }, 'Rb7');
     return {
       otherRights: otherMoved && otherMoved.castlingRights,
       castleNotation: castled && castled.notation,
       designatedRights: designated && designated.castlingRights,
       capturedOtherRights: capturedOther && capturedOther.castlingRights,
       capturedDesignatedRights: capturedDesignated && capturedDesignated.castlingRights,
-      standardRights: standard && standard.castlingRights
+      standardRights: standard && standard.castlingRights,
+      whiteQOtherRights: whiteQOther && whiteQOther.castlingRights,
+      whiteQDesignatedRights: whiteQDesignated && whiteQDesignated.castlingRights,
+      blackKOtherRights: blackKOther && blackKOther.castlingRights,
+      blackKDesignatedRights: blackKDesignated && blackKDesignated.castlingRights,
+      blackQOtherRights: blackQOther && blackQOther.castlingRights,
+      blackQDesignatedRights: blackQDesignated && blackQDesignated.castlingRights
     };
   })()`, statsSandbox);
   check(out.otherRights && out.otherRights.whiteKingside === true
@@ -395,6 +412,24 @@ function extractFunction(src, name) {
     'C08 capturing the designated f1 rook clears the kingside right', out);
   check(out.standardRights && out.standardRights.whiteKingside === false,
     'C09 standard chess moving h1 still clears whiteKingside', out);
+  check(out.whiteQOtherRights && out.whiteQOtherRights.whiteQueenside === true
+      && out.whiteQOtherRights.whiteQueensideRookFile === 1,
+    'C10 stats moving the non-designated a1 rook keeps the designated B queenside right', out);
+  check(out.whiteQDesignatedRights && out.whiteQDesignatedRights.whiteQueenside === false
+      && out.whiteQDesignatedRights.whiteQueensideRookFile === null,
+    'C11 moving the designated b1 rook clears the queenside right and its file', out);
+  check(out.blackKOtherRights && out.blackKOtherRights.blackKingside === true
+      && out.blackKOtherRights.blackKingsideRookFile === 5,
+    'C12 stats moving the non-designated h8 rook keeps the designated f kingside right', out);
+  check(out.blackKDesignatedRights && out.blackKDesignatedRights.blackKingside === false
+      && out.blackKDesignatedRights.blackKingsideRookFile === null,
+    'C13 moving the designated f8 rook clears the black kingside right and its file', out);
+  check(out.blackQOtherRights && out.blackQOtherRights.blackQueenside === true
+      && out.blackQOtherRights.blackQueensideRookFile === 1,
+    'C14 stats moving the non-designated a8 rook keeps the designated b queenside right', out);
+  check(out.blackQDesignatedRights && out.blackQDesignatedRights.blackQueenside === false
+      && out.blackQDesignatedRights.blackQueensideRookFile === null,
+    'C15 moving the designated b8 rook clears the black queenside right and its file', out);
 }
 
 console.log('round187-xfen-castling: passed=' + passed + ' failed=' + failed + ' total=' + (passed + failed));

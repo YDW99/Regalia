@@ -116,7 +116,7 @@ _(none)_
 | `verifier/v13/round185-fix-contract-test.js` | live | round-185: A–D 组 38 条契约断言（Chess960 易位单一入口、AtomicFileStore 编码器/缓冲与 canonical 路径、7 个 verifier 线性脚本扫描、PgnCache/FileIo canonical 边界、统计回传 Base64、stats 高对比度 Toast、文档/手册/台账/目录树同步）；已接入 round114-run-all.py |
 | `verifier/v13/round186-fix-contract-test.js` | live | round-186: F-01/F-02/M-1/UI-1/UI-2/P3-1..4 契约 34 条断言（A–G 组，含真实 javac/JVM RedactProbe 与 HardeningProbe、Node pending/effective/dispatch 运行时）；已接入 round114-run-all.py |
 | `verifier/v13/round186-pgn-linear-test.js` | live | round-186/186b: PGN 线性扫描缩放/差分 26 条断言（_pgnGameResult 4MB 边界与 _slicePGNAtMove 12→96KB 线性、旧/新差分；round-186b 补 `[A " ` / `[A "\\ ` 带引号畸形标签线性与引号状态语料）；已接入 round114-run-all.py |
-| `verifier/v13/round187-xfen-castling-test.js` | live | round-187: 25 条行为契约（主页面与 stats 解析器的 X-FEN K/Q/k/q 最外侧车语义、全部 960 起始位置 KQkq/Shredder 往返、混合、多车内外侧、错误侧拒绝、真实 Chess960 O-O/O-O-O PGN 导入；round-189 增补指定内车 Shredder 检测、generateFEN 保留 F/B 权利与 stats executeMove 指定车优先行为）；已接入 round114-run-all.py |
+| `verifier/v13/round187-xfen-castling-test.js` | live | round-187: 31 条行为契约（主页面与 stats 解析器的 X-FEN K/Q/k/q 最外侧车语义、全部 960 起始位置 KQkq/Shredder 往返、混合、多车内外侧、错误侧拒绝、真实 Chess960 O-O/O-O-O PGN 导入；round-189 增补指定内车 Shredder 检测、generateFEN 保留 F/B 权利、stats executeMove 指定车优先与黑方/后翼对称行为）；已接入 round114-run-all.py |
 | `verifier/v13/round188-tablebase-wdl-test.js` | live | round-188: Tablebase 顶层/子局面 WDL 视角、DTZ 次级排序与真实 Lichess fixture；已接入 round114-run-all.py |
 | `verifier/v13/round188-position-notation-test.js` | live | round-188: 共享严格 FEN/X-FEN 解析、F-02 分侧易位权、F-14 主/统计页一致性；已接入 round114-run-all.py |
 | `verifier/v13/round188-evaluation-pov-test.js` | live | round-188: White-POV 数值与 Player-POV 报告矩阵、统计页玩家摘要；已接入 round114-run-all.py |

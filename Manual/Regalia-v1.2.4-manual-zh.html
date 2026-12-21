@@ -2644,6 +2644,14 @@ function moveRookForCastling(state, kingFrom, kingTo) {
     <strong style="color:#e74c3c">⚠️ 版本号约定：</strong>曾在开发阶段使用版本号：<b>v18.x.x</b>，未来版本号超过<b>v17.x.x</b>以后，<span style="color:red; font-weight:bold;">应当跳过 v18.x.x</span>，从<b>v19.x.x</b>继续。
   </div>
 
+<h3>v1.2.4 round-189（2026-12-21）</h3>
+<ul>
+<li><strong>X-FEN 易位权</strong>：Shredder FEN 的指定内侧车（如 F/B）现在强制以 Shredder 记法输出，<code>generateFEN</code> 与 Chess960 派生不会再把权利搬到角车。</li>
+<li><strong>统计页易位权</strong>：<code>executeMove</code> 改为指定车文件优先（缺失时回退 a/h 角），清旗时同步清空 <code>RookFile</code>，覆盖黑白双方与两翼。</li>
+<li><strong>开头标签扫描</strong>：<code>[FEN]</code>/<code>[TimeControl]</code> 仅从开头标签区读取，注释与其它标签值不能劫持先手方、时钟推导、FEN chip 或变例编号；畸形带引号标签整体拒绝而不再回退为无引号值。</li>
+<li><strong>导入取消</strong>：<code>StatsActivity.statsCancelPendingImports()</code> 递增代次后中断被取代的后台 PGN 读取线程。</li>
+<li><strong>本版 bundle</strong>：34,491 行 / 2,113,606 字节 / SHA-256 <code>be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d</code>；<code>stats.html</code> 7,698 行 / 418,842 字节。</li>
+</ul>
 <h3>v1.2.4 round-188（2026-12-21）</h3>
 <ul>
 <li><strong>残局库推荐</strong>：按顶层 WDL 对应的子局面类别选招，子 move 的 win/draw/loss 作为对手视角解释；胜势只选子 loss，和棋只选子 draw，劣势在子 win/cursedwin 中延长抵抗，DTZ 仅作次级排序。</li>
@@ -2652,7 +2660,7 @@ function moveRookForCastling(state, kingFrom, kingTo) {
 <li><strong>评估双视角</strong>：主页面复盘与统计页共用玩家评估模型；数值、趋势与将杀标签保持白方视角，emoji/优势文字按玩家颜色；统计页新增「玩家评估」摘要。</li>
 <li><strong>统计性能与界面</strong>：变例长数字串回退线性化；统计 Activity 使用非 Fullscreen 主题，与主界面一致；新增解析/构建/隔离回归测试。</li>
 <li><strong>可信构建与 wiki</strong>：CI 从固定受信对象取 build-chess.py；bundle-harness 禁用动态代码生成；publish-wiki 拆分为 verify/publish 并移除 .git/config 凭据。</li>
-<li><strong>本版 bundle</strong>：34,491 行 / 2,113,606 字节 / SHA-256 <code>be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d</code>。</li>
+<li><strong>本版 bundle</strong>：34,481 行 / 2,112,746 字节 / SHA-256 <code>d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597</code>。</li>
 </ul>
 <h3>v1.2.4 round-187（2026-12-21）</h3>
 <ul>

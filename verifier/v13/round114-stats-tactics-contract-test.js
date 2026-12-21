@@ -258,7 +258,7 @@ function renderWithEvals(pgn,evals){
     }
     return null;
   };
-  const fenDiffSamples=['[FEN "abc"]','[FEN 4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23]','x[FEN x','[FEN x]','[FEN "a\\"b"]','[FEN "x\n"]','[ FEN  abc def ]','[FENx]','[FENx 1]','[FEN "unterminated','[FEN "a\\\nb"]','[FEN x\n]','[FEN  abc  ]','\n\n[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23"]\n\n23... e5 *','[FEN x'.repeat(50)];
+  const fenDiffSamples=['[FEN "abc"]','[FEN 4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23]','x[FEN x','[FEN x]','[FEN "a\\"b"]','[FEN "x\n"]','[ FEN  abc def ]','[FENx]','[FENx 1]','[FEN "unterminated','[FEN "a\\\nb"]','[FEN x\n]','[FEN  abc  ]','[FEN "abc" trailing]','[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23" trailing]','\n\n[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23"]\n\n23... e5 *','[FEN x'.repeat(50)];
   let fenDiffBad=0;
   for(const t of fenDiffSamples){
     if(run('_statsFindFenHeader('+JSON.stringify(t)+')')!==run('__r168OldFindFen('+JSON.stringify(t)+')'))fenDiffBad++;
@@ -280,6 +280,19 @@ function renderWithEvals(pgn,evals){
   check(run('extractMoveTimes('+JSON.stringify(commentFen)+').isBlackToMoveStart')===false
       && run('extractMoveTimes('+JSON.stringify(semiFen)+').isBlackToMoveStart')===false,
     'R189 a comment [FEN "... b ..."] does not flip White-start time attribution');
+  const badQuotedFen='[FEN "8/8/8/8/8/8/8/8 b - - 0 1" trailing]\n1. e4 e5 *';
+  check(run('_statsFindFenHeader('+JSON.stringify('[FEN "abc" trailing]')+')')===null
+      && run('_statsFindFenHeader('+JSON.stringify('[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23" trailing]')+')')===null
+      && run('_statsFindFenHeader('+JSON.stringify(badQuotedFen)+')')===null
+      && run('extractMoveTimes('+JSON.stringify(badQuotedFen)+').isBlackToMoveStart')===false,
+    'R189 a malformed quoted FEN tag with trailing garbage is rejected, not re-read as unquoted',
+    {short:run('_statsFindFenHeader('+JSON.stringify('[FEN "abc" trailing]')+')'),
+     long:run('_statsFindFenHeader('+JSON.stringify('[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23" trailing]')+')'),
+     black:run('extractMoveTimes('+JSON.stringify(badQuotedFen)+').isBlackToMoveStart')});
+  run("_payload={pgn:'[FEN \\\"8/8/8/8/8/8/8/8 b - - 0 1\\\" trailing]\\n\\n1. e4 e5 *',moveRecords:null,evals:null,visualAnnotations:null,gameVariant:null};");
+  const chipMalformed=String(run('renderPGNText(parsePGN(_payload.pgn),null,null)'));
+  check(!chipMalformed.includes('id="fenChip"'),
+    'R189 a malformed quoted FEN tag does not render a FEN chip');
   const realFen='[Event "x"]\n{note}\n[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23"]\n\n23... e5 *';
   check(run('_statsFindFenHeader('+JSON.stringify(realFen)+')')==='4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23'
       && run('extractMoveTimes('+JSON.stringify(realFen)+').isBlackToMoveStart')===true,

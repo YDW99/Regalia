@@ -3,6 +3,12 @@
 > Build guide for the Regalia Android chess app (versionCode=10204, versionName="1.2.4").
 > Round-by-round build notes are appended below (newest first).
 
+## v1.2.4 round-189（2026-12-21）— 提交后正确性审计（bundle 重建）
+
+> 基线 `upload@7df41c6`（round-188 工作树）。修复 H-1 `_needsShredderFEN` 指定内车检查、H-2 统计页 `executeMove` 指定车优先易位权、M-1 开头标签扫描（含畸形带引号标签整体拒绝）、M-2 `StatsActivity.statsCancelPendingImports()` 中断后台 PGN 读线程；补充黑方/后翼对称测试与负例。round-188 历史构建与发布记录保持原值。
+>
+> 当前 `src/main/assets/chess.html`：**34,491 LF / 2,113,606 B** / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**7,698 LF / 418,842 B**。版本号保持 `1.2.4` / `10204`，不改签名配置、权限或构建依赖。
+
 ## v1.2.4 round-188（2026-12-21）— 共享 Position Notation、可信构建与 unsigned release 验证（bundle 重建）
 
 > 基线 `upload@23a1742f2d48e8beeb27cf36639f9277133588ab`。本轮修复 F-01 Tablebase WDL 顶层/子局面视角、F-02/F-14 共享严格 Position Notation（主页面与统计页同一实现）、F-13 无 Variant 时从 FEN 推导 Chess960、F-04 统计页变例线性化、F-17 wiki 凭据隔离与 F-05 受信构建器；`StatsActivity` 改用与 `MainActivity` 一致的非 Fullscreen 主题；主页面与统计页共用 Evaluation Report，统计页新增「玩家评估」摘要；README 目录树、`.github/README.md`、BUILDING、PRIVACY、许可台账、wiki facts 与中英文说明书同步。
@@ -45,7 +51,7 @@
 |---|---|
 | versionName / versionCode | `1.2.4` / `10204` |
 | ABI | `arm64-v8a` only（minSdk 23 / target & compileSdk 35 / NDK 27.2.12479018 / CMake 3.31.6） |
-| `src/main/assets/chess.html` | **34,491 LF / 2,113,606 B** / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`（`build-chess.py` 两次重建逐字节一致） |
+| `src/main/assets/chess.html` | **34,481 LF / 2,112,746 B** / SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`（`build-chess.py` 两次重建逐字节一致） |
 | Stockfish engine | official `sf_19` `stockfish-android-arm64-universal`（`libstockfish.so`）— 100,695,968 B / SHA-256 `ffd8fc2004d3d19f9fdab95d84c92709aea92e8d3af405eda0b281b23cf1daf8` |
 | 签名 | release keystore（alias `regalia`），v1 + v2 + v3 三签；签名材料不入库 |
 | 16KB page size | 引擎二进制保持官方 `sf_19` 原字节、不重链接（4KB 对齐），16KB 设备不在支持范围（见 PRIVACY.md / Known-Issues） |

@@ -2698,7 +2698,12 @@ function _statsFindHeaderValue(text, wantName){
         if(text.charAt(k)===']'){_val=v;_next=k+1;_matched=true;}
       }
     }
-    if(!_matched&&_hasSep){
+    // v1.2.4 round-189 review followup: a malformed QUOTED value (e.g.
+    //   `[FEN "abc" trailing]`) must be rejected as a whole — do not fall back
+    //   to treating the text from the opening quote to the next `]` as an
+    //   unquoted value. Only values that never started with `"` may take the
+    //   unquoted branch.
+    if(!_matched&&_hasSep&&text.charAt(j)!=='"'){
       const e=_nextClose(j);
       if(e>=0){
         const ln=_nextNl(j);
