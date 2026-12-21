@@ -318,5 +318,119 @@ function extractFunction(src, name) {
     'B04 stats.html maps mixed KQhf and outermost/inner-rook flags like the main page', statsCustomBad);
 }
 
+// v1.2.4 round-189 (post-submission audit): a Shredder-FEN right whose
+// designated rook is NOT on the a/h corner must make the main page emit
+// Shredder letters (F/B) instead of relocating the right to the corner rook.
+{
+  const r = H.run(sandbox, `(function(){
+    const inner=fenToState('4k3/8/8/8/8/8/8/4KR1R w F - 0 1');
+    const corner=fenToState('4k3/8/8/8/8/8/8/RR2K3 w B - 0 1');
+    const std=fenToState('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+    return {
+      innerNeeds:inner?_needsShredderFEN(inner):null,
+      innerFen:inner?generateFEN(inner):null,
+      cornerNeeds:corner?_needsShredderFEN(corner):null,
+      cornerFen:corner?generateFEN(corner):null,
+      stdNeeds:std?_needsShredderFEN(std):null,
+      stdFen:std?generateFEN(std):null
+    };
+  })()`);
+  check(r.innerNeeds === true && r.innerFen && r.innerFen.split(' ')[2] === 'F',
+    'C01 main _needsShredderFEN detects a designated inner kingside rook and generateFEN keeps file F', r);
+  check(r.cornerNeeds === true && r.cornerFen && r.cornerFen.split(' ')[2] === 'B',
+    'C02 generateFEN keeps the designated inner b1 rook right as B instead of relocating it to Q', r);
+  check(r.stdNeeds === false && r.stdFen && r.stdFen.split(' ')[2] === 'KQkq',
+    'C03 a standard KQkq starting position still emits plain KQkq', r);
+}
+
+// v1.2.4 round-189: stats executeMove must apply the same designated-rook
+// precedence as the main app for BOTH a moved rook and a captured rook.
+{
+  const statsHtml = fs.readFileSync(path.join(ROOT, 'src/main/assets/stats.html'), 'utf8');
+  const scriptStart = statsHtml.indexOf('<script>') + 8;
+  const scriptEnd = statsHtml.indexOf('</script>', scriptStart);
+  const statsSandbox = H.makeSandbox();
+  statsSandbox.addEventListener = () => {};
+  statsSandbox.window.addEventListener = () => {};
+  const content = H.makeSandbox().document.createElement();
+  statsSandbox.document.getElementById = id => id === 'content' ? content : null;
+  vm.runInContext(statsHtml.slice(scriptStart, scriptEnd), statsSandbox, { filename: 'stats.html' });
+  const out = vm.runInContext(`(function(){
+    function move(s, from, to, notation){
+      const r = executeMove(s, { from: from, to: to, notation: notation });
+      return r ? r.postState : null;
+    }
+    const right = fenToState('4k3/8/8/8/8/8/8/4KR1R w F - 0 1');
+    const otherMoved = move(right, { row: 7, col: 7 }, { row: 6, col: 7 }, 'Rh2');
+    if (otherMoved) otherMoved.currentTurn = 'white';
+    const castled = otherMoved ? applySANMove(otherMoved, 'O-O') : null;
+    const designated = move(right, { row: 7, col: 5 }, { row: 6, col: 5 }, 'Rf2');
+    const capturedOther = move(fenToState('4k3/8/8/8/8/8/7r/4KR1R b F - 0 1'),
+      { row: 6, col: 7 }, { row: 7, col: 7 }, 'Rxh1');
+    const capturedDesignated = move(fenToState('4k3/8/8/8/8/8/5r2/4KR1R b F - 0 1'),
+      { row: 6, col: 5 }, { row: 7, col: 5 }, 'Rxf1');
+    const standard = move(fenToState('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'),
+      { row: 7, col: 7 }, { row: 6, col: 7 }, 'Rh2');
+    // v1.2.4 round-189 review followup: symmetric black-side and queenside
+    // designated-inner-rook cases (same precedence rule, both colours/sides).
+    const whiteQ = fenToState('4k3/8/8/8/8/8/8/RR2K3 w B - 0 1');
+    const whiteQOther = move(whiteQ, { row: 7, col: 0 }, { row: 6, col: 0 }, 'Ra2');
+    const whiteQDesignated = move(whiteQ, { row: 7, col: 1 }, { row: 6, col: 1 }, 'Rb2');
+    const blackK = fenToState('4kr1r/8/8/8/8/8/8/4K3 b f - 0 1');
+    const blackKOther = move(blackK, { row: 0, col: 7 }, { row: 1, col: 7 }, 'Rh7');
+    const blackKDesignated = move(blackK, { row: 0, col: 5 }, { row: 1, col: 5 }, 'Rf7');
+    const blackQ = fenToState('rr2k3/8/8/8/8/8/8/4K3 b b - 0 1');
+    const blackQOther = move(blackQ, { row: 0, col: 0 }, { row: 1, col: 0 }, 'Ra7');
+    const blackQDesignated = move(blackQ, { row: 0, col: 1 }, { row: 1, col: 1 }, 'Rb7');
+    return {
+      otherRights: otherMoved && otherMoved.castlingRights,
+      castleNotation: castled && castled.notation,
+      designatedRights: designated && designated.castlingRights,
+      capturedOtherRights: capturedOther && capturedOther.castlingRights,
+      capturedDesignatedRights: capturedDesignated && capturedDesignated.castlingRights,
+      standardRights: standard && standard.castlingRights,
+      whiteQOtherRights: whiteQOther && whiteQOther.castlingRights,
+      whiteQDesignatedRights: whiteQDesignated && whiteQDesignated.castlingRights,
+      blackKOtherRights: blackKOther && blackKOther.castlingRights,
+      blackKDesignatedRights: blackKDesignated && blackKDesignated.castlingRights,
+      blackQOtherRights: blackQOther && blackQOther.castlingRights,
+      blackQDesignatedRights: blackQDesignated && blackQDesignated.castlingRights
+    };
+  })()`, statsSandbox);
+  check(out.otherRights && out.otherRights.whiteKingside === true
+      && out.otherRights.whiteKingsideRookFile === 5,
+    'C04 stats moving the non-designated h1 rook keeps the designated F kingside right', out);
+  check(out.castleNotation === 'O-O',
+    'C05 after that move stats can still castle with the designated f1 rook (O-O)', out);
+  check(out.designatedRights && out.designatedRights.whiteKingside === false
+      && out.designatedRights.whiteKingsideRookFile === null,
+    'C06 moving the designated f1 rook clears the kingside right and its file', out);
+  check(out.capturedOtherRights && out.capturedOtherRights.whiteKingside === true,
+    'C07 capturing the non-designated h1 rook keeps the designated F right', out);
+  check(out.capturedDesignatedRights && out.capturedDesignatedRights.whiteKingside === false
+      && out.capturedDesignatedRights.whiteKingsideRookFile === null,
+    'C08 capturing the designated f1 rook clears the kingside right', out);
+  check(out.standardRights && out.standardRights.whiteKingside === false,
+    'C09 standard chess moving h1 still clears whiteKingside', out);
+  check(out.whiteQOtherRights && out.whiteQOtherRights.whiteQueenside === true
+      && out.whiteQOtherRights.whiteQueensideRookFile === 1,
+    'C10 stats moving the non-designated a1 rook keeps the designated B queenside right', out);
+  check(out.whiteQDesignatedRights && out.whiteQDesignatedRights.whiteQueenside === false
+      && out.whiteQDesignatedRights.whiteQueensideRookFile === null,
+    'C11 moving the designated b1 rook clears the queenside right and its file', out);
+  check(out.blackKOtherRights && out.blackKOtherRights.blackKingside === true
+      && out.blackKOtherRights.blackKingsideRookFile === 5,
+    'C12 stats moving the non-designated h8 rook keeps the designated f kingside right', out);
+  check(out.blackKDesignatedRights && out.blackKDesignatedRights.blackKingside === false
+      && out.blackKDesignatedRights.blackKingsideRookFile === null,
+    'C13 moving the designated f8 rook clears the black kingside right and its file', out);
+  check(out.blackQOtherRights && out.blackQOtherRights.blackQueenside === true
+      && out.blackQOtherRights.blackQueensideRookFile === 1,
+    'C14 stats moving the non-designated a8 rook keeps the designated b queenside right', out);
+  check(out.blackQDesignatedRights && out.blackQDesignatedRights.blackQueenside === false
+      && out.blackQDesignatedRights.blackQueensideRookFile === null,
+    'C15 moving the designated b8 rook clears the black queenside right and its file', out);
+}
+
 console.log('round187-xfen-castling: passed=' + passed + ' failed=' + failed + ' total=' + (passed + failed));
 if (failed) process.exitCode = 1;

@@ -258,12 +258,73 @@ function renderWithEvals(pgn,evals){
     }
     return null;
   };
-  const fenDiffSamples=['[FEN "abc"]','[FEN 4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23]','x[FEN x','[FEN x]','[FEN "a\\"b"]','[FEN "x\n"]','[ FEN  abc def ]','[FENx]','[FENx 1]','[A "[FEN x]"]','[FEN "unterminated','[FEN "a\\\nb"]','[FEN x\n]','[FEN  abc  ]','\n\n[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23"]\n\n23... e5 *','[FEN x'.repeat(50)];
+  const fenDiffSamples=['[FEN "abc"]','[FEN 4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23]','x[FEN x','[FEN x]','[FEN "a\\"b"]','[FEN "x\n"]','[ FEN  abc def ]','[FENx]','[FENx 1]','[FEN "unterminated','[FEN "a\\\nb"]','[FEN x\n]','[FEN  abc  ]','[FEN "abc" trailing]','[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23" trailing]','\n\n[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23"]\n\n23... e5 *','[FEN x'.repeat(50)];
   let fenDiffBad=0;
   for(const t of fenDiffSamples){
     if(run('_statsFindFenHeader('+JSON.stringify(t)+')')!==run('__r168OldFindFen('+JSON.stringify(t)+')'))fenDiffBad++;
   }
   check(fenDiffBad===0,'R-01 linearised FEN scanner matches the previous implementation on every differential sample',fenDiffBad);
+  // v1.2.4 round-189 (post-submission audit): [FEN] / [TimeControl] headers
+  //   come only from the opening tag section; comments and tag values must not
+  //   hijack side-to-move detection, clock headers or the FEN chip.
+  const bogusFen='8/8/8/8/8/8/8/8 b - - 0 1';
+  const commentFen='{analysis [FEN "'+bogusFen+'"]} 1. e4 e5 *';
+  const semiFen='; [FEN "'+bogusFen+'"]\n1. e4 e5 *';
+  check(run('_statsFindFenHeader('+JSON.stringify('[A "[FEN x]"]')+')')===null
+      && run('_statsFindFenHeader('+JSON.stringify(commentFen)+')')===null
+      && run('_statsFindFenHeader('+JSON.stringify(semiFen)+')')===null,
+    'R189 a [FEN] inside a comment or another tag value is not a header',
+    {tag:run('_statsFindFenHeader('+JSON.stringify('[A "[FEN x]"]')+')'),
+     comment:run('_statsFindFenHeader('+JSON.stringify(commentFen)+')'),
+     semi:run('_statsFindFenHeader('+JSON.stringify(semiFen)+')')});
+  check(run('extractMoveTimes('+JSON.stringify(commentFen)+').isBlackToMoveStart')===false
+      && run('extractMoveTimes('+JSON.stringify(semiFen)+').isBlackToMoveStart')===false,
+    'R189 a comment [FEN "... b ..."] does not flip White-start time attribution');
+  const badQuotedFen='[FEN "8/8/8/8/8/8/8/8 b - - 0 1" trailing]\n1. e4 e5 *';
+  check(run('_statsFindFenHeader('+JSON.stringify('[FEN "abc" trailing]')+')')===null
+      && run('_statsFindFenHeader('+JSON.stringify('[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23" trailing]')+')')===null
+      && run('_statsFindFenHeader('+JSON.stringify(badQuotedFen)+')')===null
+      && run('extractMoveTimes('+JSON.stringify(badQuotedFen)+').isBlackToMoveStart')===false,
+    'R189 a malformed quoted FEN tag with trailing garbage is rejected, not re-read as unquoted',
+    {short:run('_statsFindFenHeader('+JSON.stringify('[FEN "abc" trailing]')+')'),
+     long:run('_statsFindFenHeader('+JSON.stringify('[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23" trailing]')+')'),
+     black:run('extractMoveTimes('+JSON.stringify(badQuotedFen)+').isBlackToMoveStart')});
+  run("_payload={pgn:'[FEN \\\"8/8/8/8/8/8/8/8 b - - 0 1\\\" trailing]\\n\\n1. e4 e5 *',moveRecords:null,evals:null,visualAnnotations:null,gameVariant:null};");
+  const chipMalformed=String(run('renderPGNText(parsePGN(_payload.pgn),null,null)'));
+  check(!chipMalformed.includes('id="fenChip"'),
+    'R189 a malformed quoted FEN tag does not render a FEN chip');
+  const realFen='[Event "x"]\n{note}\n[FEN "4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23"]\n\n23... e5 *';
+  check(run('_statsFindFenHeader('+JSON.stringify(realFen)+')')==='4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23'
+      && run('extractMoveTimes('+JSON.stringify(realFen)+').isBlackToMoveStart')===true,
+    'R189 a real FEN header after a header comment still sets Black-to-move');
+  const tcHijack='{ [TimeControl "999+0"] }\n[TimeControl "60+5"]\n1. e4 {[%clk 0:00:55]} e5 {[%clk 0:00:50]} *';
+  const tmTc=run('extractMoveTimes('+JSON.stringify(tcHijack)+')');
+  check(tmTc.hasTimeControl===true&&tmTc.baseTime===60&&tmTc.increment===5
+      &&tmTc.usedTimes[0]===10&&tmTc.usedTimes[1]===15,
+    'R189 a comment [TimeControl] does not hijack the real header clock derivation',
+    {base:tmTc.baseTime,inc:tmTc.increment,used:tmTc.usedTimes});
+  const tcOnlyComment='{ [TimeControl "60+5"] } 1. e4 {[%clk 0:00:55]} e5 {[%clk 0:00:50]} *';
+  const tmComment=run('extractMoveTimes('+JSON.stringify(tcOnlyComment)+')');
+  check(tmComment.hasTimeControl===false&&tmComment.usedTimes[0]===null&&tmComment.usedTimes[1]===null,
+    'R189 a comment-only [TimeControl] does not fabricate increment-derived move times',
+    {has:tmComment.hasTimeControl,used:tmComment.usedTimes});
+  run("_payload={pgn:'{analysis [FEN \\\"8/8/8/8/8/8/8/8 b - - 0 1\\\"]} 1. e4 e5 *',moveRecords:null,evals:null,visualAnnotations:null,gameVariant:null};");
+  const chipComment=String(run('renderPGNText(parsePGN(_payload.pgn),null,null)'));
+  check(!chipComment.includes('id="fenChip"'),
+    'R189 a comment [FEN] does not render a bogus FEN chip in the PGN panel');
+  run("_payload={pgn:'[SetUp \\\"1\\\"]\\n[FEN \\\"4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23\\\"]\\n\\n23... e5 *',moveRecords:null,evals:null,visualAnnotations:null,gameVariant:null};");
+  const chipReal=String(run('renderPGNText(parsePGN(_payload.pgn),null,null)'));
+  check(chipReal.includes('id="fenChip"')&&chipReal.includes('4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23'),
+    'R189 a real FEN header still renders its FEN chip');
+  run("_payload={pgn:'[FEN 4k2r/4p3/8/8/8/8/4P3/4K2R b - - 0 23]\\n\\n23... e5 *',moveRecords:null,evals:null,visualAnnotations:null,gameVariant:null};");
+  const chipUnquoted=String(run('renderPGNText(parsePGN(_payload.pgn),null,null)'));
+  check(chipUnquoted.includes('id="fenChip"'),
+    'R189 an unquoted FEN header parsed by parsePGN also renders its FEN chip');
+  const ravTag='[Annotator "[FEN 8/8/8/8/8/8/8/8 b - - 0 35]"]\n1. e4 (1. d4 (1... d5)) e5 *';
+  const flatTag=String(run('_flattenNestedRavToParallel('+JSON.stringify(ravTag)+')'));
+  const flatMoveLine=flatTag.split('\n').pop();
+  check(flatMoveLine.includes('(1.d4)')&&flatMoveLine.includes('(1.d5)')&&!flatMoveLine.includes('35'),
+    'R189 a [FEN ...] inside a tag value does not shift flattened variation numbering',flatTag);
   const oldCore=x=>x.replace(/[!?]+$/,'').replace(/[+#]+$/,'');
   const oldSuf=x=>(x.replace(/[!?]+$/,'').match(/[+#]+$/)||[''])[0];
   const oldRaw=x=>(x.match(/[+#]+$/)||[''])[0];

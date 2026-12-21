@@ -2672,6 +2672,14 @@ function moveRookForCastling(state, kingFrom, kingTo) {
   </div>
 
 
+<h3>v1.2.4 round-189 (2026-12-21)</h3>
+<ul>
+<li><strong>X-FEN castling rights</strong>: a designated inner rook (Shredder file letter such as F/B) now forces Shredder-style FEN output, so <code>generateFEN</code> and Chess960 derivation no longer relocate the right to a corner rook.</li>
+<li><strong>Statistics page castling rights</strong>: <code>executeMove</code> prefers the recorded designated rook file (falling back to the a/h corner) and clears the matching <code>RookFile</code> together with the flag, for both colours and both sides.</li>
+<li><strong>Opening-header scanner</strong>: <code>[FEN]</code>/<code>[TimeControl]</code> are read only from the opening tag section; comments and tag values cannot hijack side-to-move, clock derivation, the FEN chip or variation numbering, and malformed quoted tags are rejected rather than re-read as unquoted values.</li>
+<li><strong>Import cancellation</strong>: <code>StatsActivity.statsCancelPendingImports()</code> interrupts the superseded background PGN read worker.</li>
+<li><strong>Bundle</strong>: 34,491 LF / 2,113,606 bytes / SHA-256 <code>be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d</code>; <code>stats.html</code> 7,825 LF / 415,052 bytes.</li>
+</ul>
 <h3>v1.2.4 round-188 (2026-12-21)</h3>
 <ul>
 <li><strong>Tablebase recommendation</strong>: move selection now follows the top-level WDL bucket and interprets each move's win/draw/loss as the opponent's perspective. A winning position selects only child losses, a draw selects only child draws, and a losing position prolongs resistance among child wins/cursed wins; DTZ is a secondary ordering only.</li>

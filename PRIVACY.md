@@ -1,6 +1,21 @@
-> **交付轮次**：本文件已同步至 **round-188**（2026-12-21），最近新增的披露条目为下方 round-188、round-186 与 round-180～187 汇总；2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
+> **交付轮次**：本文件已同步至 **round-189**（2026-12-21），最近新增的披露条目为下方 round-189、round-188、round-186 与 round-180～187 汇总；2026-12-08 已实施 round-122 的文档口径收口（无界面变化）；2026-12-06 已实施 round-114 的运行时与本地反馈补全；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
 
 # Privacy Policy — Regalia
+
+## v1.2.4 round-189 (2026-12-21)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** This is a post-submission correctness audit of round-188: X-FEN
+designated-rook handling, Statistics-page castling rights and opening-header
+parsing, and cancellation of a superseded background PGN read are local fixes.
+
+- **Round-189 bundle pin.** `chess.html` SHA-256
+  `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d` /
+  2,113,606 bytes / 34,491 LF; `stats.html` is generated from
+  `stats.html.tpl` and the two shared modules (7,825 LF / 415,052 bytes). No
+  Android device test was claimed for this round; host-Java/Node contracts are
+  recorded in the delivery report. No signed or unsigned release APK was
+  produced for this round and no signing key was replaced or created.
 
 ## v1.2.4 round-188 (2026-12-21)
 

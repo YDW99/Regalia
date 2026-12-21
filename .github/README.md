@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-188**（2026-12-21，基线 `upload@23a1742`）：修复 Tablebase 子局面 WDL 视角（F-01）、共享严格 Position Notation（F-02/F-14）、Chess960 从 FEN 推导（F-13）、统计页变例线性化（F-04）、可信构建器/wiki 凭据隔离（F-05/F-17）；统计 Activity 改为非 Fullscreen 主题；主页面与统计页共用玩家评估模型并新增统计页「玩家评估」摘要；说明书、README 目录树、BUILDING、PRIVACY 与许可台账同步。bundle：34,481 LF / 2,112,746 B / SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`。
+> **交付轮次**：本树处于 **round-189**（2026-12-21，基线 `upload@7df41c6`，含 round-188 内容与提交后正确性审计修复）：X-FEN 指定内车检测与 generateFEN 权利保留（H-1）、统计页 executeMove 指定车优先易位权（H-2）、统计页 [FEN]/[TimeControl] 开头标签扫描与畸形带引号标签拒绝（M-1）、StatsActivity 取消导入中断后台 PGN 读取（M-2）；回归测试（含黑方/后翼对称用例）与文档/台账同步。bundle：34,491 LF / 2,113,606 B / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`。
 
 # Regalia ♔
 

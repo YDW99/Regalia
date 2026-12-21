@@ -1788,6 +1788,16 @@ function _needsShredderFEN(s){
   if(!s||!s.board||!s.castlingRights)return false;
   const cr=s.castlingRights;
   if(!cr.whiteKingside&&!cr.whiteQueenside&&!cr.blackKingside&&!cr.blackQueenside)return false;
+  // v1.2.4 round-189 (X-FEN parity with stats T-16): a RECORDED designated
+  //   rook file that is not the a/h corner cannot be expressed in plain KQkq —
+  //   Shredder letters are required. The corner checks below only look at
+  //   a1/h1, so a right whose rook sits on f1/b1 was reported as NOT needing
+  //   Shredder and generateFEN emitted "K"/"Q" (pointing at the h1/a1 rook)
+  //   instead of the designated file; re-importing that FEN moved the right.
+  if(cr.whiteKingside&&cr.whiteKingsideRookFile!=null&&cr.whiteKingsideRookFile!==7)return true;
+  if(cr.whiteQueenside&&cr.whiteQueensideRookFile!=null&&cr.whiteQueensideRookFile!==0)return true;
+  if(cr.blackKingside&&cr.blackKingsideRookFile!=null&&cr.blackKingsideRookFile!==7)return true;
+  if(cr.blackQueenside&&cr.blackQueensideRookFile!=null&&cr.blackQueensideRookFile!==0)return true;
   if(cr.whiteKingside){
     const wr=s.board[7]?.[7];
     if(!wr||wr.type!=='rook'||wr.color!=='white')return true;

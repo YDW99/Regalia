@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（最近一次实际重建：round-188，2026-12-21）**：`chess.html` SHA-256 `d303df24d9498bd3c302ff4ded63094643fc51675514d1db77503653e4f93597`
-> / 2112746 B / 34481 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（最近一次实际重建：round-189，2026-12-21）**：`chess.html` SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`
+> / 2113606 B / 34491 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行与 8 处许可/目录台账头（`LICENSES/README.md` 与 7 份 `README.license`）共用同一当前摘要 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier
@@ -934,3 +934,16 @@ Round-179 security P1 + low-risk fixes; bundle rebuilt twice byte-identical
 - **测试**：新增 `round188-tablebase-wdl-test.js`（12，真实 Lichess fixture）、`round188-position-notation-test.js`（16，含统计页一致性）、`round188-evaluation-pov-test.js`（11，主/复盘/统计摘要）、`round188-stats-variation-linear-test.js`（4，含 5–20KB 缩放）、`round188-fix-contract-test.js`（20，Manifest/F-13/wiki/受信构建/双生成物）；接入 `round114-run-all.py`（**27 scripts / 1299 assertions**）与 `LIVE-MANIFEST.md`（live）。`round187` 16/16、`round186` 26/26、`round185` 38/38（文档同步后）、`round184` 42/42、`round182` 53/53、`round181` 64/64 等保持通过。
 - **Java / Android / 文档**：无 Java 业务源改动；`AndroidManifest.xml` 的 `StatsActivity` 改为 `Theme.NoTitleBar`；中英文说明书更新统计页示意图、新增玩家评估图、更新日志与行为说明；README/.github README、BUILDING、PRIVACY、PATCH-NOTES、worklog、wiki facts/ledger、LICENSES/目录台账同步。版本号保持 1.2.4 / 10204。
 - **发布**：本地生成 unsigned release 验证包（82,190,132 B / SHA-256 `99cafe4c57d2a9703793838cf047e7a898498de005a6c03f41822b642d6142f5`；资产与非调试构建已验证；zipalign OK；apksigner 报告未签名）；宿主安全策略阻止读取用户上传的 `.keystore`，未产出 v1/v2/v3 签名 APK。未修改签名 key、未 push。真机/模拟器与远端 CI 结果另列。
+
+## round-189 (2026-12-21) — post-submission correctness audit (bundle rebuilt)
+
+- **发现 / 修复**：① 主页面 `_needsShredderFEN` 缺少 stats T-16 的指定车文件检查，Shredder FEN 中内车（f1/b1 等）权利被 `generateFEN` 改写成角车 `K`/`Q`；补齐四项 `*RookFile` 检查。② stats `executeMove` 移车分支先按 a/h 角无条件清除升变权，导致指定内车对应的 `K`/`Q` 权利被另一个角车走动误删；改为指定车优先、角车回退，并在清除时同步清空 `*RookFile`（与主页面及吃车分支一致）。③ stats `_statsFindFenHeader`/`extractMoveTimes` 的 `[TimeControl]` 与 `renderPGNText` 的 `[FEN]` 均为全文本原文扫描，注释或其它标签值内的伪标签可劫持先手方、时钟推导与 FEN chip；改为只扫描开头标签区（跳过 `{}`/`;` 注释，遇着法即停）。④ `StatsActivity.statsCancelPendingImports()` 只递增代次未中断 `_pgnReadThread`，被取代的 10 MB PGN 读取仍跑完整流水线；与选择器路径一致，在递增代次后中断存活的后台读线程。
+- **测试**：`round187-xfen-castling-test.js` 16→**31**（C01–C09：主页面指定内车 Shredder 检测/generateFEN、stats 指定车优先的移车/吃车/易位行为与标准棋负例；C10–C15：白方后翼、黑方王翼/后翼指定内车对称用例）；`round188-fix-contract-test.js` 20→**22**（F01–F02 取消路径中断契约）；`round114-stats-tactics-contract-test.js` 76→**87**（R189 注释/标签值伪 FEN、伪 TimeControl、真实头正例、FEN chip 行为与畸形带引号标签 `[FEN "abc" trailing]` / 完整 FEN 尾随垃圾负例）；`round114-run-all.py` **27 scripts / 1327 assertions** 全部通过。
+- **Bundle / pin**：`python3 build-chess.py` 两次逐字节一致，**34,491 LF / 2,113,606 B / SHA-256 `be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d`**；`stats.html` 生成物 7,825 LF / 415,052 B；v11/v13 `source_archive.py`、v13 `source-gate.py` helper pin、8 处许可台账头与 README/Manual/BUILDING/PRIVACY/PATCH-NOTES/wiki facts 同步。
+- **证据 / 未本地验证**：JS 缺陷均经 bundle-harness Node fixture 行为复现（红灯→绿灯）；Java 取消路径为静态源码契约；未运行 Android 模拟器/真机、SonarCloud 重扫或远端 Actions。
+
+## round-190 (2026-12-21) — SonarCloud PR #87 quality-gate fix
+
+- **Quality gate**: the only failing condition was `new_maintainability_rating` (2 > 1); the five open issues were two `javascript:S3776` cognitive-complexity findings in generated `stats.html` (`_statsFindHeaderValue` 98, `_flattenNestedRavToParallel` 89) and three `javascript:S2681` unbraced-statement findings in `_statsFindHeaderValue`.
+- **Fix**: split both functions into `_statsHdr*` / `_statsRav*` helpers (each well under the 15-point limit, behavior and linear-scan caches preserved), braced the conditional statements, and moved the header scanner inside the `_pgnTokenizeBody`→`_flatPgnCacheKey` slice so `rav-flatten-diff.js` (13/13) resolves `_statsFindHeaderValue` again. `stats.html` rebuilt to 7,825 LF / 415,052 B; `chess.html` unchanged.
+- **Verification**: `round114-run-all.py` 27 scripts / 1327 assertions; `rav-flatten-diff.js` 13/13; old/new differential on header-scanner and RAV-flattener corpora 0 diffs; `source-checks` 28/28; `syntax-checks`, `wiki-facts`, `wiki-links`, `wiki-ledger` OK. SonarCloud rescan and remote CI were not run locally.
