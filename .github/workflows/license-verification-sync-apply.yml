@@ -1,0 +1,59 @@
+name: license-verification-sync-apply
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/license-verification-sync-apply.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync-verification-fact:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout upload
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: upload
+          fetch-depth: 1
+      - name: Update PR branch and clean upload bridge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          exec > >(tee /tmp/sync-bridge.log) 2>&1
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "::error title=sync-bridge::$rc $(tail -12 /tmp/sync-bridge.log | tr "\n" " ")"; fi' EXIT
+          set -euxo pipefail
+          UP_HEAD=$(git rev-parse HEAD)
+          git rm -- .github/workflows/license-verification-sync-apply.yml
+          git add -A
+          TREE_UP=$(git write-tree)
+          echo "tree_up=$TREE_UP"
+          test "$TREE_UP" = "1017db70199cbbb5ec64175b9dbc659c28db8036"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          CLEAN=$(git commit-tree "$TREE_UP" -p "$UP_HEAD" -m 'chore: remove verification fact bridge workflow')
+          git push "https://x-access-token:${GH_TOKEN}@github.com/YDW99/Regalia.git" "$CLEAN:refs/heads/upload"
+          rm -rf /tmp/pr91sync
+          git clone --depth 5 --branch license-notice-sync https://github.com/YDW99/Regalia.git /tmp/pr91sync
+          cd /tmp/pr91sync
+          python3 - <<'PY'
+          p = 'docs/wiki/Verification.md'
+          s = open(p, encoding='utf-8').read()
+          old = '<!-- fact:v13-gate-lines -->1193<!-- /fact -->'
+          new = '<!-- fact:v13-gate-lines -->1204<!-- /fact -->'
+          assert s.count(old) == 1, s.count(old)
+          open(p, 'w', encoding='utf-8').write(s.replace(old, new))
+          print('updated v13-gate-lines 1193 -> 1204')
+          PY
+          CHANGED=$(git diff --name-only)
+          echo "changed=$CHANGED"
+          test "$CHANGED" = "docs/wiki/Verification.md"
+          python3 verifier/v13/wiki-facts.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/wiki/Verification.md
+          git commit -m 'docs(wiki): sync v13 gate line-count fact after pin update'
+          git push "https://x-access-token:${GH_TOKEN}@github.com/YDW99/Regalia.git" HEAD:refs/heads/license-notice-sync
+          echo "new head=$(git rev-parse HEAD)"
