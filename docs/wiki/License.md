@@ -81,7 +81,7 @@ round-192 核对时 `LICENSE&NOTICE.zip` 保持原字节；同日随后维护者
 
 ### post-round-192 许可归档人工更新（2026-12-22）
 
-维护者人工更新了 `LICENSE&NOTICE.zip`：当前 **58,601 B / SHA-256 `3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01`**，共 10 个 ZIP 条目（9 个文件 + `LICENSE&NOTICE/` 目录项），全部通用标志位为 `0x0800`，CRC 全部通过。与上一版相比仅 `LICENSE&NOTICE/NOTICE` 变化（10,679 → 16,621 B，SHA-256 `93828372…`），现与当前根 `NOTICE` 逐字节一致；其余 8 个成员与目录项未变。`verifier/v13/source-gate.py` 的 `EXPECTED_LICENSE_SHA256` 已追随新字节，旧 pin `6deebe3a…` 仅作历史注释保留；15 份 `README.license` 与各文件许可分类不变。
+维护者人工更新了 `LICENSE&NOTICE.zip`：当前 **58,601 B / SHA-256 `3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01`**，共 10 个 ZIP 条目（9 个文件 + `LICENSE&NOTICE/` 目录项），全部通用标志位为 `0x0800`，CRC 全部通过。与上一版相比仅 `LICENSE&NOTICE/NOTICE` 变化（10,679 → 16,621 B，SHA-256 `93828372…`），现与当前根 `NOTICE` 逐字节一致；其余 8 个成员与目录项未变。`verifier/v13/source-gate.py` 的 `EXPECTED_LICENSE_SHA256` 已追随新字节，旧 pin `6deebe3a…` 仅作历史注释保留；15 份 `README.license` 与各文件许可分类不变；v13 source-gate 行数更新为 1,204 后，`docs/wiki/Verification.md` 的对应事实标记已同步。
 
 ## 商标
 
