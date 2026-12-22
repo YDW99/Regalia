@@ -43,7 +43,7 @@ root-directory license set above plus the Gradle wrapper script:
 | `LICENSE-AGPL v3` | Same AGPL v3 full text (byte-identical to `LICENSE`) |
 | `LICENSE-GPL v3` | GNU General Public License v3 (full text) |
 | `LICENSE-Apache v2.0` | Apache License v2.0 (full text) **+ LLVM Exception appendix** |
-| `NOTICE` | Authoritative owner-maintained archived notices; not byte-identical to the current root `NOTICE`, which contains later append-only revisions |
+| `NOTICE` | Authoritative owner-maintained archived notices; since the 2026-12-22 manual update byte-identical to the current repository-root `NOTICE` |
 | `NOTICE-DroidFish` | Detailed file-by-file DroidFish derivation mapping |
 | `NOTICE-gradle` | Gradle notice (Apache-2.0) |
 | `AUTHORS-stockfish` | Stockfish project authors list |
@@ -60,14 +60,24 @@ file the distribution actually ships. The archive was rebuilt from the
 root-directory license set: same nine members, same order, same timestamps and
 the same deflate stream for every member except `NOTICE`.
 
-**v1.2.4 round-87**: the owner then updated the archive by hand again. The
-current bytes are **56,536 bytes, SHA-256
+**v1.2.4 round-87 (historical)**: the owner then updated the archive by hand
+again. Those bytes were **56,536 bytes, SHA-256
 `6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1`**, and
-all nine members carry the `0x0800` general-purpose flag (measured on the
-delivered bytes). The archive remains authoritative — the v13 source gate's
-`EXPECTED_LICENSE_SHA256` pin follows the current bytes rather than any
-historical snapshot, and the archive is never rolled back or repacked to
-satisfy a gate.
+all nine file members carried the `0x0800` general-purpose flag (measured on
+the delivered bytes).
+
+**v1.2.4 post-round-192 manual update (2026-12-22)**: the owner updated the
+archive by hand again. The current bytes are **58,601 bytes, SHA-256
+`3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01`**, and
+all ten ZIP entries (nine files plus the `LICENSE&NOTICE/` directory entry)
+carry the `0x0800` general-purpose flag. Only `LICENSE&NOTICE/NOTICE` changed
+(10,679 → 16,621 bytes; SHA-256
+`9382837210ef22c44abbb3307b2bcfa9b7df94337c1e03a8dbb01bb80973c5cd`), and it
+is now byte-identical to the repository-root `NOTICE`; the other eight files
+and the directory entry are byte-identical to the prior archive. The archive
+remains authoritative — the v13 source gate's `EXPECTED_LICENSE_SHA256` pin
+follows these current bytes rather than any historical snapshot, and the
+archive is never rolled back or repacked to satisfy a gate.
 
 ## Per-directory `README.license` ledgers
 
@@ -96,9 +106,9 @@ and a newest-first change ledger (per round/phase):
 - `docs/README.license`
 - `docs/wiki/README.license` (round-112: per-page classification for the 18 wiki source pages)
 
-The archived `NOTICE` intentionally remains the owner-updated snapshot described
-above. Later root-`NOTICE` revisions do not authorize rolling back, repacking,
-or replacing `LICENSE&NOTICE.zip`.
+The archived `NOTICE` remains the owner-updated authority described above.
+Later root-`NOTICE` revisions do not authorize rolling back, repacking, or
+replacing `LICENSE&NOTICE.zip` without an explicit owner update.
 
 ## Notes
 
@@ -233,3 +243,5 @@ v1.2.4 round-188 (2026-12-21): shared Position Notation + Evaluation Report, Sta
 v1.2.4 round-189 (post-submission audit, 2026-12-21): X-FEN designated-rook parity in main _needsShredderFEN (generateFEN keeps F/B rights), stats executeMove designated-rook precedence, stats [FEN]/[TimeControl] opening-header scan (comment/tag-value hijack; malformed quoted tags rejected), StatsActivity cancel interrupts the in-flight PGN read; regression assertions added to round187 (31), round188-fix-contract (22) and stats-tactics (87); chess.html rebuilt: 34,491 LF / 2,113,606 B / SHA-256 be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d; stats.html regenerated: 7,825 LF / 415,052 B. License classification unchanged.
 
 v1.2.4 round-192 (2026-12-22): V-01 main-page PGN RAV expansion is iterative and hard-bounded (depth 1000, 20,000 copied tokens, 200,000 characters); budgets live inside _parsePGNText so Worker and synchronous parsing share them. Over-budget inputs discard all variations, leave variations empty and keep the complete main line, and show the five-second zh/en Toast 'pgn_imported_variations_omitted' (multi-game notice keeps priority; failure/rollback clears the pending flag). New verifier/v13/round192-rav-budget-test.js (74 assertions) wired into round114-run-all.py (28 scripts / 1415 assertions). chess.html rebuilt: 34,545 LF / 2,116,312 B / SHA-256 f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4; stats.html unchanged: 7,825 LF / 415,052 B. License classification unchanged; no new directory or README.license was needed.
+
+v1.2.4 post-round-192 manual license archive update (2026-12-22): the owner manually replaced LICENSE&NOTICE.zip. Current archive: 58,601 B / SHA-256 3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01; 10 entries (9 files + 1 directory member), all 0x0800; only NOTICE changed (10,679 -> 16,621 B, 9382837210ef22c44abbb3307b2bcfa9b7df94337c1e03a8dbb01bb80973c5cd) and now matches root NOTICE byte-for-byte. verifier/v13/source-gate.py EXPECTED_LICENSE_SHA256 follows the new bytes; license classification, version and bundle pins unchanged.

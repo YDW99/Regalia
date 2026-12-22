@@ -41,7 +41,7 @@ Regalia 是**双许可组合作品**：原创应用层 AGPL v3，DroidFish 衍�
 | `NOTICE-DroidFish` | 逐文件 DroidFish 衍生映射 |
 | `NOTICE-gradle` | Gradle wrapper 声明；NDK 运行时的 LLVM Exception 见根 `NOTICE` |
 | `AUTHORS-stockfish` | Stockfish 作者列表 |
-| `LICENSE&NOTICE.zip` | 维护者人工更新的权威归档；其中 NOTICE 为历史快照，不与当前根 NOTICE 强行同步或重打包 |
+| `LICENSE&NOTICE.zip` | 维护者人工更新的权威归档（2026-12-22 更新；58,601 B / SHA-256 `3af9ebd9…`）；其中 NOTICE 现与当前根 `NOTICE` 逐字节一致 |
 
 ## 逐文件台账
 
@@ -77,7 +77,11 @@ verifier/README.license
 
 ### round-192 许可核对（2026-12-22）
 
-本轮逐个检查了仓库内所有文件名含 `README`、`LICENSE` 或 `NOTICE` 的文件（含无后缀文件 `LICENSE`、`NOTICE`、`NOTICE-DroidFish`、`NOTICE-gradle` 及 `LICENSE&NOTICE.zip`）。产品改动仍落在既有 GPL v3 JS 源文件与 AGPL v3 验证器文件中，未新增目录、未新增模块、未新增第三方组件，因此 **15 份 `README.license` / 许可台账不变**，`LICENSE&NOTICE.zip` 继续由维护者人工维护、保持原字节；各台账顶部当前 bundle 指针已同步为 `f022ddb1…`（34,545 LF / 2,116,312 B），Java 数量仍为 21 个（7 AGPL v3 / 14 GPL v3）。
+round-192 核对时 `LICENSE&NOTICE.zip` 保持原字节；同日随后维护者人工更新许可归档（见下节）。各台账顶部当前 bundle 指针已同步为 `f022ddb1…`（34,545 LF / 2,116,312 B），Java 数量仍为 21 个（7 AGPL v3 / 14 GPL v3）。
+
+### post-round-192 许可归档人工更新（2026-12-22）
+
+维护者人工更新了 `LICENSE&NOTICE.zip`：当前 **58,601 B / SHA-256 `3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01`**，共 10 个 ZIP 条目（9 个文件 + `LICENSE&NOTICE/` 目录项），全部通用标志位为 `0x0800`，CRC 全部通过。与上一版相比仅 `LICENSE&NOTICE/NOTICE` 变化（10,679 → 16,621 B，SHA-256 `93828372…`），现与当前根 `NOTICE` 逐字节一致；其余 8 个成员与目录项未变。`verifier/v13/source-gate.py` 的 `EXPECTED_LICENSE_SHA256` 已追随新字节，旧 pin `6deebe3a…` 仅作历史注释保留；15 份 `README.license` 与各文件许可分类不变；v13 source-gate 行数更新为 1,204 后，`docs/wiki/Verification.md` 的对应事实标记已同步。
 
 ## 商标
 

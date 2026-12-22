@@ -1123,12 +1123,15 @@ fails closed when the artifact is missing. The `gradlew` index mode is set
 
 ### License archive
 
-The owner's manual license archive is now **56,536 B / SHA-256
-`6deebe3a29e5950fd2e5fb054f0d6ba260e589a6cd3453fce22a3bbb32dda1d1`** (all nine
-members carry the `0x0800` general-purpose flag, measured on the delivered
-bytes). The v13 `EXPECTED_LICENSE_SHA256` follows it; the archive is never
-rolled back or repacked to satisfy a gate, and v11 deliberately carries no
-historical size lock.
+The owner's manual license archive is **58,601 B / SHA-256
+`3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01`** after
+the 2026-12-22 manual update (all ten entries — nine files plus the
+`LICENSE&NOTICE/` directory entry — carry the `0x0800` general-purpose flag;
+only `LICENSE&NOTICE/NOTICE` changed and is now byte-identical to root
+`NOTICE`). The v13 `EXPECTED_LICENSE_SHA256` follows it; the prior round-87
+pin 56,536 B / `6deebe3a…` remains historical. The archive is never rolled
+back or repacked to satisfy a gate, and v11 deliberately carries no historical
+size lock.
 
 ## v1.2.4 round-86 build notes (2026-11-30) — draw-claim UI, variation de-duplication, verifier closed into CI
 
