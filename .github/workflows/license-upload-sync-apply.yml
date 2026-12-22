@@ -1,0 +1,44 @@
+name: license-upload-sync-apply
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/license-upload-sync-apply.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout upload
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: upload
+          fetch-depth: 1
+      - name: Sync two wiki docs from main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          exec > >(tee /tmp/upload-sync.log) 2>&1
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "::error title=upload-sync::$rc $(tail -12 /tmp/upload-sync.log | tr "\n" " ")"; fi' EXIT
+          set -euxo pipefail
+          UP_HEAD=$(git rev-parse HEAD)
+          git fetch --depth 1 origin main
+          MAIN=$(git rev-parse FETCH_HEAD)
+          test "$MAIN" = "a41095bc563dbebe65f9101d1a99ede89a571d61"
+          git show "$MAIN:docs/wiki/License.md" > docs/wiki/License.md
+          git show "$MAIN:docs/wiki/Verification.md" > docs/wiki/Verification.md
+          git rm -- .github/workflows/license-upload-sync-apply.yml
+          git add -A
+          TREE=$(git write-tree)
+          echo "tree=$TREE"
+          test "$TREE" = "36abadd468282b8b27f77bc376156706deb8dde8"
+          python3 verifier/v13/wiki-facts.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          NEW=$(git commit-tree "$TREE" -p "$UP_HEAD" -m 'docs(license): sync upload wiki docs with main')
+          echo "new=$NEW"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/YDW99/Regalia.git" "$NEW:refs/heads/upload"
