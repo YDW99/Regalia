@@ -2716,3 +2716,10 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - round-193 (v1.2.5 / versionCode 10205): rebuilt chess.html bundle SHA-256 `a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073` (34672 LF / 2121699 B); stats.html SHA-256 `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda` (8099 LF / 432700 B).
 
 - 数值与趋势轴保持 White-POV 及 `#+/#-` 记号不变；所有评估展示面新增带 emoji 的玩家自身优劣势报告（无论执白执黑）；统计页补齐视角切换、精确位置评估卡、RAV 锚点/截断、非法 FEN 降级、`%emt` 优先级、热力图占位与导出 CSP/fail-loud 等修复。版本升 `1.2.5` / `10205`，外部 Release 链接在 v1.2.5 发布前继续指向 `v1.2.4`；回归电池 `29 scripts / 1495 assertions`。
+
+## v1.2.5 round-194（2026-12-23）— PGN 主解析器独立后缀令牌修复（bundle 重建）
+
+- **根因**：`_parsePGNText` 在 Phase 1/Phase 3 只剥离 `!`/`?` 注解，独立 `+`/`#`（如 `1. e4 e5 + 2. Nf3` 或 `+!?`）会进入主令牌流；`_applySANMove` 将其判为非法 SAN 并生成 skipped 占位、翻转行棋方，导致后续合法着法被丢弃（`importPGN` 报 invalid moveRecords）。`_pgnLooksParseable` 与 stats 解析器此前已把纯后缀令牌视为无步数注解。
+- **修复**：Phase 1/3 在 clean 前跳过 `^[+!#?]+$`（去移动号前缀后）令牌，不占用 ply；不改动 `build.gradle`、版本号、WebView 能力与 `on:` 触发面。
+- **测试**：`verifier/v13/round186-pgn-linear-test.js` 增补 P26–P28（独立 `+`、`+!?`、附着 `e4+` 负例），26→29；`round114-run-all.py` 29 scripts / 1498 assertions。
+- **Bundle / pin**：`python3 build-chess.py` 两次逐字节一致 — **34,681 LF / 2,122,309 B / SHA-256 `64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463`**；stats.html 未变（432,700 B / `751ff134...`）。v11/v13 `source_archive.py`、wiki facts、许可台账头、README/BUILDING/LIVE-MANIFEST 同步。

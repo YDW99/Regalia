@@ -2653,14 +2653,14 @@ function moveRookForCastling(state, kingFrom, kingTo) {
   </div>
 
 <h3>v1.2.5 round-193（2026-12-23）</h3>
-    <p><strong>版本升级 v1.2.5（versionCode 10205）</strong>：v1.2.4 正式版已发布后，<code>upload</code> 分支开发版升级至 v1.2.5；外部 Release 下载链接在 v1.2.5 发布前继续指向 v1.2.4。所有评估展示面在保留白方视角数值与趋势图（0 轴上正白优、下负黑优，<code>#+</code>/<code>#-</code>/<code>#+1</code>/<code>#-1</code> 不变）的同时，统一提供带 emoji 的玩家自身优劣势报告（执黑/执白均适用）：复盘终局区分确认将死（<code>#+</code>/<code>#-</code>）与胜负结果并显示 🏆/💀/🤝，评估栏同步缓存深度/深度上限与玩家视角 WDL；趋势图对和棋/未确认结果断线留洞并新增当前玩家报告摘要；走法行与 MultiPV 增加玩家报告徽标；统计页增加白/黑玩家视角切换、按选中位置精确匹配的评估卡（无独立评估或变体末端诚实显示暂无独立评估），走法分类阈值与主页对齐（妙着/好着/正着/平常/不准/错着/漏着），关键时刻表新增“玩家评估”列，并修复 RAV 变体锚点/执子方/截断导航、非法 <code>[FEN]</code> 结构化降级（拒绝伪造标准开局重放）、<code>[%emt]</code> 覆盖直接用时、热力图等待占位、导入对话框精确关闭、<code>moveRecords</code> 掉步 <code>rejectedSan</code>、用时均值 N/M 披露、复制 <code>readonly</code> 与导出 CSP/fail-loud/当前视角透传。回归电池扩展为 29 脚本 / 1495 断言（新增 <code>round193-eval-player-report-test.js</code> 80 条）；本版 bundle SHA-256 <code>a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073</code>（34672 LF / 2121699 B），沿用 round-185 构建与文档契约。</p>
+    <p><strong>版本升级 v1.2.5（versionCode 10205）</strong>：v1.2.4 正式版已发布后，<code>upload</code> 分支开发版升级至 v1.2.5；外部 Release 下载链接在 v1.2.5 发布前继续指向 v1.2.4。所有评估展示面在保留白方视角数值与趋势图（0 轴上正白优、下负黑优，<code>#+</code>/<code>#-</code>/<code>#+1</code>/<code>#-1</code> 不变）的同时，统一提供带 emoji 的玩家自身优劣势报告（执黑/执白均适用）：复盘终局区分确认将死（<code>#+</code>/<code>#-</code>）与胜负结果并显示 🏆/💀/🤝，评估栏同步缓存深度/深度上限与玩家视角 WDL；趋势图对和棋/未确认结果断线留洞并新增当前玩家报告摘要；走法行与 MultiPV 增加玩家报告徽标；统计页增加白/黑玩家视角切换、按选中位置精确匹配的评估卡（无独立评估或变体末端诚实显示暂无独立评估），走法分类阈值与主页对齐（妙着/好着/正着/平常/不准/错着/漏着），关键时刻表新增“玩家评估”列，并修复 RAV 变体锚点/执子方/截断导航、非法 <code>[FEN]</code> 结构化降级（拒绝伪造标准开局重放）、<code>[%emt]</code> 覆盖直接用时、热力图等待占位、导入对话框精确关闭、<code>moveRecords</code> 掉步 <code>rejectedSan</code>、用时均值 N/M 披露、复制 <code>readonly</code> 与导出 CSP/fail-loud/当前视角透传。回归电池扩展为 29 脚本 / 1495 断言（新增 <code>round193-eval-player-report-test.js</code> 80 条）；本版 bundle SHA-256 <code>64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463</code>（34681 LF / 2122309 B），沿用 round-185 构建与文档契约。</p>
 <h3>v1.2.4 round-192（2026-12-22）</h3>
 <ul>
 <li><strong>PGN 变例预算</strong>：主页面嵌套变例（RAV）展开改为迭代式并设置硬边界——深度 1000、复制 20,000 token、字符 200,000；先扣预算再分配，超限时整批舍弃变例并完整保留主线，避免二次方级内存/时间放大与递归爆栈。</li>
 <li><strong>同源与提示</strong>：预算常量位于 <code>_parsePGNText</code> 函数体内，Worker 与同步解析路径自动共用；超限导入成功后弹出 5 秒中英双语 Toast，完整提示见 PGN 导入章节。多局提示优先于变例省略提示，失败回滚不会泄漏待处理提示。</li>
 <li><strong>兼容性</strong>：正常 PGN 的变例内容、顺序与已有解析结果保持不变；<code>overBudget</code> 仅存在于文本阶段返回值，<code>_parsePGN</code> 与 <code>_replayPGNText</code> 对外结果形状不变。</li>
 <li><strong>测试与文档</strong>：新增 74 条确定性契约断言并接入 28 脚本验证电池；README、目录树、BUILDING、PRIVACY、许可台账、wiki 事实与中英文说明书同步，导入提示示意图由当前 DOM 重拍。</li>
-<li><strong>本版 bundle</strong>：34,672 行 / 2,121,699 字节 / SHA-256 <code>a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073</code>；<code>stats.html</code> 为 8,099 行 / 432,700 字节。</li>
+<li><strong>本版 bundle</strong>：34,681 行 / 2,122,309 字节 / SHA-256 <code>64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463</code>；<code>stats.html</code> 为 8,099 行 / 432,700 字节。</li>
 </ul>
 <h3>v1.2.4 round-189（2026-12-21）</h3>
 <ul>
@@ -6428,6 +6428,6 @@ function moveRookForCastling(state, kingFrom, kingTo) {
 
 </div><!-- /content -->
 
-<!-- round-193 (v1.2.5 / versionCode 10205): rebuilt chess.html bundle SHA-256 a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073 (34672 LF / 2121699 B); stats.html SHA-256 751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda (8099 LF / 432700 B). -->
+<!-- round-193 (v1.2.5 / versionCode 10205): rebuilt chess.html bundle SHA-256 64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463 (34681 LF / 2122309 B); stats.html SHA-256 751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda (8099 LF / 432700 B). -->
 </body>
 </html>

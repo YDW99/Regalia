@@ -17423,6 +17423,12 @@ function _parsePGNText(pgnText){
     }
     // Skip non-move tokens at any depth
     if(moveNumRe.test(token)||ellipsisRe.test(token)||skipTokens.has(token))continue;
+    // v1.2.5 round-194: a standalone suffix-only token ("+", "#", "+!?",
+    // "!!!") is a SAN annotation, not a move. The pre-check (_pgnLooksParseable)
+    // and the stats twin both drop it without consuming a ply; letting it
+    // through here allocated a skipped placeholder and flipped the side to
+    // move, corrupting every following move.
+    if(/^[+!#?]+$/.test(token.replace(moveNumPrefixRe,'')))continue;
     // Strip move number prefix from combined tokens and annotation suffixes
     const clean=token.replace(moveNumPrefixRe,'').replace(annotRe,'');
     if(!clean)continue;
@@ -17496,6 +17502,9 @@ function _parsePGNText(pgnText){
     if(token===')'){inVar=Math.max(0,inVar-1);continue;}
     if(inVar>0)continue;
     if(moveNumRe.test(token)||ellipsisRe.test(token)||skipTokens.has(token))continue;
+    // v1.2.5 round-194: standalone suffix-only tokens are annotations, not moves
+    // (see the Phase 1 note above).
+    if(/^[+!#?]+$/.test(token.replace(moveNumPrefixRe,'')))continue;
     // Strip leading move number prefix from combined tokens (e.g. "1.e4" → "e4")
     // and strip annotation suffixes from main-line tokens
     const clean=token.replace(moveNumPrefixRe,'').replace(annotRe,'');

@@ -254,5 +254,18 @@ function loadSlice(code){const ctx={};vm.createContext(ctx);vm.runInContext(code
     check(m96<500,tag.replace(/^P(\d+)$/,(_,n)=>'P'+(Number(n)+1))+' stats quoted '+JSON.stringify(pat)+' 96KB median < 500ms',m96);
   }
 }
+// ---- v1.2.5 round-194: standalone SAN suffix tokens must not consume a ply ----
+{
+  const parseNotes = pgn => JSON.parse(run('JSON.stringify((function(){const p=_parsePGN('+JSON.stringify(pgn)+');return p?p.moves.map(m=>m.notation):null;})())'));
+  const detached = parseNotes('1. e4 e5 + 2. Nf3 *');
+  check(Array.isArray(detached)&&detached.length===3&&detached[0]==='e4'&&detached[1]==='e5'&&detached[2]==='Nf3',
+    'P26 a standalone "+" token consumes no ply and does not drop/corrupt following moves',detached);
+  const mixed = parseNotes('1. e4 e5 2. Nf3 +!? Nc6 *');
+  check(Array.isArray(mixed)&&mixed.length===4&&mixed[3]==='Nc6',
+    'P27 a standalone mixed suffix run (+!?) keeps the following move',mixed);
+  const attached = parseNotes('1. e4+ e5 2. Nf3 *');
+  check(Array.isArray(attached)&&attached.length===3&&attached[0]==='e4'&&attached[2]==='Nf3',
+    'P28 attached check suffixes still parse normally (negative control)',attached);
+}
 console.log('round186-pgn-linear: passed='+passed+' total='+(passed+failed));
 if(failed)process.exitCode=1;

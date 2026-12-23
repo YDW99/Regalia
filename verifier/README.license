@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-192，2026-12-22）**：`chess.html` SHA-256 `a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073`
-> / 2121699 B / 34672 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-194，2026-12-23）**：`chess.html` SHA-256 `64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463`
+> / 2122309 B / 34681 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -702,3 +702,5 @@ v1.2.4 round-189 (post-submission audit, 2026-12-21): X-FEN designated-rook pari
 v1.2.4 round-192 (2026-12-22): V-01 main-page PGN RAV expansion is iterative and hard-bounded (depth 1000, 20,000 copied tokens, 200,000 characters); budgets live inside _parsePGNText so Worker and synchronous parsing share them. Over-budget inputs discard all variations, leave variations empty and keep the complete main line, and show the five-second zh/en Toast 'pgn_imported_variations_omitted' (multi-game notice keeps priority; failure/rollback clears the pending flag). New verifier/v13/round192-rav-budget-test.js (74 assertions) wired into round114-run-all.py (28 scripts / 1415 assertions). chess.html rebuilt: 34,545 LF / 2,116,312 B / SHA-256 f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4; stats.html unchanged: 7,825 LF / 415,052 B. License classification unchanged; no new directory or README.license was needed.
 
 v1.2.4 post-round-192 manual license archive update (2026-12-22): owner manually replaced LICENSE&NOTICE.zip; verifier/v13/source-gate.py EXPECTED_LICENSE_SHA256 now follows 3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01 / 58,601 B (10 entries, all 0x0800; only NOTICE changed to 16,621 B and now equals root NOTICE byte-for-byte). Old round-87 pin 6deebe3a... retained as provenance only. License classification and all bundle pins unchanged; no new directory or README.license.
+
+v1.2.5 round-194 (2026-12-23): main `_parsePGNText` skips standalone SAN suffix-only tokens (+, #, +!?, !/? runs) so detached check/mate markers no longer allocate a skipped ply and corrupt subsequent moves; `round186-pgn-linear-test.js` 26→29 assertions (P26–P28); round114-run-all.py 29 scripts / 1498 assertions; chess.html pin 64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463 / 2,122,309 B / 34,681 LF; stats.html pin unchanged.

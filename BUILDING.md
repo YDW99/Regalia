@@ -8,7 +8,7 @@
 
 > 分支开发版升级至 **v1.2.5 / versionCode 10205**（`version.properties` `PATCH=5 BUILD=125`，公式 `max(125, 10205) = 10205`）；已发布的正式 Release 仍为 **v1.2.4**（tag `v1.2.4` 不动），v1.2.5 发布前外部 Release 下载链接继续指向 `v1.2.4`。`build.gradle` 仅兜底字面量改为 `5`/`125`，`versionCode`/`versionName` 计算与 `app_name` 注入逻辑不变；`AndroidManifest.xml` 与 `strings.xml` 不变。
 >
-> 当前 `src/main/assets/chess.html`：**2,121,699 B / 63 LF** / SHA-256 `a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**432,700 B / 118 LF** / SHA-256 `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda`。新增 `verifier/v13/round193-eval-player-report-test.js`（80 条断言）接入 `round114-run-all.py`（**29 scripts / 1495 assertions**）与 `LIVE-MANIFEST.md`。Java 仅 `MainActivity.java`/`ChessWebViewClient.java` 头部 `Version:` 注释原地更新（行数不变）。下方 round-192 及更早轮次构建与发布记录为历史快照，保持原值不改。
+> 当前 `src/main/assets/chess.html`：**2,122,309 B / 63 LF** / SHA-256 `64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**432,700 B / 118 LF** / SHA-256 `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda`。round-194 hotfix 为主解析器补 3 条独立 SAN 后缀令牌断言；`verifier/v13/round193-eval-player-report-test.js`（80 条断言）接入 `round114-run-all.py`（**29 scripts / 1498 assertions**）与 `LIVE-MANIFEST.md`。Java 仅 `MainActivity.java`/`ChessWebViewClient.java` 头部 `Version:` 注释原地更新（行数不变）。下方 round-192 及更早轮次构建与发布记录为历史快照，保持原值不改。
 
 ## v1.2.4 round-192（2026-12-22）— V-01 PGN 嵌套变例展开预算与导入提示（bundle 重建）
 

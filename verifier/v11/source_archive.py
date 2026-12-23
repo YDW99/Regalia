@@ -330,7 +330,8 @@ KEYSTORE_SHA256 = "6a44f6607f4ed90fa6f4c52bedb8626d22ef285ba4127b68dd26975aaa522
 # v1.2.4 round-192: BUNDLE_SHA256 follows the V-01 bounded RAV-expansion rebuild
 #   (iterative flatten, depth/copy/char budgets, omitted-variations Toast);
 #   history: round-189 be46b7918cbb716f6723567ef504d126dc971c643079c62042fd195ae6d1822d / 2113606 B / 34491 LF.
-BUNDLE_SHA256 = "a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073"
+# v1.2.5 round-194: BUNDLE_SHA256 follows the detached SAN suffix-token parser fix
+BUNDLE_SHA256 = "64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463"
 EXCLUDED_DIRS = {".git", ".gradle", ".cxx", "build", ".idea", "__pycache__", "node_modules"}
 EXCLUDED_FILES = {"local.properties", "keystore.properties", "keystore-info.txt", "regalia-signing.env"}
 FORBIDDEN_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".apk", ".aab", ".idsig", ".so")
