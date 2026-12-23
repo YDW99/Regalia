@@ -1,0 +1,83 @@
+name: round193-apply-bridge
+
+on:
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/round193-apply-bridge.yml'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply-round193:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout triggering upload commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 1
+
+      - name: Apply pinned Round193 payload, self-remove and push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/upload"
+          curl -fsSL --retry 3 --max-time 180 -o /tmp/round193-payload.zip 'https://aka.doubaocdn.com/s/Bzx4diWiv3'
+          echo '53bb4da6baeeb2a2d0d6fed12848c25882cf4e62427976dd00c97e74439c9772  /tmp/round193-payload.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('/tmp/round193-payload.zip') as z:
+              names = z.namelist()
+              assert len(names) == 55 and len(set(names)) == 55, len(names)
+              for n in names:
+                  parts = n.split('/')
+                  assert n and not n.startswith('/') and '..' not in parts, n
+                  assert not (parts[0] == '.github' and len(parts) > 1 and parts[1] == 'workflows'), n
+                  assert parts[0] != 'upload.zip' and '__pycache__' not in parts, n
+                  info = z.getinfo(n)
+                  assert info.file_size < 20 * 1024 * 1024, n
+          PY
+          unzip -q -o /tmp/round193-payload.zip -d .
+          git rm -q -- .github/workflows/round193-apply-bridge.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          test "$(git diff --cached --name-only | wc -l)" -eq 56
+          test "$(git diff --cached --name-only -- .github/workflows | wc -l)" -eq 1
+          test "$(ls .github/workflows/*.yml | wc -l)" -eq 13
+          test ! -e upload.zip
+          git commit -q -m 'v1.2.5 round-193: player evaluation reports, stats review fixes and verifier contracts'
+          git push origin HEAD:upload
+          echo "FINAL_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Dispatch gate-only verification on final upload HEAD and await result
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW_FILE: unzip-folder-optimized.yml
+        run: |
+          set -euo pipefail
+          REF="upload"
+          API="https://api.github.com/repos/YDW99/Regalia/actions"
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "${API}/workflows/${WORKFLOW_FILE}/dispatches" \
+            -d '{"ref":"upload","inputs":{"confirm_overwrite":"false"}}'
+          echo "Dispatched workflow_dispatch (confirm_overwrite=false) for FINAL_SHA=${FINAL_SHA}"
+          deadline=$(( $(date +%s) + 1500 ))
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            runs_json="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API}/workflows/${WORKFLOW_FILE}/runs?event=workflow_dispatch&per_page=10")"
+            status_line="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); target=sys.argv[2]; c=[r for r in d.get("workflow_runs",[]) if r.get("head_sha")==target]; print((c[0].get("status") or "")+" "+(c[0].get("conclusion") or "")+" "+str(c[0].get("html_url") or "") if c else "pending")' "$runs_json" "$FINAL_SHA")"
+            echo "poll: ${status_line}"
+            case "${status_line}" in
+              completed\ success*) echo "FINAL_GATE_SUCCESS ${status_line}"; exit 0 ;;
+              completed\ *) echo "FINAL_GATE_FAILED ${status_line}"; exit 1 ;;
+            esac
+            sleep 20
+          done
+          echo "Timed out waiting for dispatched gate on ${FINAL_SHA}" >&2
+          exit 1
