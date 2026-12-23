@@ -1,0 +1,70 @@
+name: round194b-apply-bridge
+
+'on':
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/round194b-apply-bridge.yml'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply-round194b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout triggering upload commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 1
+
+      - name: Apply pinned Round194b payload, verify tree hash and self-remove
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/upload"
+          curl -fsSL --retry 3 --max-time 180 -o /tmp/round194b-payload.zip 'https://aka.doubaocdn.com/s/Fw6Pfb02jl'
+          echo '5ea73b26e59e8f8bef27cd4dd08ab9e9a099f2ef780bb4c7fbabbf928419ddc1  /tmp/round194b-payload.zip' | sha256sum -c -
+          python3 - <<'PYINNER'
+          import zipfile, hashlib
+          expected = {".github/README.md": "9dca30f5a47c444c509cd6860af8f3f271f9d0fe9aaa7a7e506404df90f64f66", "BUILDING.md": "7f15c2ffa8bf5c61a4bcf1614d1cd298a1fb7da9a46e8e7c6b4154c868bbce0c", "LICENSES/README.md": "91aa261fe2f138ee0224594ee847b4d8602c7481948bfa05201d95e45dfd2eb9", "Manual/README.license": "fa00e5f7c15b76baad4f847e71ccd96bafa28c212753c266379784a4d1293a99", "Manual/Regalia-v1.2.4-manual-en.html": "acbaaeee53ab9b24c1e4c2e8128cf9fcc0a7d82372c4beec3147e690a0d8f617", "Manual/Regalia-v1.2.4-manual-zh.html": "e2b36bd7dcb706178f54f777a8513302aa47299ce664abf13871bdaf55525076", "PATCH-NOTES.md": "5f1620ec84655003e16358416ad6f4c7d13e1375c00f66c4edc2b4de4fb2bf82", "PRIVACY.md": "9137b95be00419ea60452d07e041654dbba4492d4eb7d326047d576bc2f68716", "README.md": "e3b5f1b4efe8997edc79bcec621528bf24d28c278299bb4b5f85c1a209d28b77", "assets/README.license": "61769d8b03c2ea6e44dfd7ecf26ceb0f6bfaf8f1ac8e2088baf58f7356b22575", "docs/wiki/Architecture.md": "05742813d37f9a510b4da6d5ff34903623a793265bb7f1948390b6e68e34ee4b", "docs/wiki/Known-Issues.md": "684a7ba7a27e895fbb2b540248adf113a8a3db90a4cf2da118723035e958ab39", "docs/wiki/Verification.md": "ca8b459b4ca25aa55a7596e4cd8acebb494e6c32e986e78943d6ad04c0073283", "src/main/README.license": "8f64af51d88e14f728e31c6b8963105acdd8d07e48aa44feb35b69b9235fb484", "src/main/assets/README.license": "f07f1877547a58fe117440d0353a91282bad6a2c61c0cf2f90984bbb32c650f9", "src/main/assets/chess.html": "4ea557f7797c7c2ac5df3b3dc4a3cc397e015b73d418db48baed9849c7b53d42", "src/main/assets/chess.src/README.license": "66d898706be858b64fc1c798636ae9aaf33675f4e3f7d26b9a1ef8b581888d66", "src/main/assets/chess.src/game-logic.js": "f680ccf51c579852dc6531e1f7dfc5c3f47a2b91d14b312361fd81748160bf36", "src/main/assets/chess.src/ui.js": "5959e2ef9b90ec583907cd0a3e3b233f306be290aaac9e40c022c8b055741141", "src/main/java/com/Regalia/README.license": "619ad0f1c5582e178e991d7858c0d44f9b5cfe6443b19f27d9feda97f751f2a6", "verifier/LIVE-MANIFEST.md": "c198516afaa34077385d24cd987718a233ba0ef8a298578210638f259483482d", "verifier/README.license": "bb0645b0bd734abb29ec0f17fb4c3c2b1695bf33b7d261d36e32fe49e0ad3a7c", "verifier/README.md": "7f59a9fce1a1e96d7eb7f2df55e6922d177dccc14c53fbbd4d6980ec14075d35", "verifier/v11/source_archive.py": "f7b31393534f4310a975038ec4ca1287556b672e58adf74ea42c469f0a28f7b1", "verifier/v13/draw-claim-scope-test.js": "b036cc78a276f5672bc20df0e75fa5ac9aa930f87c65cb324fbfdca8ca1f6ee0", "verifier/v13/round193-eval-player-report-test.js": "a89d926a0e4eea5cf4bde4130b8fb721de8f92a452dada9755e9289842d7dcbe", "verifier/v13/source-gate.py": "dc279364c2e427ce755992f24838f4ff9d965387fd5f1ece3f733fd001d93043", "verifier/v13/source_archive.py": "b0d1604647272d12e25640c63f6f862c6ae49a6ffb3055d37dda42468ceb6b94"}
+          with zipfile.ZipFile('/tmp/round194b-payload.zip') as z:
+              names = z.namelist()
+              assert len(names) == 28 and len(set(names)) == 28, len(names)
+              assert sorted(names) == sorted(expected.keys()), names
+              for n in names:
+                  parts = n.split('/')
+                  assert n and not n.startswith('/') and '..' not in parts, n
+                  assert not (parts[0] == '.github' and parts[1] == 'workflows'), n
+                  assert '__pycache__' not in parts and parts[0] != 'upload.zip', n
+                  assert hashlib.sha256(z.read(n)).hexdigest() == expected[n], n
+          PYINNER
+          unzip -q -o /tmp/round194b-payload.zip -d .
+          git rm -q -- .github/workflows/round194b-apply-bridge.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          test "$(git diff --cached --name-only | wc -l)" -eq 29
+          test "$(git diff --cached --name-only -- .github/workflows | wc -l)" -eq 1
+          test "$(ls .github/workflows/*.yml | wc -l)" -eq 13
+          test ! -e upload.zip
+          git commit -q -m 'v1.2.5 round-194b: draw-claim emoji labels, trend summary cleanup and doc ledger fixes'
+          test "$(git rev-parse 'HEAD^{tree}')" = "16a82b6cedf0c3cca3e2e70e670b501d395bd626"
+          git push origin HEAD:upload
+          echo "FINAL_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Dispatch gate-only verification on final upload HEAD
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          API="https://api.github.com/repos/YDW99/Regalia/actions"
+          curl -fsSL --max-time 60 -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "${API}/workflows/unzip-folder-optimized.yml/dispatches" \
+            -d '{"ref":"upload","inputs":{"confirm_overwrite":"false"}}'
+          echo "Dispatched workflow_dispatch (confirm_overwrite=false) for FINAL_SHA=${FINAL_SHA}; external polling handled by agent."
