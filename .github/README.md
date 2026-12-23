@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-193 + round-194 hotfix**（2026-12-23，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：统一玩家自身优劣势 emoji 报告（保留 White-POV 数值与趋势轴、`#+/#-` 记号），复盘/趋势/走法行/MultiPV 与统计页报告卡、视角切换、关键时刻列、走法分类对齐主页，修复 RAV 锚点/截断、非法 FEN 降级、`%emt` 优先级等；版本升 v1.2.5 并同步全部 pin/wiki/台账。回归电池 **29 scripts / 1498 assertions**（含 `round-193` 新增 80 条、`round-194` 增补 3 条）。bundle：34,681 LF / 2,122,309 B / SHA-256 `64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463`（round-185 以来同步契约保持）。
+> **交付轮次**：本树处于 **round-194b**（2026-12-23，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：在 round-193 统一玩家自身优劣势 emoji 报告与 PR #94（round-194）PGN 独立 SAN 后缀修复的基础上，申领和棋弹窗标题与按钮改为 `🫲🏻 可以申领和棋` / `🤜🏻 继续对局` / `🫱🏻 接受和棋`（英文同步 emoji 前缀），并删除复盘趋势折线图下方重复的玩家报告摘要条（评估栏报告徽标保留）。回归电池 **29 scripts / 1498 assertions**（`round193` 80 条）。bundle：34,673 LF / 2,121,627 B / SHA-256 `4ea557f7797c7c2ac5df3b3dc4a3cc397e015b73d418db48baed9849c7b53d42`（round-185 以来同步契约保持）。
 
 # Regalia ♔
 
@@ -4404,3 +4404,5 @@ This repository uses `howardpen9/kimi-code-reviewer` (pinned commit `460ade8b…
 See `docs/kimi-code-reviewer-setup.md` §8 for the verbatim official clauses, URLs and verification date.
 
 > round-193 (v1.2.5 / versionCode 10205): rebuilt chess.html bundle SHA-256 `a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073` (34672 LF / 2121699 B); stats.html SHA-256 `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda` (8099 LF / 432700 B).
+
+> round-194b (v1.2.5 / versionCode 10205): draw-claim modal emoji labels + removal of duplicate below-trend summary; rebuilt chess.html bundle SHA-256 `4ea557f7797c7c2ac5df3b3dc4a3cc397e015b73d418db48baed9849c7b53d42` (34673 LF / 2121627 B); stats.html unchanged `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda` (8099 LF / 432700 B).

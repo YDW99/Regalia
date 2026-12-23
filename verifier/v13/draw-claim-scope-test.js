@@ -180,4 +180,43 @@ if(mutant){
     (mThrew?(' ('+mThrew.name+': '+mThrew.message+')'):' (no error raised)'));
 }
 
+
+// --- 3) round-194b: draw-claim modal emoji labels (FIDE 9.2 / 9.3 prompt) --
+{
+  const sb=load(real);
+  const modal=vm.runInContext(`(function(){
+    _drawClaimPreMove=false;_drawClaimStatusKey='claim_50move';
+    const oldLang=_lang;
+    _lang='zh';const zh50=_renderDrawClaimDialog('');
+    _drawClaimStatusKey='claim_repetition';const zhRep=_renderDrawClaimDialog('');
+    _drawClaimPreMove=true;const zhPre=_renderDrawClaimDialog('');
+    _lang='en';_drawClaimPreMove=false;const en50=_renderDrawClaimDialog('');
+    _lang=oldLang;
+    return {zh50:zh50,zhRep:zhRep,zhPre:zhPre,en50:en50,
+      tZhTitle:T('draw_claim_title')};
+  })()`,sb);
+  const runZh=vm.runInContext(`(function(){_lang='zh';return [_i18n.draw_claim_title.zh,_i18n.draw_claim_continue.zh,_i18n.draw_claim_accept.zh];})()`,sb);
+  const runEn=vm.runInContext(`(function(){_lang='en';return [_i18n.draw_claim_title.en,_i18n.draw_claim_continue.en,_i18n.draw_claim_accept.en];})()`,sb);
+  check(runZh[0]==='🫲🏻 可以申领和棋'&&runZh[1]==='🤜🏻 继续对局'&&runZh[2]==='🫱🏻 接受和棋',
+    'R194b zh i18n labels match exact emoji strings (🫲🏻 可以申领和棋 / 🤜🏻 继续对局 / 🫱🏻 接受和棋)');
+  check(runEn[0]==='🫲🏻 Draw Claim Available'&&runEn[1]==='🤜🏻 Continue Playing'&&runEn[2]==='🫱🏻 Claim Draw',
+    'R194b en i18n labels carry the same emoji prefixes');
+  const codePts=s=>Array.from(s.split(' ')[0]).map(c=>'U+'+c.codePointAt(0).toString(16).toUpperCase()).join(' ');
+  check(codePts(runZh[0])==='U+1FAF2 U+1F3FB'&&codePts(runZh[1])==='U+1F91C U+1F3FB'&&codePts(runZh[2])==='U+1FAF1 U+1F3FB',
+    'R194b emoji code points preserve skin-tone modifier U+1F3FB and exact hand directions');
+  const contBtn='onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_declineDrawClaim()"';
+  const accBtn='onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_acceptDrawClaim()"';
+  const orderOk=html=>{
+    const iCont=html.indexOf('>🤜🏻 继续对局</button>'),iAcc=html.indexOf('>🫱🏻 接受和棋</button>');
+    return html.includes('<h2>🫲🏻 可以申领和棋</h2>')&&html.includes('aria-label="🫲🏻 可以申领和棋"')&&
+      html.includes(contBtn)&&html.includes(accBtn)&&iCont>0&&iAcc>iCont;
+  };
+  check(orderOk(modal.zh50)&&orderOk(modal.zhRep)&&orderOk(modal.zhPre),
+    'R194b 50-move, repetition and pre-move zh modals render exact emoji h2/aria-label and continue-before-accept button order');
+  check(modal.en50.includes('<h2>🫲🏻 Draw Claim Available</h2>')&&
+    modal.en50.indexOf('>🤜🏻 Continue Playing</button>')>0&&
+    modal.en50.indexOf('>🫱🏻 Claim Draw</button>')>modal.en50.indexOf('>🤜🏻 Continue Playing</button>'),
+    'R194b en modal renders matching emoji title and button labels');
+}
+
 console.log(`draw-claim-scope passed=${passed} total=${total}`);

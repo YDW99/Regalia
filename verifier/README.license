@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（round-194，2026-12-23）**：`chess.html` SHA-256 `64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463`
-> / 2122309 B / 34681 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-194b，2026-12-23）**：`chess.html` SHA-256 `4ea557f7797c7c2ac5df3b3dc4a3cc397e015b73d418db48baed9849c7b53d42`
+> / 2121627 B / 34673 LF。下方变更台账**不是单一顺序**，分三段：
 > ① 开头是 v1.2.3 及更早的历史段，**大体倒序**（较新在上，该段最早的条目在段末，
 > 个别文件含少量局部例外）；② 随后是 round-91 → round-96，**正序**；
 > ③ 文件末尾自 round-98 起为 **append-only 正序**（最新在下）。
@@ -704,3 +704,5 @@ v1.2.4 round-192 (2026-12-22): V-01 main-page PGN RAV expansion is iterative and
 v1.2.4 post-round-192 manual license archive update (2026-12-22): owner manually replaced LICENSE&NOTICE.zip; verifier/v13/source-gate.py EXPECTED_LICENSE_SHA256 now follows 3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01 / 58,601 B (10 entries, all 0x0800; only NOTICE changed to 16,621 B and now equals root NOTICE byte-for-byte). Old round-87 pin 6deebe3a... retained as provenance only. License classification and all bundle pins unchanged; no new directory or README.license.
 
 v1.2.5 round-194 (2026-12-23): main `_parsePGNText` skips standalone SAN suffix-only tokens (+, #, +!?, !/? runs) so detached check/mate markers no longer allocate a skipped ply and corrupt subsequent moves; `round186-pgn-linear-test.js` 26→29 assertions (P26–P28); round114-run-all.py 29 scripts / 1498 assertions; chess.html pin 64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463 / 2,122,309 B / 34,681 LF; stats.html pin unchanged.
+
+v1.2.5 round-194b (2026-12-23): draw-claim modal emoji labels (zh exact, en emoji-prefixed) and removal of the round-193 duplicate below-trend player summary strip (eval-bar player report badge retained); PR #94 doc consistency fixes. chess.html pin 4ea557f7797c7c2ac5df3b3dc4a3cc397e015b73d418db48baed9849c7b53d42 (34673 LF / 2121627 B); stats.html unchanged (751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda, 8099 LF / 432700 B). License classification unchanged; no new directory or README.license.

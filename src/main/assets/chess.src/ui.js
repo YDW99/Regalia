@@ -2280,13 +2280,6 @@ function _refreshEvalTrendChart(){
   if(_svg){
     _container.innerHTML=_svg;
   }
-  const _sumEl=document.getElementById('eval-trend-player-summary');
-  if(_sumEl)_sumEl.innerHTML=_buildEvalTrendPlayerSummaryHTML();
-}
-function _buildEvalTrendPlayerSummaryHTML(){
-  const rep=_evalPlayerEntryReportSafe(typeof _reviewEvalCache!=='undefined'?_reviewEvalCache.peek(reviewStep):null);
-  const body=rep?('<span style="font-size:.85rem">'+_esc(rep.emoji)+'</span> <span style="color:var(--text);font-weight:600">'+_esc(T(rep.descKey))+'</span> <span>'+_esc(T('player_eval'))+'</span>'):_esc(T('trend_pov_hint'));
-  return body;
 }
 
 /**
@@ -4272,7 +4265,6 @@ function _buildRvChartHTML(_trendH, _trendW, _trendSVG){
   h+='<div class="review-chart" style="width:100%;height:'+_trendH+'px;margin:4px 0;background:var(--input-bg);border:1px solid var(--border);border-radius:4px;padding:0;overflow:hidden">';
   h+=_trendSVG;
   h+='</div>';
-  h+='<div id="eval-trend-player-summary" data-player-report-summary="1" style="font-size:.68rem;color:var(--muted);padding:2px 4px;line-height:1.4">'+_buildEvalTrendPlayerSummaryHTML()+'</div>';
   return h;
 }
 

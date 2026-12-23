@@ -224,15 +224,19 @@ group('C', () => {
   run("playerColor='black';");
   const chartWrapB = run('_buildRvChartHTML(120,300,_buildEvalTrendSVG(300,120))');
   run("playerColor='white';");
-  check(chartWrapW.includes('id="eval-trend-player-summary"') && chartWrapW.includes('😟') && chartWrapB.includes('🙂'),
-    'C08 visible trend summary shows current-step Player-POV report (-100 White 🙂? no: White 😟 vs Black 🙂)', { wHas: chartWrapW.includes('😟'), bHas: chartWrapB.includes('🙂') });
+  check(!chartWrapW.includes('id="eval-trend-player-summary"') && !chartWrapB.includes('id="eval-trend-player-summary"') &&
+    !chartWrapW.includes('data-player-report-summary') && !chartWrapB.includes('data-player-report-summary') &&
+    chartWrapW.includes('class="review-chart"') && chartWrapW.includes('<svg'),
+    'C08 round-194b: duplicate below-trend player summary strip removed while review chart SVG remains');
 
-  run("(function(){globalThis.__chartBox={innerHTML:'',clientWidth:300,clientHeight:120};globalThis.__sumBox={innerHTML:''};globalThis.__oldQS=document.querySelector;globalThis.__oldGid3=document.getElementById;document.querySelector=sel=>sel==='.review-chart'?globalThis.__chartBox:globalThis.__oldQS(sel);document.getElementById=id=>id==='eval-trend-player-summary'?globalThis.__sumBox:globalThis.__oldGid3(id);})()");
+  run("(function(){globalThis.__chartBox={innerHTML:'',clientWidth:300,clientHeight:120};globalThis.__gidCalls194b=[];globalThis.__oldQS=document.querySelector;globalThis.__oldGid3=document.getElementById;document.querySelector=sel=>sel==='.review-chart'?globalThis.__chartBox:globalThis.__oldQS(sel);document.getElementById=id=>{globalThis.__gidCalls194b.push(id);return globalThis.__oldGid3(id);};})()");
   run("playerColor='black';_refreshEvalTrendChart();");
-  const refreshedSummary = run('__sumBox.innerHTML');
+  const gidCalls = plain(run('__gidCalls194b'));
   run("document.querySelector=globalThis.__oldQS;document.getElementById=globalThis.__oldGid3;playerColor='white';");
-  check(run('__chartBox.innerHTML').length > 0 && refreshedSummary.includes('🙂'),
-    'C09 _refreshEvalTrendChart refreshes both SVG and visible player summary', refreshedSummary);
+  const uiSrc194b = fs.readFileSync(path.join(root, 'src/main/assets/chess.src/ui.js'), 'utf8');
+  check(run('__chartBox.innerHTML').includes('<svg') && !gidCalls.includes('eval-trend-player-summary') &&
+    !uiSrc194b.includes('_buildEvalTrendPlayerSummaryHTML') && !uiSrc194b.includes('eval-trend-player-summary'),
+    'C09 round-194b: _refreshEvalTrendChart refreshes only the chart SVG and never touches the removed summary strip', { gidCalls });
 });
 
 // =====================================================================

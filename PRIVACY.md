@@ -1611,3 +1611,5 @@ The provider's open-platform privacy policy says personal information is stored 
 > round-193 (v1.2.5 / versionCode 10205): rebuilt chess.html bundle SHA-256 `a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073` (34672 LF / 2121699 B); stats.html SHA-256 `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda` (8099 LF / 432700 B).
 
 > round-194 (v1.2.5 / versionCode 10205): rebuilt chess.html bundle SHA-256 `64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463` (34681 LF / 2122309 B); stats.html unchanged SHA-256 `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda` (8099 LF / 432700 B).
+
+> round-194b (v1.2.5 / versionCode 10205): UI-only modal emoji and review trend summary cleanup; no new permissions, network endpoints, storage or telemetry; rebuilt chess.html bundle SHA-256 `4ea557f7797c7c2ac5df3b3dc4a3cc397e015b73d418db48baed9849c7b53d42` (34673 LF / 2121627 B); stats.html unchanged SHA-256 `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda` (8099 LF / 432700 B).

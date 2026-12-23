@@ -55,7 +55,7 @@ _(none)_
 | `verifier/v13/build-concurrency.py` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/bundle-harness.js` | live | imported by the live verifier/v13/pgn-clock-nag-test.js (transitive dependency, round-117) |
 | `verifier/v13/deep-clone-warning-test.js` | live | invoked by a workflow, a live runner, or imported by one |
-| `verifier/v13/draw-claim-scope-test.js` | live | invoked by a workflow, a live runner, or imported by one |
+| `verifier/v13/draw-claim-scope-test.js` | live | invoked by workflow run_guard; round-194b adds draw-claim modal emoji label/codepoint/order assertions (25 assertions total) |
 | `verifier/v13/ep-repetition-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/eval-persistence-test.js` | live | invoked by a workflow, a live runner, or imported by one |
 | `verifier/v13/forbidden-suffix-test.py` | archived | not referenced by any workflow; historical evidence only |
@@ -123,7 +123,7 @@ _(none)_
 | `verifier/v13/round188-stats-variation-linear-test.js` | live | round-188: stats 变例未知数字串线性回退与输出保留；已接入 round114-run-all.py |
 | `verifier/v13/round188-fix-contract-test.js` | live | round-188/189: StatsActivity 主题、FEN 推导 Chess960、publish-wiki 凭据隔离、受信构建器、双生成物与取消读线程中断契约；已接入 round114-run-all.py |
 | `verifier/v13/round192-rav-budget-test.js` | live | round-192 V-01: main-page PGN RAV expansion budgets (depth 1000, 20,000 copied tokens, 200,000 chars), legal-input parity, isolated Worker parity, bilingual omitted-variations Toast and multi-game/failure priority — 74 assertions; wired into round114-run-all.py (28 scripts / 1415 assertions) |
-| `verifier/v13/round193-eval-player-report-test.js` | live | round-193: shared Player-POV report entry/mate helpers, review terminal bars, trend holes and summary, move/MultiPV badges, stats perspective switch + honest selection/variation empty cards, RAV anchor/insert/replace and B-4 clamp, invalid FEN fallback, export CSP/fail-loud — 80 assertions; wired into round114-run-all.py (29 scripts / 1498 assertions) |
+| `verifier/v13/round193-eval-player-report-test.js` | live | round-193: shared Player-POV report entry/mate helpers, review terminal bars, trend holes (round-194b: duplicate below-trend summary strip removed, C08/C09 assert absence), move/MultiPV badges, stats perspective switch + honest selection/variation empty cards, RAV anchor/insert/replace and B-4 clamp, invalid FEN fallback, export CSP/fail-loud — 80 assertions; wired into round114-run-all.py (29 scripts / 1498 assertions) |
 | `verifier/v13/round180-a11y-chromium.py` | manual | round-180 本地 Chromium + axe 矩阵、布局不变量与键盘 E2E；需要 Playwright/Chromium 与 REGALIA_AXE_MIN_JS，CI 不运行 |
 | `verifier/v13/run-and-log.sh` | archived | not referenced by any workflow, so it takes no part in the current gate execution; still a required file of the source archive |
 | `verifier/v13/source-checks.py` | live | invoked by a workflow, a live runner, or imported by one |
