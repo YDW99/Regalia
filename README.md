@@ -1,4 +1,4 @@
-> **交付轮次**：本树处于 **round-193**（2026-12-23，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：统一玩家自身优劣势 emoji 报告（保留 White-POV 数值与趋势轴、`#+/#-` 记号），复盘/趋势/走法行/MultiPV 与统计页报告卡、视角切换、关键时刻列、走法分类对齐主页，修复 RAV 锚点/截断、非法 FEN 降级、`%emt` 优先级等；版本升 v1.2.5 并同步全部 pin/wiki/台账。回归电池 **29 scripts / 1495 assertions**（含 `round-193` 新增 80 条）。bundle：34,672 LF / 2,121,699 B / SHA-256 `a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073`（round-185 以来同步契约保持）。
+> **交付轮次**：本树处于 **round-193 + round-194 hotfix**（2026-12-23，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：统一玩家自身优劣势 emoji 报告（保留 White-POV 数值与趋势轴、`#+/#-` 记号），复盘/趋势/走法行/MultiPV 与统计页报告卡、视角切换、关键时刻列、走法分类对齐主页，修复 RAV 锚点/截断、非法 FEN 降级、`%emt` 优先级等；版本升 v1.2.5 并同步全部 pin/wiki/台账。回归电池 **29 scripts / 1498 assertions**（含 `round-193` 新增 80 条、`round-194` 增补 3 条）。bundle：34,681 LF / 2,122,309 B / SHA-256 `64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463`（round-185 以来同步契约保持）。
 
 # Regalia ♔
 
@@ -277,7 +277,7 @@ Regalia/
 │   │   ├── round193-eval-player-report-test.js # Round-193 Player-POV evaluation reports, trend holes, RAV anchors and export CSP (80 assertions)
 │   │   ├── run-and-log.sh # Manual verifier runner/log helper (archived; not referenced by a workflow, still a required archive file)
 │   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 29 scripts / 1495 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192/193 contracts)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 29 scripts / 1498 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192/193 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
