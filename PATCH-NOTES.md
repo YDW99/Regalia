@@ -2709,3 +2709,10 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **v13 pin**：`verifier/v13/source-gate.py` 的 `EXPECTED_LICENSE_SHA256` 跟随新字节；旧 round-87 pin `6deebe3a…` 仅保留在 provenance 注释中；未改 `source_archive.py`、helper pin、版本号、bundle pin 或 legacy 验证器。
 - **文档同步**：`LICENSES/README.md`、`BUILDING.md`、`docs/wiki/License.md`、`verifier/README.license`、`README.md` 与 `.github/README.md` 目录树注释、`PATCH-NOTES.md`、`worklog.md`；历史日志不改写，根 `NOTICE` 未动（与归档内 NOTICE 保持逐字节一致），许可分类不变。
 - **校验**：归档 CRC/成员/标志位、SHA-256 与 v13 pin 一致、旧 pin 仅存历史；无 Android 构建与 bundle 变更。
+
+
+## v1.2.5 round-193（2026-12-23）— 玩家优劣势评估报告统一与版本升级（bundle 重建）
+
+- round-193 (v1.2.5 / versionCode 10205): rebuilt chess.html bundle SHA-256 `a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073` (34672 LF / 2121699 B); stats.html SHA-256 `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda` (8099 LF / 432700 B).
+
+- 数值与趋势轴保持 White-POV 及 `#+/#-` 记号不变；所有评估展示面新增带 emoji 的玩家自身优劣势报告（无论执白执黑）；统计页补齐视角切换、精确位置评估卡、RAV 锚点/截断、非法 FEN 降级、`%emt` 优先级、热力图占位与导出 CSP/fail-loud 等修复。版本升 `1.2.5` / `10205`，外部 Release 链接在 v1.2.5 发布前继续指向 `v1.2.4`；回归电池 `29 scripts / 1495 assertions`。

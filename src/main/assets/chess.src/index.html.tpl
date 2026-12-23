@@ -35,12 +35,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover">
 <!-- v1.2.3 round-18: removed frame-ancestors — ignored inside <meta> (only
      honored as an HTTP response header), dead directive. -->
-<!-- v1.2.3 round-56 (E1): worker-src blob: removed — worker-pool.js (the only
-     Worker consumer in this page) has been deleted as dead code. default-src
-     'none' now also covers workers. stats.html keeps its own worker-src blob:
-     for its inline heatmap worker — separate file, separate policy. -->
+<!-- round-112 PGN Worker runs from a Blob URL. worker-src is omitted so
+     CSP falls back to script-src for Worker creation: script-src must keep
+     blob: for the PGN worker (round-112 contract). stats.html keeps its own
+     worker-src blob: for its inline heatmap worker. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; connect-src https://tablebase.lichess.ovh; img-src data: blob:; base-uri 'self'; form-action 'none'; object-src 'none'">
-<title>Regalia v1.2.4</title>
+<title>Regalia v1.2.5</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 /* v1.0.8 PHASE 22: Light/Dark theme system following Material Design

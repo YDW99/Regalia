@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-192**（2026-12-22，基线 `upload@0482ea3`）：实施 V-01——主页面 PGN 嵌套变例（RAV）展开改为迭代式并设置硬边界（深度 1000、复制 20,000 token、字符 200,000），超限时整批舍弃变例并保留完整主线；导入成功时按中英双语弹出 5 秒提示（多局提示优先，失败回滚不泄漏待处理状态）。回归测试（新增 74 条断言，28 脚本验证电池共 1415 条）与 README 目录树、说明书示意图/更新日志、BUILDING、PRIVACY、许可台账、wiki 同步。bundle：34,545 LF / 2,116,312 B / SHA-256 `f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4`。
+> **交付轮次**：本树处于 **round-193**（2026-12-23，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：统一玩家自身优劣势 emoji 报告（保留 White-POV 数值与趋势轴、`#+/#-` 记号），复盘/趋势/走法行/MultiPV 与统计页报告卡、视角切换、关键时刻列、走法分类对齐主页，修复 RAV 锚点/截断、非法 FEN 降级、`%emt` 优先级等；版本升 v1.2.5 并同步全部 pin/wiki/台账。回归电池 **29 scripts / 1495 assertions**（含 `round-193` 新增 80 条）。bundle：34,672 LF / 2,121,699 B / SHA-256 `a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073`（round-185 以来同步契约保持）。
 
 # Regalia ♔
 
@@ -281,9 +281,10 @@ Regalia/
 │   │   ├── round188-fix-contract-test.js # Round-188/189 StatsActivity theme, FEN-derived Chess960, wiki isolation, trusted builder and cancelled-read interrupt contracts (22 assertions)
 │   │   ├── round188-tablebase-fixtures.json # Saved real Lichess tablebase responses used by the offline round-188 WDL test
 │   │   ├── round192-rav-budget-test.js # Round-192 V-01 bounded RAV expansion (74 assertions: depth/copy/char budgets, legal parity, Worker parity, bilingual notice, failure/multi-game priority)
+│   │   ├── round193-eval-player-report-test.js # Round-193 Player-POV evaluation reports, trend holes, RAV anchors and export CSP (80 assertions)
 │   │   ├── run-and-log.sh # Manual verifier runner/log helper (archived; not referenced by a workflow, still a required archive file)
 │   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 28 scripts / 1415 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192 contracts)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 29 scripts / 1495 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192/193 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
@@ -4401,3 +4402,5 @@ This repository uses `howardpen9/kimi-code-reviewer` (pinned commit `460ade8b…
 - Do not include customer data, personal information, NDA-covered material or secrets in a PR. Enterprise/sensitive deployments should evaluate the provider's zero-data-retention option before enabling this workflow.
 
 See `docs/kimi-code-reviewer-setup.md` §8 for the verbatim official clauses, URLs and verification date.
+
+> round-193 (v1.2.5 / versionCode 10205): rebuilt chess.html bundle SHA-256 `a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073` (34672 LF / 2121699 B); stats.html SHA-256 `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda` (8099 LF / 432700 B).

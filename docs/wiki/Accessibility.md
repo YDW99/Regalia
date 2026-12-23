@@ -1,6 +1,6 @@
 # 无障碍（WCAG 2.1 AA）
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 round-185（2026-12-20，基线 `upload@1891c196`）
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 round-185（2026-12-20，基线 `upload@1891c196`）
 > **事实来源**：`src/main/assets/chess.src/`、`src/main/assets/stats.html`、`src/main/java/com/Regalia/`、`verifier/v13/round182-a11y-contrast-test.js`、`verifier/v13/round180-a11y-contract-test.js`、`verifier/runs/round180-a11y-chromium.json`
 > **最后核对**：2026-12-20 · 核对方式：round-182 本地实跑 44/44、round-185 契约 38/38 + 源码逐条核对
 

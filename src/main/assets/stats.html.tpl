@@ -159,6 +159,7 @@ table tr:hover{background:rgba(212,160,23,.05)}
 .classification{display:inline-block;padding:2px 8px;border-radius:4px;font-size:.75rem;font-weight:600}
 .classification.brilliant{background:#5cb85c;color:#fff}
 .classification.best{background:#3a8;color:#fff}
+.classification.great{background:#3a8;color:#fff}
 .classification.good{background:#a0c060;color:#1a0a0a}
 .classification.inaccuracy{background:#f0c040;color:#1a0a0a}
 .classification.mistake{background:#e08030;color:#fff}
@@ -578,6 +579,20 @@ const _i18n={
   // stay White-POV; these labels/emoji describe the player's own situation.
   'player_eval':{zh:'玩家评估','en':'Player Evaluation'},
   'white_eval':{zh:'白方视角','en':'White Perspective'},
+  'trend_pov_hint':{zh:'趋势数值为白方视角（正=白优，负=黑优）；下方为当前位置玩家视角报告','en':'Trend values are White-POV (positive = White advantage, negative = Black advantage); player-view report below'},
+  'import_label':{zh:'导入 PGN','en':'Import PGN'},
+  'player_win':{zh:'你赢了',en:'You won'},
+  'player_loss':{zh:'你输了',en:'You lost'},
+  'great':{zh:'好着',en:'Great'},
+  'book':{zh:'平常',en:'Ordinary'},
+  'computing_heatmap':{zh:'正在计算热力图…',en:'Computing heatmap…'},
+  'no_eval_for_variation':{zh:'该变体位置暂无独立评估结果',en:'No independent evaluation for this variation position'},
+  'no_eval_for_position':{zh:'该位置暂无缓存评估结果',en:'No cached evaluation for this position'},
+  'view_white':{zh:'白方视角',en:'White view'},
+  'view_black':{zh:'黑方视角',en:'Black view'},
+  'toggle_pov_hint':{zh:'切换局面报告的观察视角（不影响棋谱与坐标）',en:'Switch the perspective of the position report'},
+  'mq_pov_note':{zh:'走法质量按行棋方计算；局面报告按玩家执子视角计算。',en:'Move quality is mover-relative; position report is player-perspective.'},
+  'invalid_fen_header_warn':{zh:'[FEN] 头非法：未按标准开局重放棋局，下方保留原始表头与 PGN 文本供核对。',en:'Invalid [FEN] header: position not replayed from standard start. Raw headers and PGN are kept below for review.'},
   'you_winning':{zh:'你必胜',en:'You are winning'},
   'huge_adv':{zh:'你大优',en:'Huge Advantage'},
   'advantage':{zh:'你占优',en:'Advantage'},
@@ -1494,7 +1509,7 @@ function parsePGN(pgnText){
     const result=parseFromMoveRecords(_payload.moveRecords,startFEN,headers,comments,isBlackToMoveStart);
     // v1.2.4 round-136: tokenIdx is the record index, so only a LEADING NULL PLACEHOLDER must not
     //   count as a ply — a FEN that starts with Black adds no placeholder.
-    if(result){result.isBlackToMoveStart=isBlackToMoveStart;result.multiGame=_multiGame;result.tokenIdxBase=_leadingPlaceholder?1:0;} // round-48 (BUG-14): surface multi-game truncation
+    if(result){result.isBlackToMoveStart=isBlackToMoveStart;result.multiGame=_multiGame;result.tokenIdxBase=_leadingPlaceholder?1:0;if(!Array.isArray(result.rejectedSan))result.rejectedSan=[];} // round-48 (BUG-14): surface multi-game truncation
     return result;
   }
 
@@ -1643,6 +1658,7 @@ function parsePGN(pgnText){
 // but stats.html's executeMove expects {row, col} objects. Convert here.
 function parseFromMoveRecords(records,startFEN,headers,comments,isBlackToMoveStart){
   const moves=[];
+  const rejectedSan=[];
   // v1.2.4 round-164: normalize a caller-supplied FEN before detecting the start side/replay.
   if(typeof startFEN==='string')startFEN=startFEN.trim()||null;
   let state=startFEN?fenToState(startFEN):initState();
@@ -1688,6 +1704,7 @@ function parseFromMoveRecords(records,startFEN,headers,comments,isBlackToMoveSta
     const fromObj=algToObj(rec.from);
     const toObj=algToObj(rec.to);
     if(!fromObj||!toObj||!rec.piece){
+      rejectedSan.push({san:(rec.notation!=null)?String(rec.notation):'',tokenIdx:i});
       continue;
     }
     const moveObj={
@@ -1719,9 +1736,11 @@ function parseFromMoveRecords(records,startFEN,headers,comments,isBlackToMoveSta
         timeIdx:_tokenIdx
       });
       state=result.postState;
+    }else{
+      rejectedSan.push({san:(rec.notation!=null)?String(rec.notation):'',tokenIdx:i});
     }
   }
-  return {headers,moves,startFEN,comments};
+  return {headers,moves,startFEN,comments,rejectedSan};
 }
 
 // Convert FEN to state (simplified)
@@ -2927,7 +2946,7 @@ function extractMoveTimes(pgnText){
       if(emtMatch){
         const eh=Number.parseInt(emtMatch[1]),em=Number.parseInt(emtMatch[2]),es=Number.parseFloat(emtMatch[3]);
         const totalSec=eh*3600+em*60+es;
-        if(!Number.isNaN(totalSec))usedTimes[targetIdx]=totalSec;
+        if(!Number.isNaN(totalSec)&&usedTimes[targetIdx]==null)usedTimes[targetIdx]=totalSec;
       }
       i=end+1;
       continue;
@@ -3059,21 +3078,17 @@ function formatTime(sec){
 
 // Classify move based on eval delta
 function classifyMove(evalDelta,isMoverWhite){
-  // v1.0.4 ROUND-5 REV16: Handle mate evaluations
-  // v1.0.4 Rev29 FIX: prev code used raw evalDelta (White POV) for the mate
-  //   thresholds — so a BLACK move that delivered mate (evalDelta ≤ -90000
-  //   in White POV, which is +90000 in Black's favor) was misclassified
-  //   as 'blunder'. Fix: use the side-relative moverDelta for ALL
-  //   comparisons including the mate thresholds.
+  // Round 193 (B-1): align with main _classifyMove (ui.js). Mover-POV symmetric
+  // buckets; mate sentinels (±90000) keep their dedicated extreme buckets and
+  // _statsPairHasNoCpClass still excludes draw/unconfirmed terminal pairs.
   const moverDelta=isMoverWhite?evalDelta:-evalDelta;
   if(moverDelta>=90000)return {cls:'brilliant',label:T('brilliant')};
   if(moverDelta<=-90000)return {cls:'blunder',label:T('blunder')};
-  if(moverDelta>200)return {cls:'brilliant',label:T('brilliant')};
-  if(moverDelta>50)return {cls:'best',label:T('best')};
-  if(moverDelta>-50)return {cls:'good',label:T('good')};
-  if(moverDelta>-150)return {cls:'inaccuracy',label:T('inaccuracy')};
-  if(moverDelta>-300)return {cls:'mistake',label:T('mistake')};
-  return {cls:'blunder',label:T('blunder')};
+  const ad=Math.abs(moverDelta),isGood=moverDelta>=0;
+  if(ad>=300)return isGood?{cls:'brilliant',label:T('brilliant')}:{cls:'blunder',label:T('blunder')};
+  if(ad>=150)return isGood?{cls:'great',label:T('great')}:{cls:'mistake',label:T('mistake')};
+  if(ad>=50)return isGood?{cls:'good',label:T('good')}:{cls:'inaccuracy',label:T('inaccuracy')};
+  return {cls:'book',label:T('book')};
 }
 
 // v1.0.3 FIX: Determine which color made the move at index i in the moves array.
@@ -3244,43 +3259,113 @@ function calcAccuracy(avgCPL){
 // position. The numeric label stays White-POV; emoji and wording describe the
 // side named in _payload.playerColor. The shared evaluation-report module owns
 // the sign flip and bucket thresholds (also used by the main page).
-function _statsPlayerEvaluationHtml(parsed,evalData){
+let _statsViewColor=null;
+function _statsPlayerViewColor(){
+  if(_statsViewColor==='white'||_statsViewColor==='black')return _statsViewColor;
+  return (_payload&&_payload.playerColor)==='black'?'black':'white';
+}
+function _statsToggleViewColor(){
+  _statsViewColor=(_statsPlayerViewColor()==='black')?'white':'black';
+  render();
+}
+function _statsEscAttrDq(s){
+  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function _statsViewToggleBtnHtml(playerColor){
+  const isW=playerColor!=='black';
+  const lbl=isW?T('view_white'):T('view_black');
+  const nextHint=T('toggle_pov_hint');
+  return '<button type="button" class="btn" data-view-color-toggle="1" aria-pressed="'+(!isW?'true':'false')+'" title="'+_escFEN(nextHint)+'" style="font-size:.7rem;padding:3px 8px;margin-left:auto" onclick="_statsToggleViewColor()">'+_escFEN(lbl)+'</button>';
+}
+function _statsPlayerEntryRep(e,playerColor){
+  if(!e||!Number.isFinite(e.eval))return null;
+  if(typeof evalPlayerEntryReport==='function')return evalPlayerEntryReport(e,playerColor);
+  if(e.kind==='terminal'||e.result==='1-0'||e.result==='0-1'||e.result==='1/2-1/2'){
+    if(e.result!=='1-0'&&e.result!=='0-1')return {emoji:'🤝',descKey:'draw_game',kind:'terminal'};
+    const pw=(playerColor==='white')===(e.result==='1-0');
+    return {emoji:pw?'🏆':'💀',descKey:pw?'player_win':'player_loss',kind:'terminal'};
+  }
+  const wv=_statsEvalWhiteValue(e);
+  const r=evalPlayerReport(wv,playerColor);
+  return r?{emoji:r.emoji,descKey:r.descKey,kind:e.kind||'cp'}:null;
+}
+function _statsPlayerCardShell(inner,playerColor,extraAttrs,ariaLabel,withToggle){
+  return '<div class="section" data-player-eval="1" role="status" '+(extraAttrs||'')+' aria-label="'+_escFEN(ariaLabel)+'">'
+    +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><h2 style="margin:0">'+T('player_eval')+'</h2>'+(withToggle!==false?_statsViewToggleBtnHtml(playerColor):'')+'</div>'
+    +inner+'</div>';
+}
+function _statsPlayerEvaluationHtml(parsed,evalData,selection){
+  // Self-contained: round188 E09-E11 extracts only this function into a minimal VM.
+  const pc=(typeof _statsPlayerViewColor==='function')?_statsPlayerViewColor():(typeof _statsViewColor!=='undefined'&&(_statsViewColor==='white'||_statsViewColor==='black')?_statsViewColor:((_payload&&_payload.playerColor)==='black'?'black':'white'));
+  const esc=typeof _escFEN==='function'?_escFEN:function(s){return String(s==null?'':s);};
+  const lbl=String(T('player_eval'));
+  const tog='<button type="button" class="btn" data-view-color-toggle="1" aria-pressed="'+(pc!=='black'?'true':'false')+'" title="'+esc(T('toggle_pov_hint'))+'" style="font-size:.7rem;padding:3px 8px;margin-left:auto" onclick="_statsToggleViewColor()">'+esc(pc!=='black'?T('view_white'):T('view_black'))+'</button>';
+  const card=function(inner,extra,aria){
+    return '<div class="section" data-player-eval="1" role="status" '+(extra||'')+' aria-label="'+esc(aria)+'">'
+      +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><h2 style="margin:0">'+esc(lbl)+'</h2>'+tog+'</div>'
+      +inner+'</div>';
+  };
+  const body=function(em,tx,wl,wlOuter){
+    return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:1.45rem" aria-hidden="true">'+em+'</span><span style="font-size:1.02rem;font-weight:600">'+esc(tx)+'</span><span style="color:var(--muted)">'+(wlOuter?('('+esc(T('white_eval'))+': '+esc(wl)+')'):('('+esc(wl)+')'))+'</span></div>';
+  };
+  const repOf=function(e){
+    if(!e||!Number.isFinite(e.eval))return null;
+    if(typeof evalPlayerEntryReport==='function')return evalPlayerEntryReport(e,pc);
+    if(e.kind==='terminal'||e.result==='1-0'||e.result==='0-1'||e.result==='1/2-1/2'){
+      if(e.result!=='1-0'&&e.result!=='0-1')return {emoji:'🤝',descKey:'draw_game'};
+      const pw=(pc==='white')===(e.result==='1-0');
+      return {emoji:pw?'🏆':'💀',descKey:pw?'player_win':'player_loss'};
+    }
+    const r=evalPlayerReport(_statsEvalWhiteValue(e),pc);
+    return r?{emoji:r.emoji,descKey:r.descKey}:null;
+  };
+  if(selection&&typeof selection==='object'){
+    if(selection.mode==='initial'){
+      const m=T('no_eval_for_position');
+      return card('<div class="loading">'+esc(m)+'</div>', 'data-player-eval-empty="1" data-eval-source="initial"', lbl+': '+m);
+    }
+    if(selection.mode==='variation'){
+      const m=T('no_eval_for_variation');
+      return card('<div class="loading" data-no-var-eval="1">'+esc(m)+'</div>', 'data-player-eval-empty="1" data-eval-source="variation-none"', lbl+': '+m);
+    }
+    if(selection.mode==='main'){
+      const e=selection.entry,r=repOf(e);
+      if(r){
+        const d=T(r.descKey),wl=_statsEvalLabel(e);
+        return card(body(r.emoji,d,wl,false),'data-eval-source="main"',lbl+': '+r.emoji+' '+d+'; '+T('white_eval')+': '+wl);
+      }
+      const m=T('no_eval_for_position');
+      return card('<div class="loading" data-no-pos-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="main-none"',lbl+': '+m);
+    }
+  }
   if(!Array.isArray(evalData)||evalData.length===0)return '';
   let e=null;
   for(let i=evalData.length-1;i>=0;i--){if(evalData[i]){e=evalData[i];break;}}
   if(!e)return '';
-  const playerColor=(_payload&&_payload.playerColor)==='black'?'black':'white';
   let emoji='🔬',desc='',whiteLabel='—';
   if(e.kind==='terminal'){
-    if(e.result==='1/2-1/2'){emoji='🤝';desc=T('draw_game');whiteLabel='½–½';}
+    if(e.result==='1/2-1/2'){emoji='🤝';desc=T('draw_game');whiteLabel=_statsEvalLabel(e);}
     else if(e.result==='1-0'||e.result==='0-1'){
-      const playerWins=(playerColor==='white')===(e.result==='1-0');
+      const playerWins=(pc==='white')===(e.result==='1-0');
       emoji=playerWins?'🏆':'💀';
-      desc=playerWins?T('winning'):T('losing');
-      whiteLabel=e.result;
+      desc=T(playerWins?'player_win':'player_loss');
+      whiteLabel=_statsEvalLabel(e);
     }else{
       return '';
     }
   }else{
     const whiteValue=_statsEvalWhiteValue(e);
-    const report=evalPlayerReport(whiteValue,playerColor);
+    const report=evalPlayerReport(whiteValue,pc);
     if(!report)return '';
     emoji=report.emoji;
     desc=T(report.descKey);
     whiteLabel=_statsEvalLabel(e);
   }
-  const a11y=T('player_eval')+': '+desc+'; '+T('white_eval')+': '+whiteLabel;
-  return '<div class="section" data-player-eval="1" role="status" aria-label="'+_escFEN(a11y)+'">'
-    +'<h2>'+T('player_eval')+'</h2>'
-    +'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'
-    +'<span style="font-size:1.45rem" aria-hidden="true">'+emoji+'</span>'
-    +'<span style="font-size:1.02rem;font-weight:600">'+_escFEN(desc)+'</span>'
-    +'<span style="color:var(--muted)">('+T('white_eval')+': '+_escFEN(whiteLabel)+')</span>'
-    +'</div></div>';
+  return card(body(emoji,desc,whiteLabel,true),'data-eval-source="latest"',lbl+': '+emoji+' '+desc+'; '+T('white_eval')+': '+whiteLabel);
 }
 
 // Render statistics
-function renderStats(parsed,evalData){
+function renderStats(parsed,evalData,selection){
   if(!parsed)return '';
   const moves=parsed.moves||[];
   let h='';
@@ -3298,7 +3383,7 @@ function renderStats(parsed,evalData){
 
   // v1.2.4 round-188: show the selected position's report in the player's
   // perspective while keeping the printed numeric score White-POV.
-  h+=_statsPlayerEvaluationHtml(parsed,evalData);
+  h+=_statsPlayerEvaluationHtml(parsed,evalData,selection||null);
 
   // v1.2.4 round-108 (R-11): 显式提示未能解析的走法。_isKingSafe 是保守
   //   判定（只证充分性，不证必要性）—— 被钉住的对方子会被误判为攻击者，
@@ -3332,7 +3417,7 @@ function renderStats(parsed,evalData){
   if(evalData&&evalData.some(e=>e)){
     h+='<div class="section"><h2>'+T('move_quality')+'</h2>';
     let wCPL=[],bCPL=[];
-    let classifications={brilliant:0,best:0,good:0,inaccuracy:0,mistake:0,blunder:0};
+    let classifications={brilliant:0,great:0,good:0,book:0,inaccuracy:0,mistake:0,blunder:0};
     for(let i=0;i<moves.length;i++){
       const pair=_statsMoveEvalPair(parsed,evalData,i);
       if(!pair||!pair.before||!pair.after)continue;
@@ -3368,10 +3453,11 @@ function renderStats(parsed,evalData){
     h+='</div>';
     // Classification counts
     h+='<div style="margin-top:12px">';
-    for(const cls of ['brilliant','best','good','inaccuracy','mistake','blunder']){
+    for(const cls of ['brilliant','great','good','book','inaccuracy','mistake','blunder']){
       h+='<span class="classification '+cls+'">'+T(cls)+': '+classifications[cls]+'</span> ';
     }
     h+='</div>';
+    h+='<div class="mq-pov-note" style="font-size:.72rem;color:var(--muted);margin-top:8px">'+_escFEN(T('mq_pov_note'))+'</div>';
     h+='</div>';
   }
 
@@ -3379,6 +3465,7 @@ function renderStats(parsed,evalData){
   if(evalData&&evalData.some(e=>e)){
     h+='<div class="section"><h2>'+T('eval_trend')+'</h2>';
     h+=renderEvalChart(_statsEvalDataForMoves(parsed,evalData));
+    h+='<div class="stats-trend-player-summary" data-player-report-summary="1" style="font-size:.76rem;color:var(--muted);margin-top:4px">'+_escFEN(T('trend_pov_hint')||'Eval trend (White perspective): positive above 0 = White advantage, negative below 0 = Black advantage')+'</div>';
     h+='</div>';
   }
 
@@ -3618,7 +3705,7 @@ function renderStats(parsed,evalData){
     }
     swings.sort((a,b)=>b.delta-a.delta);
     if(swings.length>0){
-      h+='<table><tr><th>#</th><th>'+(T('move')||'Move')+'</th><th>'+(T('eval_change')||'Eval Change')+'</th><th>'+(T('classification')||'Classification')+'</th></tr>';
+      h+='<table><tr><th>#</th><th>'+(T('move')||'Move')+'</th><th>'+(T('eval_change')||'Eval Change')+'</th><th>'+(T('classification')||'Classification')+'</th><th>'+_escFEN(T('player_eval'))+'</th></tr>';
       for(let i=0;i<Math.min(10,swings.length);i++){
         const s=swings[i];
         // s.move is the REAL moves[] index; pair.tokenIdx is its original
@@ -3634,7 +3721,10 @@ function renderStats(parsed,evalData){
         }else{
           changeText=(cpDelta>0?'+':cpDelta<0?'−':'')+(Math.abs(cpDelta)/100).toFixed(2);
         }
-        h+='<tr><td>'+(i+1)+'</td><td>'+moveNumDisplay(moveIdx,parsed)+'</td><td>'+changeText+'</td><td><span class="classification '+cls.cls+'">'+cls.label+'</span></td></tr>';
+        const _kmPc=(typeof _statsPlayerViewColor==='function')?_statsPlayerViewColor():((_payload&&_payload.playerColor)==='black'?'black':'white');
+        const _kmRep=_statsPlayerEntryRep(s.pair.after,_kmPc);
+        const _kmTxt=_kmRep?(_kmRep.emoji+' '+T(_kmRep.descKey)):'—';
+        h+='<tr><td>'+(i+1)+'</td><td>'+moveNumDisplay(moveIdx,parsed)+'</td><td>'+changeText+'</td><td><span class="classification '+cls.cls+'">'+cls.label+'</span></td><td data-player-report="1" title="'+_escFEN(T('player_eval'))+'">'+_escFEN(_kmTxt)+'</td></tr>';
       }
       h+='</table>';
     }else{
@@ -3773,6 +3863,7 @@ function renderStats(parsed,evalData){
       h+='<div class="stat-item"><div class="label">'+T('time_white_avg')+'</div><div class="value white">'+formatTime(wAvg)+'</div></div>';
       h+='<div class="stat-item"><div class="label">'+T('time_black_avg')+'</div><div class="value black">'+formatTime(bAvg)+'</div></div>';
       h+='</div>';
+      h+='<div class="time-coverage-hint" data-time-coverage="'+allVals.length+'/'+moves.length+'" style="font-size:.75rem;color:var(--muted);margin-top:6px">'+_escFEN(_lang==='zh'?('已识别 '+allVals.length+'/'+moves.length+' 步用时'):('Time recorded for '+allVals.length+'/'+moves.length+' moves'))+'</div>';
       // Slowest / fastest move
       h+='<div class="stats-grid" style="margin-top:10px">';
       if(maxIdx>=0){
@@ -4066,6 +4157,7 @@ function renderStats(parsed,evalData){
         });
       }
       // Show placeholder for this render
+      h+='<div class="section" data-heatmap-pending="1" role="status"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2><div class="loading">'+_escFEN(T('computing_heatmap'))+'</div></div>';
       _posCount=0;
     }
     if(_posCount>0){
@@ -4751,6 +4843,7 @@ function fallbackCopy(text,cb){
   try{
     const ta=document.createElement('textarea');
     ta.value=text;
+    ta.setAttribute('readonly','');
     ta.style.cssText='position:fixed;left:-9999px;top:0';
     document.body.appendChild(ta);
     ta.select();
@@ -5818,6 +5911,17 @@ function renderPGNText(parsed,evalData,comments){
       if(_ord!==null)_arrIdxBySan.set(_ord,_mi);
     }
   }
+  // Round 193: O(log N) binary search for the last replayed mainline move whose
+  // SAN ordinal is <= the given ordinal (maps ordinal space to compressed moves[]).
+  const _lastArrIdxLe=function(ord){
+    if(!Array.isArray(parsed.moves)||!parsed.moves.length)return -1;
+    let lo=0,hi=parsed.moves.length-1,res=-1;
+    while(lo<=hi){
+      const mid=(lo+hi)>>1,o=_sanOrdOfMove(parsed.moves[mid]);
+      if(o!==null&&o<=ord){res=mid;lo=mid+1;}else{hi=mid-1;}
+    }
+    return res;
+  };
   // v1.0.2 FIX: renderSAN now returns HTML with the piece symbol wrapped in its
   // own <span class="piece-white/piece-black"> so the symbol gets the correct
   // color/stroke/glow (matching the main board), while the rest of the move
@@ -5952,7 +6056,9 @@ function renderPGNText(parsed,evalData,comments){
       // v1.0.3: Register this variation
       const varId=_variations.length;
       const mainIdxBefore=Math.max(0,_moveIdx-1);
+      const _leftArrIdx=_lastArrIdxLe(_moveIdx-1);
       const varMoves=[];
+      let explicitFirstSide=null;
       // Render variation text with piece symbol substitution
       let varRendered='';
       let vi=0;
@@ -5964,7 +6070,7 @@ function renderPGNText(parsed,evalData,comments){
       // Uses moverIsWhite to handle Black-to-move-start games correctly.
       // (This inference is only applied when no move-number prefix is found
       //  in the variation text — the prefix takes precedence when present.)
-      let sideInferred=moverIsWhite(mainIdxBefore,parsed)?'white':'black';
+      let sideInferred=(_leftArrIdx>=0)?(moverIsWhite(_leftArrIdx,parsed)?'white':'black'):(nextSide||'white');
       let varSideSet=false; // becomes true once we determine the side
       while(vi<variationText.length){
         if(variationText[vi]==='{'){
@@ -6008,6 +6114,7 @@ function renderPGNText(parsed,evalData,comments){
           varRendered+='<span class="move-num">'+vNumMatch[0]+'</span> ';
           // If it ends with "...", next side is Black; otherwise White
           varSide=vNumMatch[0].includes('...')?'black':'white';
+          if(varMoves.length===0&&explicitFirstSide===null)explicitFirstSide=varSide;
           varSideSet=true;
           vi+=vNumMatch[0].length;
           continue;
@@ -6093,7 +6200,9 @@ function renderPGNText(parsed,evalData,comments){
         vi++;
       }
       // v1.0.3: Register the variation AFTER collecting its moves.
-      _variations.push({mainIdxBefore,moves:varMoves,sideAtStart:sideInferred});
+      // Round 193: startTurn prefers explicit N./N... prefix; sideAtStart kept in sync.
+      const startTurn=explicitFirstSide||sideInferred;
+      _variations.push({mainIdxBefore,moves:varMoves,sideAtStart:startTurn,startTurn:startTurn,anchorTokenIdx:_moveIdx-1,hasAnchorMeta:true});
       // v1.0.3: If this variation is currently selected, also mark the mainline
       // moves [0..mainIdxBefore-1] as part of the selection context (visual cue).
       result+='<span class="variation">('+varRendered+')</span>';
@@ -6225,6 +6334,27 @@ function renderPGNText(parsed,evalData,comments){
   return h;
 }
 
+function _renderInvalidFenFallback(){
+  const rawPgn=(_payload&&typeof _payload.pgn==='string')?_payload.pgn:'';
+  const hdrs={};
+  const hdrRe=/^\s*\[\s*([A-Za-z][A-Za-z0-9_]*)\s+"([^"]*)"\s*\]/gm;
+  let m=null;
+  while((m=hdrRe.exec(rawPgn))!==null){if(hdrs[m[1]]===undefined)hdrs[m[1]]=m[2];}
+  let h='<main id="main" tabindex="-1">';
+  h+='<div class="section" data-invalid-fen-fallback="1" role="alert" style="border:1px solid #c0392b;background:rgba(192,57,43,.14)">';
+  h+='<h2 style="color:#e74c3c;margin-top:0">'+_escFEN(T('pgn_parse_error'))+'</h2>';
+  h+='<div class="loading" style="color:var(--text);text-align:left;padding:6px 0">'+_escFEN(T('invalid_fen_header_warn'))+'</div>';
+  h+='</div>';
+  h+='<div class="section"><h2>'+_escFEN(T('metadata'))+'</h2><table>';
+  const keys=Object.keys(hdrs);
+  if(keys.length){for(const k of keys)h+='<tr><th>'+_escFEN(k)+'</th><td>'+_escFEN(hdrs[k])+'</td></tr>';}
+  else h+='<tr><td>'+_escFEN(T('no_data'))+'</td></tr>';
+  h+='</table></div>';
+  h+='<div class="section"><h2>'+_escFEN(T('pgn_text'))+'</h2><pre style="white-space:pre-wrap;word-break:break-word;font-size:.78rem;background:var(--input-bg);padding:10px;border-radius:6px;margin:0">'+_escFEN(rawPgn)+'</pre></div>';
+  h+='<div class="section"><button type="button" class="btn" onclick="requestImport()">'+_escFEN(T('import_label')||'Import PGN')+'</button></div>';
+  h+='</main>';
+  return h;
+}
 // Main render
 function render(){
   const _a11yFocusKey=_statsA11yMoveKey(document.activeElement);
@@ -6235,7 +6365,7 @@ function render(){
   }
   const parsed=_getParsed(); // v1.2.3 round-48 (PERF-2): cached parse (keyed by _payload.pgn)
   if(!parsed){
-    document.getElementById('content').innerHTML='<main id="main" tabindex="-1"><div class="loading">'+T('pgn_parse_error')+'</div></main>';
+    document.getElementById('content').innerHTML=_renderInvalidFenFallback();
     return;
   }
   // v1.0.3: Reset the _variations array before each render — it gets repopulated
@@ -6287,6 +6417,13 @@ function render(){
     effectiveParsed={headers:parsed.headers,moves:parsed.moves.slice(0,_selectedMoveIdx+1),startFEN:parsed.startFEN,comments:parsed.comments,isBlackToMoveStart:blackStart,tokenIdxBase:parsed.tokenIdxBase,rejectedSan:_rejectedUpTo(parsed.moves[_selectedMoveIdx])};
     effectiveEvalData=_statsEvalPrefixForMoves(effectiveParsed.moves,_payload.evals);
   }
+  let _selectionObj=null;
+  if(_fenSelected)_selectionObj={mode:'initial'};
+  else if(_variationMoves)_selectionObj={mode:'variation'};
+  else if(_selectedMoveIdx>=0&&_selectedMoveIdx<parsed.moves.length){
+    const _sp=_statsMoveEvalPair(parsed,_payload.evals,_selectedMoveIdx);
+    _selectionObj={mode:'main',index:_selectedMoveIdx,entry:(_sp&&_sp.after)?_sp.after:null};
+  }
   let h='';
   // v1.2.3 round-48 (BUG-14): user-visible notice when the PGN contained
   //   multiple games and only the first one was parsed (see parsePGN).
@@ -6308,9 +6445,9 @@ function render(){
     // v1.0.3: The banner shows the RANGE of variation moves (1 to varClickedIdx+1)
     // and the total count, making it clear that the ENTIRE series replaces the
     // single mainline move — not just the clicked move.
-    const varCount=_variationMeta.varClickedIdx+1; // total variation moves used
-    const varEndNum=_variationMeta.varClickedIdx+1; // 1-based end of range
-    const mainReplacedNum=_variationMeta.mainIdxReplaced+1; // 1-based mainline move number
+    const varCount=Number.isInteger(_variationMeta.varCount)?_variationMeta.varCount:(_variationMeta.varClickedIdx+1);
+    const varEndNum=varCount;
+    const mainReplacedNum=(Number.isInteger(_variationMeta.mainIdxReplaced)?_variationMeta.mainIdxReplaced:0)+1;
     // select_var_hint has 3 %d placeholders: end-of-range, count, mainline-replaced
     const hint=T('select_var_hint').replace('%d',varEndNum).replace('%d',varCount).replace('%d',mainReplacedNum);
     h+='<div style="background:rgba(126,184,218,.12);border:1px solid rgba(126,184,218,.4);border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:.82rem;color:var(--accent2)"><span style="font-weight:600">'+T('variation_marker')+'</span> '+_escFEN(hint)+'</div>';
@@ -6328,7 +6465,7 @@ function render(){
   h+=renderPGNText(parsed,_payload.evals,_payload.comments);
   // v1.0.3: FEN panel — below PGN text panel, above stats.
   h+=renderFENPanel(effectiveParsed,effectiveSelectedIdx);
-  h+=renderStats(effectiveParsed,effectiveEvalData);
+  h+=renderStats(effectiveParsed,effectiveEvalData,_selectionObj);
   // v1.0.6: Preserve the document scroll position across re-renders.
   // selectMove()/selectVariationMove()/selectInitialPosition() all call render()
   // which replaces #content's innerHTML. If the new content is shorter than the
@@ -6412,6 +6549,54 @@ function selectVariationMove(varId,varClickedIdx){
   // Get the mainline parsed object to source mainline moves + starting state.
   const parsed=_getParsed(); // v1.2.3 round-48 (PERF-2): cached parse (keyed by _payload.pgn)
   if(!parsed)return;
+  if(v.hasAnchorMeta===true){
+    // Round 193 explicit anchor model. anchorTokenIdx is the SAN ordinal to the left
+    // of '(' (or -1 for a leading variation). find the compressed mainline index of
+    // the last move at or before that ordinal via binary search.
+    const _ordOf=function(m){return (m&&typeof m.timeIdx==='number')?m.timeIdx:((m&&typeof m.tokenIdx==='number')?m.tokenIdx:null);};
+    let _lo=0,_hi=parsed.moves.length-1,_leftIdx=-1;
+    while(_lo<=_hi){const _m=(_lo+_hi)>>1,_o=_ordOf(parsed.moves[_m]);if(_o!==null&&_o<=v.anchorTokenIdx){_leftIdx=_m;_lo=_m+1;}else _hi=_m-1;}
+    const beforeCount=_leftIdx+1;
+    const leftMove=beforeCount>0?parsed.moves[beforeCount-1]:null;
+    const leftColor=leftMove?(moverIsWhite(beforeCount-1,parsed)?'white':'black'):null;
+    const startTurn=v.startTurn||v.sideAtStart||(leftColor||'white');
+    const _initStart=function(){
+      const st=parsed.startFEN?fenToState(parsed.startFEN):initState();
+      if(st&&parsed.isBlackToMoveStart&&!parsed.startFEN)st.currentTurn='black';
+      return st;
+    };
+    const _replaceLeft=(leftMove!==null&&leftColor===startTurn);
+    const prefixLen=_replaceLeft?beforeCount-1:beforeCount;
+    let startState;
+    if(_replaceLeft&&leftMove.preState)startState=_cloneStatsState(leftMove.preState);
+    else if(prefixLen>0&&parsed.moves[prefixLen-1])startState=_cloneStatsState(parsed.moves[prefixLen-1].state);
+    else startState=_initStart();
+    // Single linear replay of the whole variation finds both the clicked prefix and
+    // the last playable variation index (B-4 clamping).
+    const played=[];
+    let curState=startState;
+    for(let i=0;i<v.moves.length;i++){
+      const r=applySANMove(curState,v.moves[i]);
+      if(!r)break;
+      played.push({
+        notation:r.notation,from:r.from,to:r.to,piece:r.piece,captured:r.captured,
+        state:{...r.postState},preState:{...curState},tokenIdx:-1,
+        displayPly:prefixLen+i,isVariation:true
+      });
+      curState=r.postState;
+    }
+    const maxVarIdx=played.length-1;
+    const effIdx=played.length>0?Math.min(Math.max(0,varClickedIdx),maxVarIdx):0;
+    const synthMoves=[];
+    for(let i=0;i<prefixLen;i++)synthMoves.push(parsed.moves[i]);
+    for(let i=0;i<played.length&&i<=effIdx;i++)synthMoves.push(played[i]);
+    _variationMoves=synthMoves;
+    _variationMeta={varId,varClickedIdx:effIdx,requestedVarClickedIdx:varClickedIdx,playedVarCount:played.length>0?effIdx+1:0,varCount:played.length>0?effIdx+1:0,maxVarIdx,maxVarIdxComputed:maxVarIdx,mainIdxReplaced:Math.max(0,beforeCount-1),startTurn:startTurn};
+    _selectedMoveIdx=-1;
+    _fenSelected=false;
+    render();
+    return;
+  }
   // Starting state: the position the REPLACED mainline move was played from
   // (falls back to state AFTER mainline[mainIdxBefore-1], or the initial state
   // if mainIdxBefore === 0).
@@ -6596,7 +6781,7 @@ function statsNavNext(){
     // Variation context — step forward within variation (clamped at last)
     const v=_variations[_variationMeta.varId];
     if(!v)return;
-    const maxVarIdx=v.moves.length-1;
+    const maxVarIdx=Number.isInteger(_variationMeta.maxVarIdx)?Math.min(v.moves.length-1,_variationMeta.maxVarIdx):v.moves.length-1;
     const newIdx=Math.min(maxVarIdx,_variationMeta.varClickedIdx+1);
     if(newIdx!==_variationMeta.varClickedIdx){
       selectVariationMove(_variationMeta.varId,newIdx);
@@ -6618,7 +6803,7 @@ function statsNavLast(){
     // Variation context — jump to variation's last move
     const v=_variations[_variationMeta.varId];
     if(!v)return;
-    const maxVarIdx=v.moves.length-1;
+    const maxVarIdx=Number.isInteger(_variationMeta.maxVarIdx)?Math.min(v.moves.length-1,_variationMeta.maxVarIdx):v.moves.length-1;
     if(maxVarIdx!==_variationMeta.varClickedIdx){
       selectVariationMove(_variationMeta.varId,maxVarIdx);
     }
@@ -6747,6 +6932,7 @@ function exportHTML(){
 function _showStatsExportDialog(){
   var overlay=document.createElement('div');
   overlay.className='dov';
+  overlay.setAttribute('data-dlg','stats-export');
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
   overlay.setAttribute('aria-labelledby','statsExportTitle');
@@ -6802,7 +6988,8 @@ function _exportStaticHTML(){
   }
   const langAttr=_lang==='zh'?'zh':'en';
   const title=_lang==='zh'?'📊 统计数据 — 静态导出':'📊 Statistics — Static Export';
-  const staticHTML='<!DOCTYPE html>\n<html lang="'+langAttr+'">\n<head>\n<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1.0">\n<title>'+title+'</title>\n<style>\nbody{background:#1a0a0a;margin:0;padding:0}\n'+styleCSS+'\n</style>\n</head>\n<body>\n<div class="content">'+contentHTML+'</div>\n</body>\n</html>';
+  const staticCsp="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
+  const staticHTML='<!DOCTYPE html>\n<html lang="'+langAttr+'">\n<head>\n<meta charset="UTF-8">\n<meta http-equiv="Content-Security-Policy" content="'+staticCsp+'">\n<meta name="viewport" content="width=device-width, initial-scale=1.0">\n<title>'+title+'</title>\n<style>\nbody{background:#1a0a0a;margin:0;padding:0}\n'+styleCSS+'\n</style>\n</head>\n<body>\n<div class="content">'+contentHTML+'</div>\n</body>\n</html>';
   if(typeof AndroidBridge!=='undefined'&&AndroidBridge.exportStatsHTML){AndroidBridge.exportStatsHTML(staticHTML);}
 }
 
@@ -6824,8 +7011,17 @@ function _exportFullHTML(){
   // 1. Remove the conflicting `let _payload=null;` and `let _lang='zh';`
   // 2. Prepend our embedded payload
   // 3. Replace a few button functions with empty stubs (for cleanliness)
-  scriptJS=scriptJS.replace(/let _payload=null;/,'');
-  scriptJS=scriptJS.replace(/let _lang='zh';/,'');
+  // Round 193 (R-3): line-anchored replacement with match-count assertion. A
+  // duplicate or reformatted declaration logs console.error (fail loud) AND
+  // removes every matching declaration so the export script stays compilable.
+  function _replaceDeclStrict(js,declText,label){
+    const re=new RegExp('^'+declText.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[ \t]*$','gm');
+    const ms=js.match(re),cnt=ms?ms.length:0;
+    if(cnt!==1){try{console.error('[StatsExport] '+label+': expected 1 line match, found '+cnt);}catch(_e){}}
+    return js.replace(re,'');
+  }
+  scriptJS=_replaceDeclStrict(scriptJS,'let _payload=null;','let _payload');
+  scriptJS=_replaceDeclStrict(scriptJS,"let _lang='zh';",'let _lang');
   // Replace button functions with empty stubs
   // v1.0.4 Rev44 SIMPLIFICATION (review report item 18): Replaced the fragile
   // _stripFnBody brace-counting approach with a simpler method: directly
@@ -6894,15 +7090,25 @@ function _exportFullHTML(){
     if(_payload.gameVariant)_outPayload.gameVariant=_payload.gameVariant;
     if(_payload.visualAnnotations)_outPayload.visualAnnotations=_payload.visualAnnotations;
   }
+  _outPayload.playerColor=(typeof _statsPlayerViewColor==='function')?_statsPlayerViewColor():(lang&&_payload&&_payload.playerColor==='black'?'black':'white');
   scriptJS='var _payload='+JSON.stringify(_outPayload).replace(/</g, String.raw`\u003c`)+';\n'+
     'var _lang='+_enc(lang)+';\n'+
     scriptJS;
 
   const title=lang==='zh'?'📊 统计数据 — 完整导出':'📊 Statistics — Full Export';
+  let _cspContent="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data:; worker-src blob:; connect-src 'none'; base-uri 'self'; form-action 'none'; object-src 'none'";
+  try{
+    const _cspMeta=document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+    if(_cspMeta&&typeof _cspMeta.getAttribute==='function'){
+      const _cv=_cspMeta.getAttribute('content');
+      if(_cv)_cspContent=_cv;
+    }
+  }catch(_e){}
   const fullHTML='<!DOCTYPE html>\n'+
     '<html lang="'+lang+'">\n'+
     '<head>\n'+
     '<meta charset="UTF-8">\n'+
+    '<meta http-equiv="Content-Security-Policy" content="'+_statsEscAttrDq(_cspContent)+'">\n'+
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'+
     '<title>'+title+'</title>\n'+
     '<style>\n'+styleCSS+'\n</style>\n'+
@@ -6926,6 +7132,7 @@ function requestImport(){
 function _showStatsImportDialog(){
   var overlay=document.createElement('div');
   overlay.className='dov';
+  overlay.setAttribute('data-dlg','stats-import');
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
   overlay.setAttribute('aria-labelledby','statsImportTitle');
@@ -6975,10 +7182,21 @@ function _showStatsPasteDialog(onConfirm){
   });
   openDialog(overlay);
 }
+function _statsFindTriggerDialog(){
+  try{
+    if(document.activeElement&&typeof document.activeElement.closest==='function'){
+      const own=document.activeElement.closest('.dov');
+      if(own)return own;
+    }
+  }catch(_e){}
+  const byAttr=document.querySelector('.dov[data-dlg="stats-import"]');
+  if(byAttr)return byAttr;
+  return _statsTopDialog();
+}
 function _statsPastePGN(){
   _haptic('BUTTON_PRESS');
-  var overlay=document.querySelector('.dov[role="dialog"]');
-  closeDialog(overlay);
+  var overlay=_statsFindTriggerDialog();
+  if(overlay)closeDialog(overlay);
   // v1.2.4 round-90/181 (C2): invalidating older imports is a COMMIT action,
   //   not an interaction-start action. Both the JS token and Java generation
   //   are retired only inside if(text), so cancelling the dialog keeps an
@@ -7026,6 +7244,7 @@ function _statsPastePGN(){
     _selectedMoveIdx=-1;_fenSelected=false;
     _variationMoves=null;
     _variationMeta=null;
+    _statsViewColor=null;
     // v1.0.8 PHASE 28 (bug fix): Invalidate heatmap cache on new PGN import.
     //   Without this, switching between same-length standard-chess games shows
     //   stale heatmap stats from the previous game.
@@ -7040,8 +7259,8 @@ function _statsPastePGN(){
 
 function _statsSelectPGNFile(){
   _haptic('BUTTON_PRESS');
-  var overlay=document.querySelector('.dov[role="dialog"]');
-  closeDialog(overlay);
+  var overlay=_statsFindTriggerDialog();
+  if(overlay)closeDialog(overlay);
   // v1.0.2 FIX: Open SAF file picker directly from StatsActivity — no longer
   // bounces back to the main activity. The Java side reads the file and calls
   // onStatsPGNFileRead(content) which updates _payload.pgn and re-renders.
@@ -7095,6 +7314,7 @@ function onStatsPGNFileRead(content,truncated,token){
   _selectedMoveIdx=-1;_fenSelected=false;
   _variationMoves=null;
   _variationMeta=null;
+  _statsViewColor=null;
   // v1.0.8 PHASE 28 (bug fix): Invalidate heatmap cache on new PGN import.
   _invalidateHeatmapCache(); // R-19: also invalidate every in-flight generation
   // v1.0.4 Rev28: Record the imported PGN so the return-to-game flow can

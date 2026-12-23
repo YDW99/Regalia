@@ -585,7 +585,7 @@ if(typeof window!=='undefined')window._saveRecoverySnapshot=_recoverySaveSnapsho
       if (app) {
         app.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:var(--bg);color:var(--text);padding:20px;text-align:center;font-family:system-ui,sans-serif">' +
           '<div style="font-size:3rem;margin-bottom:16px">♔</div>' +
-          '<h2 style="color:var(--accent2);margin-bottom:12px">'+T('app_name')+' v1.2.4</h2>' +
+          '<h2 style="color:var(--accent2);margin-bottom:12px">'+T('app_name')+' v1.2.5</h2>' +
           '<p style="color:#a08050;margin-bottom:20px;max-width:300px">'+T('render_error')+'</p>' +
           '<button onclick="location.reload()" style="padding:12px 24px;background:var(--btn-a-bg);color:var(--bg);border:none;border-radius:6px;font-size:1rem;font-weight:700;cursor:pointer">'+T('refresh_page')+'</button>' +
           '</div>';
@@ -2129,6 +2129,30 @@ window.addEventListener('beforeunload', function() {
 // — it replaces the two duplicated for-loops that previously existed in the
 // landscape and portrait branches of render(). Both branches now call this
 // helper, eliminating ~40 lines of code duplication.
+function _evalWhiteScoreLabel(e){
+  if(!e||!Number.isFinite(e.eval))return '—';
+  const ml=(typeof _reviewEvalMateLabel==='function')?_reviewEvalMateLabel(e):null;
+  if(ml)return ml;
+  const cp=Math.trunc(e.eval),raw=cp/100;
+  return (raw>0?'+':'')+(Math.abs(cp)===0?'0.0':raw.toFixed(1));
+}
+function _evalPlayerEntryReportSafe(e){
+  if(!e||!Number.isFinite(e.eval))return null;
+  const pc=(typeof playerColor!=='undefined')?playerColor:'white';
+  if(typeof evalPlayerEntryReport==='function')return evalPlayerEntryReport(e,pc);
+  if(typeof evalPlayerReport==='function'){
+    const wv=(typeof _reviewEvalWhiteValue==='function')?_reviewEvalWhiteValue(e):Math.trunc(e.eval);
+    return evalPlayerReport(wv,pc);
+  }
+  return null;
+}
+function _evalPlayerReportBadgeHTML(e){
+  const rep=_evalPlayerEntryReportSafe(e);
+  if(!rep)return '';
+  const desc=T(rep.descKey), wLbl=_evalWhiteScoreLabel(e);
+  const a11y=T('player_eval')+': '+rep.emoji+' '+desc+' · '+T('white_eval')+' '+wLbl;
+  return '<span class="player-report-badge" data-player-report="1" title="'+_esc(a11y)+'" aria-label="'+_esc(a11y)+'" style="font-size:.62rem;margin-left:4px;color:var(--text)">'+_esc(rep.emoji)+' '+_esc(desc)+'</span>';
+}
 function _buildReviewMovesInnerHTML(startIdx,endIdx){
   // v1.1.0 Phase 54 rev14: Virtual list disabled — spacers never render.
   const _end=Math.min(endIdx,moveRecords.length);
@@ -2180,6 +2204,7 @@ function _buildReviewMovesInnerHTML(startIdx,endIdx){
         }
       }
     }
+    if(_mvEval!=null)h+=_evalPlayerReportBadgeHTML(_mvEval);
     const _rvRes=(typeof _reviewImportedResultLabel==='function')?_reviewImportedResultLabel(i+1):'';
     if(_rvRes)h+='<span style="font-size:.65rem;color:var(--muted);margin-left:4px">'+_esc(_rvRes)+'</span>';
     h+='</div></div>';
@@ -2255,6 +2280,13 @@ function _refreshEvalTrendChart(){
   if(_svg){
     _container.innerHTML=_svg;
   }
+  const _sumEl=document.getElementById('eval-trend-player-summary');
+  if(_sumEl)_sumEl.innerHTML=_buildEvalTrendPlayerSummaryHTML();
+}
+function _buildEvalTrendPlayerSummaryHTML(){
+  const rep=_evalPlayerEntryReportSafe(typeof _reviewEvalCache!=='undefined'?_reviewEvalCache.peek(reviewStep):null);
+  const body=rep?('<span style="font-size:.85rem">'+_esc(rep.emoji)+'</span> <span style="color:var(--text);font-weight:600">'+_esc(T(rep.descKey))+'</span> <span>'+_esc(T('player_eval'))+'</span>'):_esc(T('trend_pov_hint'));
+  return body;
 }
 
 /**
@@ -2319,6 +2351,9 @@ function _buildEvalTrendSegments(svg, colors, points, stepToX, evalToY, _reviewE
   for (let i = 1; i < points.length; i++) {
     const p0 = points[i-1];
     const p1 = points[i];
+    // Round 193: holes (terminal draws, unconfirmed results, invalid samples)
+    // break the polyline — never bridge or interpolate across a hole.
+    if (p1.step - p0.step !== 1) continue;
     const x0 = stepToX(p0.step);
     const y0 = evalToY(p0.eval);
     const x1 = stepToX(p1.step);
@@ -2434,10 +2469,18 @@ function _buildEvalTrendLabels(svg, colors, points, stepToX, evalToY, width, hei
 }
 
 // v1.2.0 Phase 76+: Extracted current-position marker rendering.
+function _isTrendChartDrawableEntry(ev){
+  if(!ev||!Number.isFinite(ev.eval))return false;
+  if(typeof _reviewEvalKind==='function'&&_reviewEvalKind(ev)==='terminal'){
+    if(ev.result!=='1-0'&&ev.result!=='0-1')return false;
+    if(ev.mateConfirmed!==true)return false;
+  }
+  return true;
+}
 function _buildEvalTrendCurrentMarker(svg, colors, reviewStep, reviewStates, stepToX, evalToY){
   if (reviewStep < 0 || reviewStep >= reviewStates.length) return svg;
-  const curEv = _reviewEvalCache.get(reviewStep);
-  if (curEv == null||!Number.isFinite(curEv.eval)) return svg;
+  const curEv = _reviewEvalCache.peek(reviewStep);
+  if (!_isTrendChartDrawableEntry(curEv)) return svg;
   const cx = stepToX(reviewStep);
   const cy = evalToY(_reviewEvalWhiteValue(curEv));
   svg += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="4" fill="none" stroke="'+colors.critical+'" stroke-width="1.5"/>';
@@ -2484,15 +2527,16 @@ function _buildEvalTrendSVG(trendW, trendH) {
   const points = [];
   for (let i = localStepMin; i <= localStepMax; i++) {
     const ev = _reviewEvalCache.peek(i);
-    if (ev != null&&Number.isFinite(ev.eval)) {
-      // Skip invalid samples instead of hiding NaN/Infinity behind `|| 0`.
-      // Mate metadata still controls direction even if a fallback cp is zero.
+    if (_isTrendChartDrawableEntry(ev)) {
       points.push({step: i, eval: _reviewEvalWhiteValue(ev), mate: ev.mate, mateDistance: ev.mateDistance});
     }
   }
   if (points.length < 1) return '';
   // Build SVG using sub-functions
-  let svg = '<svg width="100%" height="100%" viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="xMidYMid slice" style="display:block;overflow:hidden">';
+  const _curEntry=_reviewEvalCache.peek(reviewStep);
+  const _curRep=_evalPlayerEntryReportSafe(_curEntry);
+  const _trendAria=T('trend_pov_hint')+(_curRep?(' · '+T('player_eval')+': '+_curRep.emoji+' '+T(_curRep.descKey)):'');
+  let svg = '<svg width="100%" height="100%" viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="xMidYMid slice" role="img" aria-label="' + _escapeHTML(_trendAria) + '" style="display:block;overflow:hidden"><title>' + _escapeHTML(_trendAria) + '</title>';
   svg = _buildEvalTrendGrid(svg, colors, width, height, padding, midY, _reviewEvalGlobal, reviewStates, stepToX);
   svg = _buildEvalTrendSegments(svg, colors, points, stepToX, evalToY, _reviewEvalGlobal);
   svg = _buildEvalTrendPoints(svg, colors, points, stepToX, evalToY);
@@ -3868,7 +3912,7 @@ return h;
 function _renderAboutDialog(h){
 let _gplSvgSrc='';
 try{if(typeof AndroidBridge!=='undefined'&&AndroidBridge.loadAssetAsBase64){const b64=AndroidBridge.loadAssetAsBase64('AGPLv3_Logo.svg');if(b64)_gplSvgSrc='data:image/svg+xml;base64,'+b64;}}catch(e){console.warn('[About] AGPL SVG load failed:',e.message);_gplSvgSrc='';}
-h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('about_title_aria')}" onclick="if(event.target===this){showAboutPage=false;render()}"><div class="dlg" style="max-width:460px"><h2>${T('about_title')}</h2><div class="dlg-sec"><div class="crow"><span class="lb">${T('about_app')}</span><span class="vl">${T("app_name")} v1.2.4</span></div><div class="crow"><span class="lb">${T('about_engine')}</span><span class="vl">Stockfish 19 (arm64-v8a universal)</span></div><div class="crow"><span class="lb">${T('about_platform')}</span><span class="vl">Android arm64-v8a</span></div></div><div class="dlg-sec"><h3>${T('copyright_license')}</h3>`+(_gplSvgSrc?`<div style="text-align:center;margin-bottom:10px"><img src="${_gplSvgSrc}" alt="AGPL v3 Logo" style="width:120px;height:auto;opacity:.9" /></div>`:'')+`<div style="font-size:.75rem;color:var(--text);line-height:1.6"><p style="margin-bottom:8px">${T('about_copyright')}</p><p style="margin-bottom:8px">${T('about_source_code_prefix')}<a href="${T('about_source_code_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_source_code_url')}</a></p><p style="margin-bottom:8px">${T('about_agpl')} <a href="https://www.gnu.org/licenses/agpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GNU AGPL v3</a>${T('about_agpl_desc')}</p><p style="margin-bottom:8px">${T('about_droidfish')}<a href="https://github.com/peterosterlund2/droidfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">DroidFish</a>${T('about_droidfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a>${T('about_droidfish_tail')}</p><p style="margin-bottom:8px">${T('about_stockfish')}<a href="https://github.com/official-stockfish/Stockfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">Stockfish</a>${T('about_stockfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a> ${T('about_gplv3')}</p><p style="margin-bottom:8px">${T('about_stockfish_build')}</p><p style="margin-bottom:8px">${T('about_rules_prefix')}<a href="${T('about_rules_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_rules_link')}</a></p><p style="margin-bottom:8px;color:var(--muted)">${T('about_disclaimer')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_ai')}</p></div></div><div class="dlg-btns"><button type="button" class="btn btn-p" onclick="showAboutPage=false;render()" style="flex:1;justify-content:center">${T('close')}</button></div></div></div>`;
+h+=`<div class="dov" role="dialog" aria-modal="true" aria-label="${T('about_title_aria')}" onclick="if(event.target===this){showAboutPage=false;render()}"><div class="dlg" style="max-width:460px"><h2>${T('about_title')}</h2><div class="dlg-sec"><div class="crow"><span class="lb">${T('about_app')}</span><span class="vl">${T("app_name")} v1.2.5</span></div><div class="crow"><span class="lb">${T('about_engine')}</span><span class="vl">Stockfish 19 (arm64-v8a universal)</span></div><div class="crow"><span class="lb">${T('about_platform')}</span><span class="vl">Android arm64-v8a</span></div></div><div class="dlg-sec"><h3>${T('copyright_license')}</h3>`+(_gplSvgSrc?`<div style="text-align:center;margin-bottom:10px"><img src="${_gplSvgSrc}" alt="AGPL v3 Logo" style="width:120px;height:auto;opacity:.9" /></div>`:'')+`<div style="font-size:.75rem;color:var(--text);line-height:1.6"><p style="margin-bottom:8px">${T('about_copyright')}</p><p style="margin-bottom:8px">${T('about_source_code_prefix')}<a href="${T('about_source_code_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_source_code_url')}</a></p><p style="margin-bottom:8px">${T('about_agpl')} <a href="https://www.gnu.org/licenses/agpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GNU AGPL v3</a>${T('about_agpl_desc')}</p><p style="margin-bottom:8px">${T('about_droidfish')}<a href="https://github.com/peterosterlund2/droidfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">DroidFish</a>${T('about_droidfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a>${T('about_droidfish_tail')}</p><p style="margin-bottom:8px">${T('about_stockfish')}<a href="https://github.com/official-stockfish/Stockfish" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">Stockfish</a>${T('about_stockfish_desc')} <a href="https://www.gnu.org/licenses/gpl-3.0.html" style="color:var(--accent2);text-decoration:underline" target="_blank" rel="noopener">GPL v3</a> ${T('about_gplv3')}</p><p style="margin-bottom:8px">${T('about_stockfish_build')}</p><p style="margin-bottom:8px">${T('about_rules_prefix')}<a href="${T('about_rules_url')}" style="color:var(--accent2);text-decoration:underline;word-break:break-all" target="_blank" rel="noopener">${T('about_rules_link')}</a></p><p style="margin-bottom:8px;color:var(--muted)">${T('about_disclaimer')}</p><p style="margin-bottom:8px;color:var(--muted)">${T('about_ai')}</p></div></div><div class="dlg-btns"><button type="button" class="btn btn-p" onclick="showAboutPage=false;render()" style="flex:1;justify-content:center">${T('close')}</button></div></div></div>`;
 return h;
 }
 
@@ -4195,7 +4239,8 @@ function _renderRvArrowSvg(_rvCalList, flip, _rvCell, _rvBoardPx, _rvLabelW, _rv
 function _buildRvEvalBarHTML(_re, _rDelta, _rDepthStr, _rProgressStr, _rWdlStr){
   const _rvEvalFontSize='.8rem';
   const _rvEvalEmojiSize='1.05rem';
-  return '<div class="ev" id="review-eval-bar" style="margin:2px 0;width:100%;box-sizing:border-box;font-size:'+_rvEvalFontSize+'!important;padding:5px 10px!important;gap:5px;max-height:2.4em;overflow:hidden;white-space:nowrap"><span class="ev-e" style="font-size:'+_rvEvalEmojiSize+'">'+_re.emoji+'</span><span>'+_re.desc+'</span><span style="color:var(--muted)">('+_re.score+')</span>'+_rDepthStr+_rProgressStr+_rWdlStr+(_re.gameResult?'<span style="color:var(--muted)">'+_escapeHTML(_re.gameResult)+'</span>':'')+_rDelta+'</div>';
+  const _rvAria=(typeof _evalBarAriaLabel==='function')?_evalBarAriaLabel(_re):(T('player_eval')+': '+_re.emoji+' '+_re.desc);
+  return '<div class="ev" id="review-eval-bar" role="status" aria-label="'+_escapeHTML(_rvAria)+'" style="margin:2px 0;width:100%;box-sizing:border-box;font-size:'+_rvEvalFontSize+'!important;padding:5px 10px!important;gap:5px;max-height:2.4em;overflow:hidden;white-space:nowrap"><span class="ev-e" style="font-size:'+_rvEvalEmojiSize+'">'+_re.emoji+'</span><span>'+_re.desc+'</span><span style="color:var(--muted)">('+_re.score+')</span>'+_rDepthStr+_rProgressStr+_rWdlStr+(_re.gameResult?'<span style="color:var(--muted)">'+_escapeHTML(_re.gameResult)+'</span>':'')+_rDelta+'</div>';
 }
 
 // Build the review step-slider HTML. Reads reviewStep and reviewStates (module
@@ -4227,6 +4272,7 @@ function _buildRvChartHTML(_trendH, _trendW, _trendSVG){
   h+='<div class="review-chart" style="width:100%;height:'+_trendH+'px;margin:4px 0;background:var(--input-bg);border:1px solid var(--border);border-radius:4px;padding:0;overflow:hidden">';
   h+=_trendSVG;
   h+='</div>';
+  h+='<div id="eval-trend-player-summary" data-player-report-summary="1" style="font-size:.68rem;color:var(--muted);padding:2px 4px;line-height:1.4">'+_buildEvalTrendPlayerSummaryHTML()+'</div>';
   return h;
 }
 
@@ -4460,40 +4506,10 @@ if(reviewStep>0&&_re.delta)_rDelta=' '+_re.delta;
 // SD only shown when > 0 AND > depth (seldepth == depth is redundant).
 // v1.0.8 PHASE 14: removed the .65rem font-size override so D/SD inherit the
 // eval-bar title size (.75rem / .7rem). Keeps the bar visually uniform.
-const _rDepthStr=_sfDepth>0?'<span style="color:var(--muted);margin-left:4px">D'+_sfDepth+'</span>'+(_sfSeldepth>0&&_sfSeldepth>_sfDepth?'<span style="color:var(--muted);margin-left:2px">SD'+_sfSeldepth+'</span>':''):'';
-// v1.0.4 Rev33: real-time nodes + nps display during review analysis.
-// v1.0.8 PHASE 14: removed the .6rem override (inherit title size).
-let _rProgressStr='';
-if(_evalLoading&&_sfDepth>0){
-  let _rpp=[];
-  if(_lastProgressNodes!=null){const _ns=_lastProgressNodes>=1000000?(_lastProgressNodes/1000000).toFixed(1)+'M':_lastProgressNodes>=1000?Math.round(_lastProgressNodes/1000)+'K':String(_lastProgressNodes);_rpp.push(_ns);}
-  if(_lastProgressNps!=null){const _ns=_lastProgressNps>=1000000?(_lastProgressNps/1000000).toFixed(1)+'M/s':_lastProgressNps>=1000?Math.round(_lastProgressNps/1000)+'K/s':String(_lastProgressNps);_rpp.push(_ns);}
-  if(_rpp.length)_rProgressStr='<span style="color:var(--muted);margin-left:3px">'+_rpp.join(' ')+'</span>';
-}
-// Build WDL string for review eval bar (same as main eval bar).
-// v1.0.8 PHASE 14: removed the .65rem override (inherit title size).
-let _rWdlStr='';
-// v1.2.4 round-152 (B10): when a cached review entry exists, read WDL from it
-//   instead of the batch-global _sfWdl* variables (which may belong to a different step).
-let _rwW=_sfWdlW,_rwD=_sfWdlD,_rwL=_sfWdlL;
-if(reviewMode&&reviewStep!==undefined&&_reviewEvalCache!==undefined){
-  const _cachedWdl=_reviewEvalCache.peek(reviewStep);
-  if(_cachedWdl&&_cachedWdl.wdlW!=null&&_cachedWdl.wdlD!=null&&_cachedWdl.wdlL!=null){
-    _rwW=_cachedWdl.wdlW;_rwD=_cachedWdl.wdlD;_rwL=_cachedWdl.wdlL;
-  }
-}
-if(_rwW>=0&&_rwD>=0&&_rwL>=0){const _rt=_rwW+_rwD+_rwL;if(_rt>0){
-  // v1.2.3 round-22: WDL labels are player-perspective (W = the player's win
-  //   probability, L = the player's loss probability). _sfWdlW/_sfWdlL are
-  //   White-POV (W = White wins); swap them for a black player so "W" reads
-  //   as "my win" — matching the emoji/desc report. Also added the _rt>0
-  //   guard (the main eval bar in ai-bridge.js already had it) to avoid a
-  //   NaN display if the engine ever emits `wdl 0 0 0`.
-  const _blackP=(typeof playerColor!=='undefined'&&playerColor==='black');
-  const _rw=Math.round((_blackP?_rwL:_rwW)/_rt*100);
-  const _rd=Math.round(_rwD/_rt*100);
-  const _rl=Math.round((_blackP?_rwW:_rwL)/_rt*100); // v1.2.3: match _buildEvalHTML (direct rounding, not 100-W-D)
-  _rWdlStr='<span style="color:var(--muted);margin-left:4px">('+_rw+'%W/'+_rd+'%D/'+_rl+'%L)</span>';}}
+const _rBarParts=(typeof _reviewEvalBarParts==='function')?_reviewEvalBarParts():{depthStr:'',progressStr:'',wdlStr:''};
+const _rDepthStr=_rBarParts.depthStr;
+const _rProgressStr=_rBarParts.progressStr;
+const _rWdlStr=_rBarParts.wdlStr;
 // v1.0.8 PHASE 14: enlarge review eval-bar fonts and cap the bar's height
 // so it never grows beyond a single line of text. Previously the bar used
 // .62rem / .58rem with flex-wrap:wrap, which let long content (emoji + desc
@@ -5097,7 +5113,7 @@ const _hdrContrastBtnHtml='<button type="button" class="hdr-btn-lg" style="white
 const _hdrTopActionsHtml='<div class="hdr-top-actions">'+_hdrContrastBtnHtml+'<button onclick="toggleLang()" class="hdr-btn-lg" style="cursor:pointer;white-space:nowrap">'+(_lang==='zh'?'↔️中':'↔️EN')+'</button></div>';
 const _hdrKingW=_kingGlyphHTML('white','1.4');
 const _hdrKingB=_kingGlyphHTML('black','1.4');
-let h='<header class="hdr"'+_hdrA11yAttr+'><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.4</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div>'+_hdrTopActionsHtml+'<div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></header>';
+let h='<header class="hdr"'+_hdrA11yAttr+'><div class="hdr-top"><div class="hdr-l">'+_hdrKingIconHTML()+'<h1>'+T('app_name')+'<span class="ver">v1.2.5</span><button onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);showAboutPage=true;render()" class="hdr-btn" style="margin-left:4px;cursor:pointer" aria-label="'+T('about')+'">ℹ️</button></h1></div>'+_hdrTopActionsHtml+'<div class="ev" id="eval-disp" role="status" aria-label="'+T('evaluating')+'">'+_hdrEvalHtml+'</div></div><div class="hdr-tools" role="toolbar" aria-label="'+T('ctrl_range')+'">'+_hdrDiffSelHtml+'<button type="button" class="btn" onclick="showNewGameDialog=true;dlgPlayerColor=playerColor;dlgOpeningId=null;ecoShowCount=30;dlgBookMoves=useBookMoves;render()" aria-label="'+T('new_game')+'"><span style="font-size:1.4rem">⚔️</span> '+T('new_game')+'</button>'+'<button class="btn" onclick="quickFreeOpening()" aria-label="'+T('free_opening')+'">'+(playerColor==='white'?_hdrKingW:_hdrKingB)+' '+T('free_opening')+'</button>'+_hdrSoundBtnHtml+'<button class="btn" onclick="copyFEN()" title="'+T('copy_fen')+'" aria-label="'+T('copy_fen')+'"><span style="font-size:1.4rem">📝</span> FEN</button><button class="btn" onclick="showImportDialog=true;render()" title="'+T('import_fen')+'" aria-label="'+T('import_fen')+'"><span style="font-size:1.4rem">🗃️</span> '+T('import_label')+'</button><button id="setupDoneBtn" class="btn" onclick="'+(setupMode?'exitSetup()':'toggleSetup()')+'" aria-label="'+(setupMode?T('setup_done'):T('setup_mode'))+'">'+(setupMode?'<span style="font-size:1.4rem">✓</span> '+T('setup_done'):'<span style="font-size:1.4rem">🏗️</span> '+T('setup_mode'))+'</button></div></header>';
 return h;
 } // end _renderHeader
 
@@ -5334,7 +5350,23 @@ function _multiPVInfoBarHtml(){
   for(const pv of _multiPVLines){
     const scoreStr=_multiPVScoreText(pv,isBTM);
     const pvSAN=_multiPVPreviewText(pv);
-    h+='<div style="font-size:.65rem;color:'+(pv.index===1?'var(--accent2)':'var(--muted)')+';margin-bottom:2px">'+(pv.index===1?'⭐':'·')+' '+scoreStr+(pvSAN?' <span style="font-family:monospace;font-size:.6rem">'+_esc(pvSAN)+'</span>':'')+'</div>';
+    let mpBadge='';
+    if(pv&&scoreStr&&typeof evalPlayerMateReport==='function'&&typeof evalPlayerReport==='function'){
+      let pr=null;
+      if(pv.scoreMate!=null){
+        const m=Number.parseInt(pv.scoreMate,10);
+        if(!Number.isNaN(m))pr=evalPlayerMateReport(isBTM?-m:m,typeof playerColor!=='undefined'?playerColor:'white');
+      }else if(pv.scoreCp!=null&&Number.isFinite(Number(pv.scoreCp))){
+        const wc=isBTM?-Number(pv.scoreCp):Number(pv.scoreCp);
+        pr=evalPlayerReport(wc,typeof playerColor!=='undefined'?playerColor:'white');
+      }
+      if(pr){
+        const mpDesc=T(pr.descKey);
+        const mpA11y=T('player_eval')+': '+pr.emoji+' '+mpDesc+'; '+T('white_eval')+': '+scoreStr;
+        mpBadge=' <span class="multipv-player-report" data-player-report="1" title="'+_esc(mpA11y)+'" aria-label="'+_esc(mpA11y)+'" style="margin-left:3px">'+_esc(pr.emoji)+' '+_esc(mpDesc)+'</span>';
+      }
+    }
+    h+='<div style="font-size:.65rem;color:'+(pv.index===1?'var(--accent2)':'var(--muted)')+';margin-bottom:2px">'+(pv.index===1?'⭐':'·')+' '+scoreStr+mpBadge+(pvSAN?' <span style="font-family:monospace;font-size:.6rem">'+_esc(pvSAN)+'</span>':'')+'</div>';
   }
   h+='</div>';
   return h;

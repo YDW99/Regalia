@@ -634,7 +634,7 @@ const _i18n={
 'elo_clamped':{zh:'Elo 范围为 1320–3190，已调整为 {value}',en:'Elo range is 1320–3190; adjusted to {value}'},
 'export_settings_btn':{zh:'📤 导出设置',en:'📤 Export'},
 'import_settings_btn':{zh:'📥 导入设置',en:'📥 Import'},
-'loading_title':{zh:'Regalia v1.2.4',en:'Regalia v1.2.4'},
+'loading_title':{zh:'Regalia v1.2.5',en:'Regalia v1.2.5'},
 'click_skip_loading':{zh:'点击跳过加载',en:'Click to skip loading'},
 'brilliant':{zh:'妙着',en:'Brilliant'},
 'blunder':{zh:'漏着',en:'Blunder'},
@@ -646,6 +646,15 @@ const _i18n={
 'winning':{zh:'你赢了',en:'You Won'},
 'losing':{zh:'你输了',en:'You Lost'},
 'draw_game':{zh:'和棋',en:'Draw'},
+'player_win':{zh:'你赢了',en:'You won'},
+'player_loss':{zh:'你输了',en:'You lost'},
+'player_eval':{zh:'玩家评估',en:'Player evaluation'},
+'white_eval':{zh:'白方评估',en:'White score'},
+'trend_pov_hint':{zh:'评估趋势（白方视角）：0轴以上正数为白方优势，0轴以下负数为黑方优势',en:'Eval trend (White perspective): positive above 0 = White advantage, negative below 0 = Black advantage'},
+'wdl_win_short':{zh:'胜',en:'W'},
+'wdl_draw_short':{zh:'和',en:'D'},
+'wdl_loss_short':{zh:'负',en:'L'},
+'wdl_player_hint':{zh:'玩家视角胜率/和率/负率',en:'Player win/draw/loss chances'},
 'analyzing_ellipsis':{zh:'分析中',en:'Analyzing'},
 // v1.2.4 round-103 (T-14): "分析中" must mean a search really is running.
 //   Without this key a discarded eval callback left the bar frozen on 分析中.
@@ -945,8 +954,12 @@ window.onerror=function(msg,url,line,col,error){
     return true; // Suppress default error handling
 };
 window.addEventListener('unhandledrejection',function(e){
-    console.error('=== Unhandled Promise Rejection ===',e.reason);
-    showToast(T('promise_error')+': '+(e.reason&&e.reason.message?e.reason.message.substring(0,80):String(e.reason).substring(0,80)), 6000);
+    try{
+        console.error('=== Unhandled Promise Rejection ===',e.reason);
+        showToast(T('promise_error')+': '+(e.reason&&e.reason.message?String(e.reason.message).substring(0,80):String(e.reason).substring(0,80)), 6000);
+    }catch(err){
+        try{console.error('[GameLogic] unhandledrejection handler failed',err);}catch(_e){}
+    }
 });
 
 const PV={pawn:100,knight:325,bishop:338,rook:500,queen:975,king:20000};// Piece values for ECO path selection only (not position evaluation)

@@ -553,7 +553,7 @@ def main() -> None:
     computed_code = max(components.get("VERSION_BUILD", 0), components.get("VERSION_MAJOR", 0) * 10000 + components.get("VERSION_MINOR", 0) * 100 + components.get("VERSION_PATCH", 0))
     version_name = f"{components.get('VERSION_MAJOR')}.{components.get('VERSION_MINOR')}.{components.get('VERSION_PATCH')}"
     # v1.2.4 round-83: release pin follows the current version (10203/1.2.3 -> 10204/1.2.4).
-    check("version contract", computed_code == 10204 and version_name == "1.2.4")
+    check("version contract", computed_code == 10205 and version_name == "1.2.5")
     check("arm64-only ABI", build.count("abiFilters 'arm64-v8a'") == 1 and "armeabi-v7a" not in re.sub(r"//.*", "", build))
     check("permissions unchanged from fixed base",
           manifest_permissions(text("src/main/AndroidManifest.xml"))

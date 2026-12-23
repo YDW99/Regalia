@@ -191,7 +191,7 @@ def main() -> None:
         badging = run(args.aapt, "dump", "badging", str(private_apk))
         package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)
         # v1.2.4 round-83: release pin follows the current version (10203/1.2.3 -> 10204/1.2.4).
-        if not package or package.groups() != ("com.Regalia", "10204", "1.2.4"):
+        if not package or package.groups() != ("com.Regalia", "10205", "1.2.5"):
             raise AssertionError("applicationId/version mismatch")
         if "sdkVersion:'23'" not in badging or "targetSdkVersion:'35'" not in badging:
             raise AssertionError("min/target SDK mismatch")

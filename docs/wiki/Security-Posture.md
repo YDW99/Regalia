@@ -1,6 +1,6 @@
 # 安全姿态
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `7906f616`
 > **事实来源**：`src/main/AndroidManifest.xml`、`src/main/res/xml/network_security_config.xml`、`src/main/assets/chess.html`、`src/main/assets/stats.html`
 > **最后核对**：2026-12-05 · 核对方式：`grep -n "uses-permission" src/main/AndroidManifest.xml`
 

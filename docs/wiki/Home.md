@@ -1,6 +1,6 @@
 # Regalia
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `7906f616`
 > **事实来源**：`https://github.com/YDW99/Regalia` · `upload` 分支 HEAD
 > **最后核对**：2026-12-05 · 核对方式：见各页「事实来源」
 
@@ -28,7 +28,7 @@
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | v<!-- fact:version-name -->1.2.4<!-- /fact -->，versionCode `<!-- fact:version-code -->10204<!-- /fact -->`（`version.properties`：MAJOR=1 MINOR=2 PATCH=4 BUILD=124） |
+| 当前版本 | v<!-- fact:version-name -->1.2.5<!-- /fact -->，versionCode `<!-- fact:version-code -->10205<!-- /fact -->`（`version.properties`：MAJOR=1 MINOR=2 PATCH=5 BUILD=125） |
 | 最低系统 | Android 6.0（API 23） |
 | 目标 / 编译 SDK | API 35（Android 15） |
 | 支持架构 | 仅 `arm64-v8a` |

@@ -1,6 +1,6 @@
 # 已知问题
 
-> **适用范围**：v1.2.4 (versionCode 10204) · 固定审查基线 `a04b7c0` + round-113 工作树
+> **适用范围**：v1.2.5 (versionCode 10205) · 固定审查基线 `a04b7c0` + round-113 工作树
 > **事实来源**：当前源码、workflow 与可复现验证；远端和设备状态不由此页推定
 > **最后核对**：2026-12-21 · 核对方式：见各条「复算」与验证边界
 
@@ -57,7 +57,7 @@ PY
 
 根文档和轮次记录保存了许多历史 `chess.html` 指纹。它们用于追溯当时交付，不应被复制成当前值。当前生成物的 SHA-256 为：
 
-<!-- fact:bundle-sha256 -->f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4<!-- /fact -->
+<!-- fact:bundle-sha256 -->a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073<!-- /fact -->
 
 ```bash
 sha256sum src/main/assets/chess.html
@@ -75,7 +75,7 @@ python3 verifier/v13/wiki-ledger.py
 
 ## 七、version.properties 不是 Release 发布证明
 
-`version.properties` 声明源码版本 **v1.2.4 / 10204**，但它不能证明某个 GitHub Release 已创建、某 APK 已上传或某分支已推送。Release 列表和 workflow run 是随时间变化的远端状态，必须在需要时单独查询并注明查询时间。
+`version.properties` 声明源码版本 **v1.2.5 / 10205**，但它不能证明某个 GitHub Release 已创建、某 APK 已上传或某分支已推送。Release 列表和 workflow run 是随时间变化的远端状态，必须在需要时单独查询并注明查询时间。
 
 本地生成的 APK 同样不等于已发布。远端写操作前必须展示变更并取得明确授权；不得根据历史授权自动 push、merge、发布或修改 PR。
 

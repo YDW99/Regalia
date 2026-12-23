@@ -1,0 +1,538 @@
+#!/usr/bin/env node
+// Copyright (C) 2026 Regalia
+//
+// AI-GEN: AI assisted
+// This code was AI-assisted and has been reviewed for AGPL v3 compliance.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+/* Round 193 — White-POV scores & chart, Player-POV reports everywhere.
+ * Functional/behavioural contracts only (version-number and bundle-SHA pins are
+ * owned by source-gate.py and round185 so the two-batch delivery stays green).
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const H = require('./bundle-harness.js');
+
+const root = H.root;
+let passed = 0, failed = 0;
+function check(ok, label, detail) {
+  if (ok) { passed++; console.log('PASS ' + label); }
+  else { failed++; console.log('FAIL ' + label + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail))); }
+}
+function group(name, fn) {
+  try { fn(); }
+  catch (err) {
+    check(false, name + ': group completed without uncaught exception', String(err && (err.stack || err.message) || err));
+  }
+}
+function plain(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+
+function extractFirstInlineScript(html) {
+  const source = String(html || '');
+  const lower = source.toLowerCase();
+  let cursor = 0;
+  while (cursor < lower.length) {
+    const open = lower.indexOf('<script', cursor);
+    if (open < 0) return null;
+    const boundary = lower.charAt(open + 7);
+    if (boundary && !' \t\r\n\f>/'.includes(boundary)) { cursor = open + 7; continue; }
+    const tagEnd = lower.indexOf('>', open + 7);
+    if (tagEnd < 0) return null;
+    const attrs = lower.slice(open + 7, tagEnd).replace(/\s+/g, '');
+    if (attrs.includes('src=')) { cursor = tagEnd + 1; continue; }
+    const close = lower.indexOf('</script', tagEnd + 1);
+    if (close < 0) return null;
+    return source.slice(tagEnd + 1, close);
+  }
+  return null;
+}
+
+const chessHtml = fs.readFileSync(path.join(root, 'src/main/assets/chess.html'), 'utf8');
+const statsHtml = fs.readFileSync(path.join(root, 'src/main/assets/stats.html'), 'utf8');
+const tplSource = fs.readFileSync(path.join(root, 'src/main/assets/chess.src/index.html.tpl'), 'utf8');
+const gameLogicSource = fs.readFileSync(path.join(root, 'src/main/assets/chess.src/game-logic.js'), 'utf8');
+
+const loaded = H.loadProductionBundle();
+const s = loaded.sandbox;
+for (const note of loaded.notes) H.note(note);
+const run = code => H.run(s, code);
+
+const statsScriptText = extractFirstInlineScript(statsHtml);
+const stats = H.makeSandbox();
+stats.addEventListener = () => {};
+stats.window.addEventListener = () => {};
+const contentEl = stats.document.createElement();
+stats.document.getElementById = id => (id === 'content' ? contentEl : null);
+vm.runInContext(statsScriptText, stats, { filename: 'stats.html' });
+const sr = code => vm.runInContext(code, stats, { filename: 'stats.html' });
+sr("_lang='zh'; _statsViewColor=null;");
+
+// =====================================================================
+// A — shared report contract and Player-POV matrices
+// =====================================================================
+group('A', () => {
+  const r1 = plain(run("({w:evalPlayerReport(151,'white'),b:evalPlayerReport(151,'black'),wn:evalPlayerReport(-151,'white'),bn:evalPlayerReport(-151,'black')})"));
+  check(r1.w.emoji === '😊' && r1.w.descKey === 'advantage' && r1.b.emoji === '😰' && r1.b.descKey === 'disadvantage',
+    'A01 +151cp is advantage for White player and disadvantage for Black player', r1);
+  check(r1.wn.emoji === '😰' && r1.bn.emoji === '😊' && r1.bn.descKey === 'advantage',
+    'A02 -151cp flips for player colours', r1);
+  check(run("[evalPlayerBucket(50,'white'),evalPlayerBucket(51,'white'),evalPlayerBucket(150,'white'),evalPlayerBucket(151,'white'),evalPlayerBucket(600,'white'),evalPlayerBucket(601,'white')].join(',')") === '0,1,1,2,3,4',
+    'A03 strict threshold boundaries unchanged');
+  check(run("typeof evalPlayerEntryReport==='function'&&evalPlayerReport(NaN,'white')===null&&evalPlayerReport(Infinity,'black')===null&&evalPlayerEntryReport({eval:NaN},'white')===null&&evalPlayerEntryReport(null,'white')===null") === true,
+    'A04 non-finite inputs return null on both report paths');
+  const mateW = plain(run("(function(){if(typeof evalPlayerEntryWhiteValue!=='function'||typeof evalPlayerMateReport!=='function')return {wv:null,wp:{},wm:{}};return {wv:evalPlayerEntryWhiteValue({kind:'mate',eval:10,mate:1}),wp:evalPlayerMateReport(1,'white'),wm:evalPlayerMateReport(-1,'white')};})()"));
+  check(mateW.wv === 90000 && mateW.wp.emoji === '🏆' && mateW.wm.emoji === '💀',
+    'A05 mate sign overrides small cp: #+1 is winning for White player and losing against White', mateW);
+  const mateB = plain(run("(function(){if(typeof evalPlayerMateReport!=='function')return {bp:{},bm:{}};return {bp:evalPlayerMateReport(1,'black'),bm:evalPlayerMateReport(-1,'black')};})()"));
+  check(mateB.bp.emoji === '💀' && mateB.bm.emoji === '🏆',
+    'A06 #+1 is losing for Black player (💀) and #-1 is winning (🏆)', mateB);
+  const td = plain(run("(function(){if(typeof evalPlayerEntryReport!=='function')return {w:{},b:{}};return {w:evalPlayerEntryReport({kind:'terminal',result:'1/2-1/2',eval:0},'white'),b:evalPlayerEntryReport({kind:'terminal',result:'1/2-1/2',eval:0},'black')};})()"));
+  check(td.w.emoji === '🤝' && td.b.emoji === '🤝' && td.w.isDraw === true && td.w.descKey === 'draw_game',
+    'A07 terminal draw reports 🤝 regardless of player colour', td);
+  const t10 = plain(run("(function(){if(typeof evalPlayerEntryReport!=='function')return {w:{},b:{}};return {w:evalPlayerEntryReport({kind:'terminal',result:'1-0',eval:90000},'white'),b:evalPlayerEntryReport({kind:'terminal',result:'1-0',eval:90000},'black')};})()"));
+  check(t10.w.emoji === '🏆' && t10.b.emoji === '💀' && t10.w.isTerminal === true && t10.b.isTerminal === true,
+    'A08 1-0 terminal gives player win 🏆 / loss 💀 by colour', t10);
+  const t01 = plain(run("(function(){if(typeof evalPlayerEntryReport!=='function')return {w:{},b:{}};return {w:evalPlayerEntryReport({kind:'terminal',result:'0-1',eval:-90000},'white'),b:evalPlayerEntryReport({kind:'terminal',result:'0-1',eval:-90000},'black')};})()"));
+  check(t01.w.emoji === '💀' && t01.b.emoji === '🏆',
+    'A09 0-1 terminal gives Black player 🏆 and White player 💀', t01);
+  run("_lang='zh';");
+  check(run("[T('player_win'),T('player_loss'),T('player_eval'),T('white_eval')].join('|')") === '你赢了|你输了|玩家评估|白方评估',
+    'A10 main i18n registers Chinese player_win/player_loss/player_eval/white_eval');
+  run("_lang='en';");
+  const enKeys = run("[T('player_win'),T('player_loss')].join('|')");
+  run("_lang='zh';");
+  check(enKeys === 'You won|You lost', 'A11 main i18n registers English player_win/player_loss', enKeys);
+  check(sr("_lang='zh';[T('player_win'),T('player_loss'),T('player_eval')].join('|')") === '你赢了|你输了|玩家评估',
+    'A12 stats i18n has player_win/player_loss/player_eval labels');
+});
+
+// =====================================================================
+// B — main bundle review terminal report, bar params and a11y
+// =====================================================================
+group('B', () => {
+  run("reviewMode=true;gameOver=null;setupMode=false;_evalLoading=false;_sfEvalReady=true;playerColor='white';_lang='zh';_reviewEvalCache.clear();");
+  const drawVm = plain(run("(function(){const e=_terminalReviewEvalEntry('1/2-1/2',0,0,100,0,0);playerColor='white';const w=_buildReviewEvalViewModel(e,null,true);playerColor='black';const b=_buildReviewEvalViewModel(e,null,true);playerColor='white';return {w:{emoji:w.emoji,desc:w.desc,score:w.score},b:{emoji:b.emoji,desc:b.desc,score:b.score}};})()"));
+  check(drawVm.w.emoji === '🤝' && drawVm.b.emoji === '🤝' && drawVm.w.score === '½–½',
+    'B01 review terminal draw view-model uses 🤝 for both colours', drawVm);
+  const w10 = plain(run("(function(){const e={kind:'terminal',result:'1-0',mateConfirmed:false,eval:90000,mate:0};playerColor='white';const w=_buildReviewEvalViewModel(e,null,true);playerColor='black';const b=_buildReviewEvalViewModel(e,null,true);return {w:{emoji:w.emoji,score:w.score},b:{emoji:b.emoji,score:b.score}};})()"));
+  check(w10.w.emoji === '🏆' && w10.b.emoji === '💀' && w10.w.score === '1-0' && w10.b.score === '1-0',
+    'B02 unconfirmed decisive terminal 1-0 keeps White-POV result and flips player emoji', w10);
+  const w01m = plain(run("(function(){const e={kind:'terminal',result:'0-1',mateConfirmed:true,eval:-99999,mate:0};playerColor='black';const b=_buildReviewEvalViewModel(e,null,false);playerColor='white';const w=_buildReviewEvalViewModel(e,null,false);return {w:{emoji:w.emoji,score:w.score},b:{emoji:b.emoji,score:b.score}};})()"));
+  check(w01m.b.emoji === '🏆' && w01m.w.emoji === '💀' && w01m.w.score === '#-' && w01m.b.score === '#-',
+    'B03 confirmed #- mate keeps #- for both players while emoji flips', w01m);
+  const np = plain(run("playerColor='white';_buildReviewEvalViewModel({eval:150,mate:0,kind:'cp'},null,true)"));
+  check(np.score === '+1.5' && np.emoji === '🙂',
+    'B04 non-terminal review score/emoji unchanged (+150 strict bucket 1)', np);
+
+  const barHtml = run("_buildRvEvalBarHTML({emoji:'🤝',desc:'和棋',score:'½–½',gameResult:''},'','','','')");
+  check(barHtml.includes('id="review-eval-bar"') && barHtml.includes('role="status"') && barHtml.includes('aria-label='),
+    'B05 full review bar carries role=status and aria-label');
+
+  run("(function(){globalThis.__oldGid=document.getElementById;globalThis.__barStub={innerHTML:'',attrs:{},setAttribute(k,v){this.attrs[k]=v;},getAttribute(k){return this.attrs[k]||null;}};document.getElementById=id=>id==='review-eval-bar'?globalThis.__barStub:globalThis.__oldGid(id);})()");
+  run("_reviewEvalCache.clear();reviewStep=2;playerColor='white';_sfDepth=33;_sfSeldepth=44;_reviewEvalCache.set(1,{eval:0,mate:0,depth:5,wdlW:0,wdlD:1000,wdlL:0});_reviewEvalCache.set(2,{eval:100,mate:0,depth:18,seldepth:25,wdlW:800,wdlD:100,wdlL:100});_updateReviewEvalUI();");
+  const lightHtml = run("__barStub.innerHTML");
+  const lightAria = run("__barStub.attrs['aria-label']||''");
+  check(lightHtml.includes('D18') && !lightHtml.includes('D33') && lightAria.includes('玩家评估'),
+    'B06 lightweight review refresh uses cached D18 (not global D33) and sets aria-label', { lightHtml, lightAria });
+  check(lightHtml.includes('胜80%') || lightHtml.includes('80%W'),
+    'B07 lightweight review WDL uses cached step WDL (80% player win)', lightHtml);
+  run("(function(){globalThis.__barStub2={innerHTML:'',attrs:{},setAttribute(k,v){this.attrs[k]=v;}};document.getElementById=id=>id==='review-eval-bar'?globalThis.__barStub2:globalThis.__oldGid(id);playerColor='black';_updateReviewEvalUI();document.getElementById=globalThis.__oldGid;playerColor='white';})()");
+  const lightBlackWdl = run("__barStub2.innerHTML");
+  check(lightBlackWdl.includes('胜10%') || lightBlackWdl.includes('10%W'),
+    'B08 Black player sees their own win probability from cached White WDL (10% not 80%)', lightBlackWdl);
+
+  run("_sfDepth=29;_sfSeldepth=31;_sfWdlW=10;_sfWdlD=10;_sfWdlL=980;_evalLoading=false;_lastProgressNodes=12345;_lang='zh';");
+  const bOpts = run("_buildEvalHTML({emoji:'🙂',desc:'略优',score:'+0.8',gameResult:''},{depth:11,seldepth:19,wdl:{w:600,d:200,l:200}})");
+  check(bOpts.includes('D11') && bOpts.includes('SD19') && !bOpts.includes('D29'),
+    'B09 _buildEvalHTML opts.depth/seldepth take precedence over globals', bOpts);
+  const bOmit = run("_buildEvalHTML({emoji:'🙂',desc:'略优',score:'+0.8'},{omitWdl:true,depth:11})");
+  check(!bOmit.includes('80%W') && !bOmit.includes('胜10%') && !bOmit.includes('%L'),
+    'B10 opts.omitWdl suppresses global WDL fallback', bOmit);
+  check(!run("_buildEvalHTML({emoji:'🙂',desc:'略优',score:'+0.8'},{})").includes('12K'),
+    'B11 default _buildEvalHTML without opts.progress hides throughput ticker');
+
+  run("(function(){globalThis.__evalDisp={innerHTML:'',attrs:{},style:{},setAttribute(k,v){this.attrs[k]=v;}};globalThis.__oldGid2=document.getElementById;document.getElementById=id=>id==='eval-disp'?globalThis.__evalDisp:globalThis.__oldGid2(id);})()");
+  run("reviewMode=false;isAIThinking=false;_evalLoading=false;_sfEvalReady=true;_sfEval=150;_sfMateDistance=0;playerColor='black';_updateEvalDisplay();");
+  const dispAria = run("__evalDisp.attrs['aria-label']||''");
+  check(dispAria.includes('玩家评估') && (dispAria.includes('+1.5') || dispAria.includes('劣势')),
+    'B12 #eval-disp exposes settled Player-POV report aria-label for Black player', dispAria);
+  run("_evalLoading=true;_updateEvalDisplay();_evalLoading=false;document.getElementById=globalThis.__oldGid2;reviewMode=true;");
+  const dispLoadingAria = run("__evalDisp.attrs['aria-label']||''");
+  check(!dispLoadingAria.includes('+1.5'),
+    'B13 #eval-disp aria-label does not claim settled score while loading', dispLoadingAria);
+
+  run("gameOver='Draw';reviewMode=false;_gameOverStatusKey='stalemate';");
+  const gOverDraw = plain(run('formatEval()'));
+  run("gameOver=null;reviewMode=true;_gameOverStatusKey='';");
+  check(gOverDraw.emoji === '🤝' && gOverDraw.score === '0.0',
+    'B14 main non-review draw keeps 🤝 and 0.0 format (D-2)', gOverDraw);
+  check(run("T('loading_title')")==='Regalia v1.2.5' && chessHtml.includes('<title>Regalia v1.2.5</title>'),
+    'B15 loading_title and chess.html <title> use v1.2.5');
+});
+
+// =====================================================================
+// C — review trend chart White-POV, holes and player summary
+// =====================================================================
+group('C', () => {
+  run("reviewMode=true;playerColor='white';reviewStates=[{},{},{},{},{}];reviewStep=4;_reviewEvalGlobal=true;_reviewEvalCache.clear();");
+  run("_reviewEvalCache.set(0,{eval:100,mate:0});_reviewEvalCache.set(1,{eval:200,mate:0});_reviewEvalCache.set(2,_terminalReviewEvalEntry('1/2-1/2',0,0,10,0,0));_reviewEvalCache.set(3,{eval:-100,mate:0});_reviewEvalCache.set(4,{eval:-200,mate:0});");
+  const holeSvg = run('_buildEvalTrendSVG(300,120)');
+  const thickLines = (holeSvg.match(/<line [^>]*stroke-width="1\.5"/g) || []).length;
+  const interpDots = (holeSvg.match(/<circle [^>]*r="1" /g) || []).length;
+  const dataDots = (holeSvg.match(/<circle [^>]*r="2\.5"/g) || []).length;
+  check(thickLines === 2 && interpDots === 0 && dataDots === 4,
+    'C01 draw terminal at step 2 is a hole: no cross-hole line, no interpolated dots, 4 data dots', { thickLines, interpDots, dataDots });
+  check(!holeSvg.includes('½–½</text>'),
+    'C02 terminal draw never rendered as ½–½ point label on trend line');
+
+  const unconfirmedHole = plain(run("(function(){_reviewEvalCache.clear();_reviewEvalCache.set(0,{eval:100,mate:0});_reviewEvalCache.set(1,{kind:'terminal',result:'1-0',mateConfirmed:false,eval:99999,mate:0});_reviewEvalCache.set(2,{kind:'terminal',result:'0-1',mateConfirmed:true,eval:-99999,mate:0});_reviewEvalGlobal=false;const svg=_buildEvalTrendSVG(300,120);return {svg:svg,dots:(svg.match(/r=\"2.5\"/g)||[]).length};})()"));
+  check(unconfirmedHole.dots === 2 && unconfirmedHole.svg.includes('#-</text>'),
+    'C03 unconfirmed result excluded, confirmed mate terminal kept and labelled #-', { dots: unconfirmedHole.dots });
+
+  run("_reviewEvalCache.clear();_reviewEvalCache.set(0,{eval:99999,mate:1});_reviewEvalCache.set(1,{eval:0,mate:0});_reviewEvalCache.set(2,{eval:-99999,mate:-1});reviewStates=[{},{},{}];reviewStep=2;_reviewEvalGlobal=false;");
+  const mSvg = run('_buildEvalTrendSVG(300,120)');
+  check(mSvg.includes('>#+1</text>') && mSvg.includes('>#-1</text>'),
+    'C04 mate preview keeps #+1 and #-1 labels');
+
+  run("_reviewEvalCache.clear();_reviewEvalCache.set(0,{eval:100,mate:0});_reviewEvalCache.set(1,_terminalReviewEvalEntry('1/2-1/2',0,0,10,0,0));_reviewEvalCache.set(2,{eval:-100,mate:0});reviewStates=[{},{},{}];reviewStep=1;");
+  const holeCurSvg = run('_buildEvalTrendSVG(300,120)');
+  check(!holeCurSvg.includes('r="4"'), 'C05 current-position marker omitted when current step is a draw hole');
+  run("reviewStep=2;");
+  const curOkSvg = run('_buildEvalTrendSVG(300,120)');
+  check(curOkSvg.includes('r="4"') && run('_buildEvalTrendCurrentMarker.toString()').includes('.peek(') && !run('_buildEvalTrendCurrentMarker.toString()').includes('.get('),
+    'C06 drawable current step keeps r=4 marker and marker uses .peek()');
+
+  check(curOkSvg.includes('role="img"') && curOkSvg.includes('aria-label=') && curOkSvg.includes('<title>'),
+    'C07 trend SVG has role=img, aria-label and <title>');
+  run("reviewStep=2;playerColor='white';_reviewEvalGlobal=false;");
+  const chartWrapW = run('_buildRvChartHTML(120,300,_buildEvalTrendSVG(300,120))');
+  run("playerColor='black';");
+  const chartWrapB = run('_buildRvChartHTML(120,300,_buildEvalTrendSVG(300,120))');
+  run("playerColor='white';");
+  check(chartWrapW.includes('id="eval-trend-player-summary"') && chartWrapW.includes('😟') && chartWrapB.includes('🙂'),
+    'C08 visible trend summary shows current-step Player-POV report (-100 White 🙂? no: White 😟 vs Black 🙂)', { wHas: chartWrapW.includes('😟'), bHas: chartWrapB.includes('🙂') });
+
+  run("(function(){globalThis.__chartBox={innerHTML:'',clientWidth:300,clientHeight:120};globalThis.__sumBox={innerHTML:''};globalThis.__oldQS=document.querySelector;globalThis.__oldGid3=document.getElementById;document.querySelector=sel=>sel==='.review-chart'?globalThis.__chartBox:globalThis.__oldQS(sel);document.getElementById=id=>id==='eval-trend-player-summary'?globalThis.__sumBox:globalThis.__oldGid3(id);})()");
+  run("playerColor='black';_refreshEvalTrendChart();");
+  const refreshedSummary = run('__sumBox.innerHTML');
+  run("document.querySelector=globalThis.__oldQS;document.getElementById=globalThis.__oldGid3;playerColor='white';");
+  check(run('__chartBox.innerHTML').length > 0 && refreshedSummary.includes('🙂'),
+    'C09 _refreshEvalTrendChart refreshes both SVG and visible player summary', refreshedSummary);
+});
+
+// =====================================================================
+// D — review move rows and MultiPV badges
+// =====================================================================
+group('D', () => {
+  run("moveRecords=[{notation:'e4'},{notation:'e5'},{notation:'Nf3'}];reviewCritical=[];showVariations=false;reviewStep=1;_reviewEvalCache.clear();_reviewEvalCache.set(1,{eval:80,mate:0});playerColor='white';");
+  const rowW = run('_buildReviewMovesInnerHTML(0,1)');
+  run("playerColor='black';");
+  const rowB = run('_buildReviewMovesInnerHTML(0,1)');
+  run("playerColor='white';");
+  check(rowW.includes('🙂') && rowB.includes('😟'),
+    'D01 first review move (no predecessor eval) still shows Player-POV badge flipped by colour', { rowW: rowW.slice(-260), rowB: rowB.slice(-260) });
+  run("_reviewEvalCache.set(1,_terminalReviewEvalEntry('1/2-1/2',0,0,10,0,0));");
+  check(run('_buildReviewMovesInnerHTML(0,1)').includes('🤝'),
+    'D02 move row with draw terminal eval shows 🤝 report badge');
+
+  run("playerColor='black';moveRecords=[{notation:'e4'},{notation:'e5'}];_reviewEvalCache.clear();_reviewEvalCache.set(1,{eval:100,mate:0});_reviewEvalCache.set(2,{eval:40,mate:0});");
+  const rowsR113 = run('_buildReviewMovesInnerHTML(0,2)');
+  check(rowsR113.includes('(−0.60)') && !rowsR113.includes('(+0.60)'),
+    'D03 White-POV move delta (−0.60) preserved under Player-POV badge addition');
+  run("playerColor='white';showVariations=false;");
+
+  run("gameState.currentTurn='white';_multiPVLines=[{index:1,scoreCp:80,pv:''}];playerColor='white';");
+  const mpW = run('_multiPVInfoBarHtml()');
+  run("playerColor='black';");
+  const mpB = run('_multiPVInfoBarHtml()');
+  check(mpW.includes('+0.8') && mpB.includes('+0.8') && mpW.includes('🙂') && mpB.includes('😟'),
+    'D04 MultiPV keeps White-POV +0.8 score and shows flipped Player-POV emoji', { mpW, mpB });
+  run("_multiPVLines=[{index:1,scoreMate:1,pv:''}];playerColor='white';");
+  const mpMW = run('_multiPVInfoBarHtml()');
+  run("playerColor='black';");
+  const mpMB = run('_multiPVInfoBarHtml()');
+  check(mpMW.includes('#+1') && mpMW.includes('🏆') && mpMB.includes('#+1') && mpMB.includes('💀'),
+    'D05 MultiPV #+1 (White to move) gives 🏆 to White player and 💀 to Black player');
+  run("gameState.currentTurn='black';_multiPVLines=[{index:1,scoreMate:1,pv:''}];playerColor='black';");
+  const mpBB = run('_multiPVInfoBarHtml()');
+  run("playerColor='white';");
+  const mpBW = run('_multiPVInfoBarHtml()');
+  check(mpBB.includes('#-1') && mpBB.includes('🏆') && mpBW.includes('#-1') && mpBW.includes('💀'),
+    'D06 MultiPV #+1 side-to-move for Black renders White-POV #-1 and flips emoji correctly');
+  check(run("_multiPVScoreText({scoreCp:150},false)==='+1.5'&&_multiPVScoreText({scoreMate:2},true)==='#-2'") === true,
+    'D07 _multiPVScoreText untouched contract');
+  run("_multiPVLines=[{index:1,scoreMate:'abc',scoreCp:200,pv:''}];playerColor='white';");
+  const mpBad = run('_multiPVInfoBarHtml()');
+  check(!mpBad.includes('🏆') && !mpBad.includes('💀') && !mpBad.includes('😊'),
+    'D08 malformed MultiPV mate score produces no fabricated badge');
+  run("_multiPVLines=[];gameState.currentTurn='white';");
+});
+
+// =====================================================================
+// E — R1 unhandledrejection defence and R2 CSP note
+// =====================================================================
+group('E', () => {
+  const m = gameLogicSource.match(/window\.addEventListener\('unhandledrejection',function\(e\)\{[\s\S]*?\n\}\);/);
+  check(!!m, 'E01 unhandledrejection handler block found in game-logic.js');
+  if (m) {
+    const winObj = { addEventListener(type, fn) { this.fn = fn; } };
+    let errLogged = false;
+    const sb = { window: winObj, console: { error() { errLogged = true; } }, showToast() { throw new Error('toast boom'); }, T(k) { return k; } };
+    vm.runInNewContext(m[0], sb);
+    const evilReason = Object.create(null, { message: { get() { throw new Error('getter boom'); } } });
+    let listenerThrew = false, toastThrew = false;
+    try { winObj.fn({ reason: evilReason }); } catch (e) { listenerThrew = true; }
+    try { winObj.fn({ reason: { message: 'plain' } }); } catch (e) { toastThrew = true; }
+    check(!listenerThrew && !toastThrew && errLogged,
+      'E02 throwing reason getter / throwing showToast inside unhandledrejection are caught safely', { listenerThrew, toastThrew, errLogged });
+  }
+  const cspLine = tplSource.split('\n').find(l => l.includes('Content-Security-Policy')) || '';
+  check(cspLine.includes("script-src 'unsafe-inline' blob:") && tplSource.includes('round-112') && tplSource.includes('blob:'),
+    'E04 R2 documents round-112 blob: worker dependency without removing CSP directive');
+});
+
+// =====================================================================
+// F — statistics player card, view toggle, key moments, classification
+// =====================================================================
+group('F', () => {
+  sr("_payload={playerColor:'white'};_statsViewColor=null;");
+  const setupStats = (pgn, evals, playerColor) => {
+    sr(`_payload={pgn:${JSON.stringify(pgn)},moveRecords:null,evals:${JSON.stringify(evals)},playerColor:${JSON.stringify(playerColor || 'white')},visualAnnotations:null,gameVariant:null};_parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_statsViewColor=null;_lang='zh';`);
+  };
+  const lastDraw = [{ eval: 200, mate: 0 }, { eval: 0, kind: 'terminal', result: '1/2-1/2' }];
+  const dWhite = sr(`_statsPlayerEvaluationHtml({},${JSON.stringify(lastDraw)})`);
+  check(dWhite.includes('🤝') && dWhite.includes('draw_game') === false && dWhite.includes('和棋') && dWhite.includes('role="status"') && dWhite.includes('aria-label='),
+    'F01 default stats player card renders 🤝/和棋 for draw terminal', dWhite.slice(0, 200));
+
+  const tm = { eval: 99999, kind: 'terminal', result: '1-0', mateConfirmed: true, mate: 0 };
+  sr("_payload.playerColor='white';_statsViewColor=null;");
+  const tmW = sr(`_statsPlayerEvaluationHtml({},${JSON.stringify([tm])})`);
+  sr("_payload.playerColor='black';");
+  const tmB = sr(`_statsPlayerEvaluationHtml({},${JSON.stringify([tm])})`);
+  sr("_payload.playerColor='white';");
+  check(tmW.includes('🏆') && tmB.includes('💀') && tmW.includes('#+') && tmB.includes('#+'),
+    'F02 confirmed terminal mate uses _statsEvalLabel (#+) and flips player emoji');
+
+  // View toggle state.
+  sr("_payload={playerColor:'black'};_statsViewColor=null;");
+  const v0 = sr('_statsPlayerViewColor()');
+  const btnHtml = sr("_statsPlayerEvaluationHtml({},[{eval:100,mate:0}])");
+  sr("_statsToggleViewColor();");
+  const v1 = sr('_statsPlayerViewColor()');
+  sr("_statsToggleViewColor();");
+  const v2 = sr('_statsPlayerViewColor()');
+  check(v0 === 'black' && v1 === 'white' && v2 === 'black' && btnHtml.includes('aria-pressed') && btnHtml.includes('_statsToggleViewColor'),
+    'F03 _statsViewColor follows _payload.playerColor and toggles via _statsToggleViewColor button', { v0, v1, v2 });
+
+  // Selection exactness with rejected token hole.
+  const selPgn = '1. e4 zzz e5 *';
+  const pParsed = plain(sr(`(function(){const p=parsePGN(${JSON.stringify(selPgn)});return {n:p?p.moves.length:-1,toks:p?p.moves.map(m=>m.tokenIdx):[]};})()`));
+  check(pParsed.n === 2 && pParsed.toks[1] === 2, 'F04 setup: rejected SAN occupies tokenIdx slot 1', pParsed);
+  const evalsWithHole = [{ eval: 150, mate: 0 }, null, { eval: -250, mate: 0 }];
+  setupStats(selPgn, evalsWithHole, 'white');
+  sr('_selectedMoveIdx=0;_fenSelected=false;_variationMoves=null;render();');
+  const cardMove0 = contentEl.innerHTML;
+  sr('_selectedMoveIdx=1;render();');
+  const cardMove1 = contentEl.innerHTML;
+  check(cardMove0.includes('+1.50') && !cardMove0.includes('−2.50') && cardMove1.includes('−2.50') && !cardMove1.includes('+1.50'),
+    'F05 main selection card shows exact move tokenIdx eval (move0 +1.50 vs move2 −2.50), not last eval');
+  // A selected position whose eval slot is empty must show honest empty state.
+  const evalsOnlyFirst = [{ eval: 150, mate: 0 }, null, null];
+  setupStats(selPgn, evalsOnlyFirst, 'white');
+  sr('_selectedMoveIdx=1;_fenSelected=false;render();');
+  check(contentEl.innerHTML.includes('data-player-eval-empty="1"') && contentEl.innerHTML.includes('data-eval-source="main-none"') && !contentEl.innerHTML.includes('+1.50</span>'),
+    'F06 selected main move without its own eval shows honest empty state instead of borrowing latest score');
+
+  setupStats(selPgn, evalsWithHole, 'white');
+  sr('_fenSelected=true;render();');
+  check(contentEl.innerHTML.includes('data-eval-source="initial"') && contentEl.innerHTML.includes('data-player-eval-empty="1"'),
+    'F07 initial-position selection shows honest no-cached-eval state');
+
+  const varPgn = '1. e4 e5 (1... c5) 2. Nf3 *';
+  setupStats(varPgn, [{ eval: 100, mate: 0 }, { eval: 200, mate: 0 }, { eval: 150, mate: 0 }], 'white');
+  sr('_variations=[];renderPGNText(parsePGN(_payload.pgn),null,null);selectVariationMove(0,0);');
+  check(contentEl.innerHTML.includes('data-eval-source="variation-none"') && contentEl.innerHTML.includes('data-player-eval-empty="1"'),
+    'F08 variation selection never borrows mainline score — reports honest variation no-eval card');
+
+  // View toggle flips explicit main selection report.
+  setupStats(selPgn, evalsWithHole, 'white');
+  sr("_selectedMoveIdx=0;_statsViewColor='black';render();");
+  const selBlackCard = contentEl.innerHTML;
+  sr("_statsViewColor=null;render();");
+  check(selBlackCard.includes('😰') && !selBlackCard.includes('data-player-eval-empty="1"'),
+    'F09 explicit main selection card honours _statsViewColor override (Black player sees 😰 on +1.50)');
+
+  // Key moments player-report column + perspective hint.
+  sr(`(function(){const p=parsePGN('1. e4 e5 2. Nf3 *');const ev=[{eval:0,mate:0},{eval:250,mate:0},{eval:50,mate:0}];_payload.playerColor='black';_statsViewColor=null;globalThis.__km=renderStats(p,ev);})()`);
+  const km = sr('__km');
+  check(km.includes('<th>玩家评估</th>') && (km.includes('😰') || km.includes('😱')),
+    'F10 key moments table has 5th Player-POV report column');
+  // Classification thresholds aligned with main bundle + summary counts.
+  const cls = plain(sr("[classifyMove(220,true).cls,classifyMove(350,true).cls,classifyMove(60,true).cls,classifyMove(20,true).cls,classifyMove(160,true).cls,classifyMove(80,false).cls,classifyMove(20,false).cls,classifyMove(-90000,false).cls]"));
+  check(JSON.stringify(cls) === JSON.stringify(['great', 'brilliant', 'good', 'book', 'great', 'inaccuracy', 'book', 'brilliant']),
+    'F11 classifyMove thresholds aligned with main _classifyMove (220->great, 60->good, <50->book)', cls);
+  sr(`(function(){const p=parsePGN('1. e4 e5 2. Nf3 Nc6 3. Bc4 *');const ev=[{eval:0,mate:0},{eval:220,mate:0},{eval:0,mate:0},{eval:0,mate:0},{eval:0,mate:0},{eval:0,mate:0}];globalThis.__mq=renderStats(p,ev);})()`);
+  const mq = sr('__mq');
+  check(mq.includes('classification great') && !/\d\s*NaN/.test(mq) && !/:\s*NaN/.test(mq),
+    'F12 move quality summary includes great/book buckets without NaN counts');
+});
+
+// =====================================================================
+// G — stats B-2 invalid FEN, B-5 %emt, R-1 heatmap pending, R-2 dialog, F-2 time hint
+// =====================================================================
+group('G', () => {
+  sr(`_payload={pgn:'[FEN "not-a-valid-fen"]\\n\\n1. e4 e5 *',moveRecords:null,evals:null,playerColor:'white'};_parsedCacheKey=null;_parsedCacheResult=null;_fenSelected=false;_variationMoves=null;_selectedMoveIdx=-1;render();`);
+  const badFenHtml = contentEl.innerHTML;
+  check(badFenHtml.includes('data-invalid-fen-fallback="1"') && badFenHtml.includes('not-a-valid-fen') && sr("parsePGN(_payload.pgn)===null"),
+    'G01 invalid FEN header renders structured degraded fallback while parsePGN still returns null');
+  sr(`_payload={pgn:'[FEN "<img src=x onerror=1>"]\\n\\n1. e4 *',moveRecords:null,evals:null};_parsedCacheKey=null;_parsedCacheResult=null;render();`);
+  check(!contentEl.innerHTML.includes('<img src=x') && contentEl.innerHTML.includes('&lt;img'),
+    'G02 invalid FEN fallback HTML-escapes raw PGN/FEN text');
+
+  // B-5 %emt must not overwrite explicit direct time on the same move.
+  const b5 = plain(sr("extractMoveTimes('1. e4 {[%emt 0:00:09] 2.5s} e5 {[%emt 0:00:03]} *').usedTimes"));
+  check(b5[0] === 2.5 && b5[1] === 3, 'B-5 %emt fills only empty usedTimes slots (direct 2.5s preserved over %emt 9s)', b5);
+
+  // R-1 heatmap pending placeholder.
+  sr("(function(){globalThis.__oldHm=_computeHeatmapStatsAsync;_computeHeatmapStatsAsync=function(){return new Promise(function(){});};_heatmapCacheKey=null;_heatmapCacheResult=null;_heatmapFailedKey=null;_heatmapLatestRequest=null;_payload={pgn:'1. e4 e5 2. Nf3 Nc6 *',moveRecords:null,evals:null,playerColor:'white'};_parsedCacheKey=null;_parsedCacheResult=null;_fenSelected=false;_variationMoves=null;_selectedMoveIdx=-1;render();_computeHeatmapStatsAsync=globalThis.__oldHm;_heatmapLatestRequest=null;})()");
+  check(contentEl.innerHTML.includes('data-heatmap-pending="1"') && contentEl.innerHTML.includes('role="status"') && contentEl.innerHTML.includes('正在计算热力图'),
+    'R-1 pending heatmap renders section heading and visible computing placeholder');
+
+  // R-2 dialog closing targets triggering dialog, not first in DOM.
+  sr(`(function(){globalThis.__otherDlg={id:'other',parentNode:null};globalThis.__impDlg={id:'imp',dataDlg:'stats-import',parentNode:null,getAttribute(k){return k==='data-dlg'?'stats-import':null;}};globalThis.__closedList=[];globalThis.__oldClose=closeDialog;closeDialog=function(o){globalThis.__closedList.push(o&&o.id);};globalThis.__oldQSAll=document.querySelectorAll;document.querySelectorAll=function(sel){return sel.includes('.dov')?[globalThis.__otherDlg,globalThis.__impDlg]:[];};globalThis.__oldQSD=document.querySelector;document.querySelector=function(sel){if(sel.includes('data-dlg'))return globalThis.__impDlg;if(sel==='.dov[role="dialog"]')return globalThis.__otherDlg;return globalThis.__oldQSD(sel);};document.activeElement={closest:function(sel){return globalThis.__impDlg;}};globalThis.__oldPaste=_showStatsPasteDialog;_showStatsPasteDialog=function(){};globalThis.__oldBridgePick=AndroidBridge.statsSelectPGNFile;AndroidBridge.statsSelectPGNFile=function(){};})()`);
+  sr('_statsPastePGN();_statsSelectPGNFile();');
+  const closedList = plain(sr('__closedList'));
+  sr("closeDialog=globalThis.__oldClose;document.querySelectorAll=globalThis.__oldQSAll;document.querySelector=globalThis.__oldQSD;_showStatsPasteDialog=globalThis.__oldPaste;AndroidBridge.statsSelectPGNFile=globalThis.__oldBridgePick;delete document.activeElement;");
+  check(closedList.length === 2 && closedList[0] === 'imp' && closedList[1] === 'imp',
+    'R-2 paste and file import close the triggering import dialog (imp), never the first unrelated dialog', closedList);
+
+  // F-2 time mean coverage hint.
+  sr(`_payload={pgn:'1. e4 {1.2s} e5 *',moveRecords:null,evals:null,playerColor:'white'};_parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_fenSelected=false;render();`);
+  check(contentEl.innerHTML.includes('data-time-coverage="1/2"') && (contentEl.innerHTML.includes('已识别') || contentEl.innerHTML.includes('Time recorded')),
+    'F-2 time mean card shows visible recorded-moves coverage 1/2');
+});
+
+// =====================================================================
+// H — RAV anchors, navigation bounds, legacy fallback, parseFromMoveRecords
+// =====================================================================
+group('H', () => {
+  const ravCase = (pgn, vid, idx) => sr(`(function(){_payload={pgn:${JSON.stringify(pgn)},moveRecords:null,evals:null,playerColor:'white'};_parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_variations=[];const p=parsePGN(_payload.pgn);renderPGNText(p,null,null);selectVariationMove(${vid},${idx});const seq=(_variationMoves||[]).map(m=>m.notation);const meta=_variationMeta?{vc:_variationMeta.varClickedIdx,pvc:_variationMeta.playedVarCount}:null;return {seq:seq,meta:meta,v:(typeof _variations!=='undefined'&&_variations[${vid}])?_variations[${vid}]:null};})()`);
+  const c1 = plain(ravCase('1. e4 e5 (1... c5) 2. Nf3', 0, 0));
+  check(JSON.stringify(c1.seq) === JSON.stringify(['e4', 'c5']), 'H01 RAV 1. e4 e5 (1... c5): anchor is black alternative before e5 → [e4,c5]', c1.seq);
+  const c2 = plain(ravCase('1. e4 (1... c5) 2. Nf3', 0, 0));
+  check(JSON.stringify(c2.seq) === JSON.stringify(['e4', 'c5']), 'H02 RAV 1. e4 (1... c5): insert after e4 on black turn → [e4,c5]', c2.seq);
+  const c3 = plain(ravCase('1. e4 e5 (2. Bc4) 2. Nf3', 0, 0));
+  check(JSON.stringify(c3.seq) === JSON.stringify(['e4', 'e5', 'Bc4']), 'H03 RAV 1. e4 e5 (2. Bc4): insert after e5 on white turn → [e4,e5,Bc4]', c3.seq);
+  const c4 = plain(ravCase('10. Nf3 (10... d5) 11. Nc3', 0, 0));
+  check(JSON.stringify(c4.seq) === JSON.stringify(['Nf3', 'd5']) && c4.v.sideAtStart === 'black' && c4.v.startTurn === 'black',
+    'H04 RAV 10. Nf3 (10... d5): prefix preserved and startTurn/sideAtStart both black', c4);
+  const c5 = plain(ravCase('1. e4 e5 2. Nf3 (2. Bc4) Nc6', 0, 0));
+  check(JSON.stringify(c5.seq) === JSON.stringify(['e4', 'e5', 'Bc4']), 'H05 classic explicit white alternative (2. Bc4) replaces 2. Nf3 → [e4,e5,Bc4]', c5.seq);
+
+  const badTail = plain(ravCase('1. e4 e5 (1... c5 Qd8) 2. Nf3', 0, 1));
+  const navBad = plain(sr(`(function(){statsNavNext();const a=_variationMeta.varClickedIdx;statsNavLast();const b=_variationMeta.varClickedIdx;return {afterNext:a,afterLast:b};})()`));
+  check(JSON.stringify(badTail.seq) === JSON.stringify(['e4', 'c5']) && badTail.meta.vc === 0 && navBad.afterNext === 0 && navBad.afterLast === 0,
+    'B-4/H06 illegal variation tail clamps varClickedIdx to replayed moves and navNext/navLast respect bound', { seq: badTail.seq, meta: badTail.meta, navBad });
+
+  // Toggle off same variation click (clean two-click sequence).
+  sr('_variationMoves=null;_variationMeta=null;selectVariationMove(0,0);selectVariationMove(0,0);');
+  check(sr('_variationMoves===null&&_variationMeta===null') === true, 'H07 clicking same variation move twice toggles selection off');
+
+  // Legacy _variations entry fallback (round114 B9-06 compatibility).
+  sr("_payload={pgn:'1... e5 (1... d5) 2. e4 *',moveRecords:null,evals:null};_parsedCacheKey=null;_parsedCacheResult=null;_variations=[{mainIdxBefore:0,moves:['d5'],sideAtStart:'black'}];_variationMoves=null;_variationMeta=null;selectVariationMove(0,0);");
+  check(sr("_variationMoves&&_variationMoves.length===1&&_variationMoves[0].notation==='d5'") === true,
+    'H08 legacy _variations entries without anchor metadata keep legacy B9-06 replay');
+  sr("_variationMoves=null;_variationMeta=null;_selectedMoveIdx=-1;");
+
+  // parseFromMoveRecords rejected executeMove records.
+  const recRes = plain(sr(`(function(){const recs=[null,{from:'e7',to:'e5',piece:{type:'pawn',color:'black'},notation:'e5'},{from:'d4',to:'d5',piece:{type:'pawn',color:'white'},notation:'d5'},{from:'e2',to:'e4',piece:{type:'pawn',color:'white'},notation:'e4'}];const p=parseFromMoveRecords(recs,null,{},null,true);return {moves:p.moves.map(m=>m.notation),rej:Array.isArray(p.rejectedSan)?p.rejectedSan:null};})()`));
+  check(JSON.stringify(recRes.moves) === JSON.stringify(['e5', 'e4']) && Array.isArray(recRes.rej) && recRes.rej.length === 1 && recRes.rej[0].san === 'd5' && typeof recRes.rej[0].tokenIdx === 'number',
+    'F-1 parseFromMoveRecords collects failed executeMove SAN into rejectedSan without inflating moves[]', recRes);
+});
+
+// =====================================================================
+// I — HTML export CSP, view perspective, XSS and fail-loud replacement
+// =====================================================================
+group('I', () => {
+  sr("_payload={pgn:'1. e4 e5 *',moveRecords:null,evals:[{eval:100,mate:0},{eval:120,mate:0}],playerColor:'white'};_lang='zh';_statsViewColor='black';render();");
+  sr("(function(){globalThis.__expHtml=null;AndroidBridge.exportStatsHTML=function(h){globalThis.__expHtml=h;};globalThis.__oldQSE=document.querySelector;document.querySelector=function(sel){if(sel==='script')return {textContent:globalThis.__scriptOverride||" + JSON.stringify(statsScriptText) + "};if(sel==='style')return {textContent:'body{color:#fff}'};if(sel.indexOf('Content-Security-Policy')>=0)return {getAttribute:function(k){return k==='content'?\"default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data:; worker-src blob:; connect-src 'none'; base-uri 'self'; form-action 'none'; object-src 'none'\":null;}};return globalThis.__oldQSE(sel);};})()");
+  sr('_exportFullHTML();');
+  const fullHtml = sr('__expHtml');
+  check(typeof fullHtml === 'string' && fullHtml.includes('http-equiv="Content-Security-Policy"') && fullHtml.includes("script-src 'unsafe-inline' blob:") && fullHtml.includes("object-src 'none'"),
+    'I01 full interactive export includes strict source CSP meta');
+  const openIdx = fullHtml.indexOf('<script>');
+  const closeIdx = fullHtml.lastIndexOf('</script>');
+  check(openIdx >= 0 && closeIdx > openIdx, 'I02 full export contains one extractable inline script block');
+  let compiledOk = false, payloadColor = null, pwned = false, renderThrew = false, roundTripPgn = null;
+  if (openIdx >= 0 && closeIdx > openIdx) {
+    const body = fullHtml.slice(openIdx + 8, closeIdx);
+    try { new vm.Script(body); compiledOk = true; } catch (e) { compiledOk = false; }
+    const sb = H.makeSandbox();
+    sb.window.addEventListener = () => {};
+    sb.addEventListener = () => {};
+    const cEl = sb.document.createElement();
+    sb.document.getElementById = id => (id === 'content' ? cEl : null);
+    try { vm.runInContext(body, sb, { filename: 'exported-full.html' }); } catch (e) { renderThrew = true; }
+    try {
+      payloadColor = vm.runInContext('_payload && _payload.playerColor', sb);
+      vm.runInContext('render();', sb);
+    } catch (e) { renderThrew = true; }
+    pwned = !!sb.__pwn;
+  }
+  check(compiledOk && payloadColor === 'black' && !renderThrew,
+    'I03 exported script compiles, runs, renders, and carries current _statsViewColor into _payload.playerColor', { compiledOk, payloadColor, renderThrew });
+
+  // XSS </script> breakout defence.
+  const xssPgn = '1. e4 {</script><script>globalThis.__pwn=1</script>} e5 *';
+  sr(`_payload={pgn:${JSON.stringify(xssPgn)},playerColor:'white'};_statsViewColor=null;_exportFullHTML();`);
+  const xssHtml = sr('__expHtml');
+  const xo = xssHtml.indexOf('<script>'), xc = xssHtml.lastIndexOf('</script>');
+  let xssCompiled = false, xssPwn = false, xssPgnBack = null;
+  if (xo >= 0 && xc > xo) {
+    const sb2 = H.makeSandbox();
+    sb2.window.addEventListener = () => {}; sb2.addEventListener = () => {};
+    sb2.document.getElementById = () => ({ innerHTML: '' });
+    try { vm.runInContext(xssHtml.slice(xo + 8, xc), sb2); xssCompiled = true; } catch (e) { xssCompiled = false; }
+    xssPwn = !!sb2.__pwn;
+    try { xssPgnBack = vm.runInContext('_payload.pgn', sb2); } catch (e) {}
+  }
+  check(!xssHtml.includes('</script><script>globalThis.__pwn') && xssCompiled && !xssPwn && xssPgnBack === xssPgn,
+    'I04 </script> inside PGN is encoded as \\u003c and round-trips without XSS execution');
+
+  // Fail-loud single-line anchor replacement when declaration appears twice.
+  sr("globalThis.__errCount=0;globalThis.__oldConsoleErr=console.error;console.error=function(){globalThis.__errCount++;};globalThis.__scriptOverride=" + JSON.stringify(statsScriptText + '\nlet _payload=null;\n') + ";_exportFullHTML();globalThis.__scriptOverride=null;console.error=globalThis.__oldConsoleErr;");
+  const dupHtml = sr('__expHtml');
+  const dupErrCount = sr('__errCount');
+  let dupCompiled = false;
+  if (dupHtml) {
+    const a = dupHtml.indexOf('<script>'), b = dupHtml.lastIndexOf('</script>');
+    try { new vm.Script(dupHtml.slice(a + 8, b)); dupCompiled = true; } catch (e) { dupCompiled = false; }
+  }
+  check(dupErrCount >= 1 && dupCompiled,
+    'I05 duplicate let _payload declaration triggers fail-loud console.error and still yields compilable script', { dupErrCount, dupCompiled });
+
+  // Static export CSP (script-src 'none') and no script tags.
+  sr("(function(){globalThis.__fakeContent={cloneNode:function(){return {innerHTML:'<div class=\"stat-item\">ok</div>',querySelectorAll:function(){return {forEach:function(){}};}};}};globalThis.__oldGID4=document.getElementById;document.getElementById=function(id){return id==='content'?globalThis.__fakeContent:null;};_exportStaticHTML();document.getElementById=globalThis.__oldGID4;})()");
+  const staticHtml = sr('__expHtml');
+  check(staticHtml.includes('http-equiv="Content-Security-Policy"') && staticHtml.includes("script-src 'none'") && staticHtml.includes("object-src 'none'") && !staticHtml.includes('<script'),
+    'I06 static export carries tightened script-src none CSP meta and contains no scripts');
+  sr("document.querySelector=globalThis.__oldQSE;AndroidBridge.exportStatsHTML=function(){};");
+});
+
+console.log('round193-eval-player-report: passed=' + passed + ' failed=' + failed);
+if (failed) process.exitCode = 1;

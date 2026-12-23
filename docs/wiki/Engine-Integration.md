@@ -1,6 +1,6 @@
 # 引擎集成
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `7906f616`
 > **事实来源**：`src/main/java/com/Regalia/StockfishNative.java`、`src/main/assets/chess.src/ai-bridge.js`
 > **最后核对**：2026-12-05 · 核对方式：`grep -n "OPTION_PATTERN" src/main/java/com/Regalia/StockfishNative.java`
 

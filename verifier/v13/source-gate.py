@@ -33,8 +33,8 @@ import xml.etree.ElementTree as ET
 #   allowed_prefixes, so a modified _gate_common.py or source_archive.py used to
 #   be able to neuter the gate while source-gate.py itself stayed untouched.
 for _pin_rel, _pin_sha in {
-    "verifier/v11/_gate_common.py": "6024d31732a77ec90a905e96167b1276664c9e05fcd32b217f902183a682965d",
-    "verifier/v13/source_archive.py": "941d39552b0985a43c23151bb0685e01b0987d5b17e3c860ff056b69e2aa5fe9",
+    "verifier/v11/_gate_common.py": "11fd4a6ea63e75a47f418f9a123c71b0c78031b84bf2f5fe18003b669ed3f60c",
+    "verifier/v13/source_archive.py": "16058acc67e78f3113f106b41760f4d4707c3ffcb3a8c60454a19ce51384c44d",
 }.items():
     _pin_path = Path(__file__).resolve().parents[2] / _pin_rel
     if not _pin_path.is_file():
@@ -708,7 +708,7 @@ def main() -> None:
     computed_code = max(components.get("VERSION_BUILD", 0), components.get("VERSION_MAJOR", 0) * 10000 + components.get("VERSION_MINOR", 0) * 100 + components.get("VERSION_PATCH", 0))
     version_name = f"{components.get('VERSION_MAJOR')}.{components.get('VERSION_MINOR')}.{components.get('VERSION_PATCH')}"
     # v1.2.4 round-83: release pin follows the current version (10203/1.2.3 -> 10204/1.2.4).
-    check("version contract", computed_code == 10204 and version_name == "1.2.4")
+    check("version contract", computed_code == 10205 and version_name == "1.2.5")
     check("arm64-only ABI", build.count("abiFilters 'arm64-v8a'") == 1 and "armeabi-v7a" not in re.sub(r"//.*", "", build))
     check("permissions unchanged from fixed base",
           manifest_permissions(text("src/main/AndroidManifest.xml"))

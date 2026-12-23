@@ -1,6 +1,6 @@
 # 从源码构建
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `7906f616`
 > **事实来源**：`build.gradle`、`build-chess.py`、`version.properties`
 > **最后核对**：2026-12-05 · 核对方式：`grep -nE "compileSdk|minSdk|ndkVersion|abiFilters" build.gradle`
 
@@ -132,11 +132,11 @@ releaseKeyPassword=...
 ```
 VERSION_MAJOR=1
 VERSION_MINOR=2
-VERSION_PATCH=4
-VERSION_BUILD=124
+VERSION_PATCH=5
+VERSION_BUILD=125
 ```
 
-`build.gradle` 计算：`versionCode = max(VERSION_BUILD, MAJOR*10000 + MINOR*100 + PATCH)` = `max(124, 10204)` = **10204**，`versionName` = **1.2.4**。这样设计保证 versionCode **永不回退**（应用商店会拒绝非单调递增的 versionCode）。
+`build.gradle` 计算：`versionCode = max(VERSION_BUILD, MAJOR*10000 + MINOR*100 + PATCH)` = `max(125, 10205)` = **10205**，`versionName` = **1.2.5**。这样设计保证 versionCode **永不回退**（应用商店会拒绝非单调递增的 versionCode）。
 
 ## 相关页面
 
