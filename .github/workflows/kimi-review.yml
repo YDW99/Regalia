@@ -100,7 +100,7 @@ jobs:
             echo "::warning title=Kimi Code Review skipped::Repository secret MOONSHOT_API_KEY is not configured; see docs/kimi-code-reviewer-setup.md §1.1. This advisory check stays green but no review runs."
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: steps.preflight.outputs.configured == 'true'
         with:
           fetch-depth: 0
@@ -194,7 +194,7 @@ jobs:
         #   Advisory: a failure here must not turn the check red.
         if: steps.kimi.outcome == 'success'
         continue-on-error: true
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
         with:
           script: |
             const fs = require('fs');
@@ -266,7 +266,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Notify fork PR or fall back to the job summary
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b  # v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
         with:
           script: |
             const message = 'Kimi Code Review skipped: fork PRs do not receive repository secrets. ' +
