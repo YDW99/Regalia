@@ -1293,10 +1293,7 @@ jobs:
               echo "::notice::guardrail $f took ${dur}s"
               if [ "$rc" -ne 0 ]; then
                 echo "::error::guardrail $f FAILED (rc=$rc)"
-                if [ -z "$first" ]; then
-                  first="$f"
-                  cp "$log" /tmp/guardrail-last.log
-                fi
+                if [ -z "$first" ]; then first="$f"; cp "$log" /tmp/guardrail-last.log; fi
               fi
             done
             if [ -n "$first" ]; then
@@ -1404,11 +1401,11 @@ jobs:
           defer_guardrails=0
 
           # v1.2.4 round-115: the Java conditional-risk battery. V-06's bilingual
-          # negative fixtures live in round112-engine-error-test.py, which
-          # round112-run-all already runs; this runner adds the P2-22 / P2-13
-          # host-Java contracts with their fixed-baseline A/B controls. Same
-          # fail-closed contract: every script must exist, exit zero and emit a
-          # real PASS assertion. Host Java uses JDK 17.
+          #   negative fixtures live in round112-engine-error-test.py, which
+          #   round112-run-all already runs; this runner adds the P2-22 / P2-13
+          #   host-Java contracts with their fixed-baseline A/B controls. Same
+          #   fail-closed contract: every script must exist, exit zero and emit a
+          #   real PASS assertion. Host Java uses JDK 17.
           run_guard verifier/v13/round115-run-all.py python3
 
           # v1.2.4 round-116: performance contracts, the streaming eval-cache write
