@@ -222,9 +222,11 @@ name: Auto Unzip Folder to Root
 #            `passed=/total=`）写进注解，附「半升级」可操作提示；
 #        (c) 成功路径输出与 rc 完全不变；5 个护栏的调用顺序不变。
 #        落地纪律：先直推 verifier/v11、verifier/v13、.github/ 的 6 个文件，
-#        再触发本 workflow；upload.zip 内容无需改动。Node.js 20 deprecated
-#        (actions/checkout@v4 被强制跑在 Node 24) 是 warning，非失败原因，
-#        本轮不跨版本升级 action。
+#        再触发本 workflow；upload.zip 内容无需改动。（历史注记：当时
+#        actions/checkout@v4 被强制跑在 Node 24 仅属 warning；PR #97 已把
+#        action pin 统一升级到 checkout v7.0.1 / setup-java v6.3.0 /
+#        upload-artifact v7.0.2 / download-artifact v8.0.2 / github-script v9.0.0
+#        等新版本，此句不再代表当前状态。）
 on:
   push:
     paths:
