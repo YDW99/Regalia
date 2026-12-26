@@ -15,6 +15,13 @@ updates:
         patterns: ["*"]
         exclude-patterns:
           - "gradle-wrapper*"
+    ignore:
+      # gradle/wrapper/gradle-wrapper.properties 被 verifier/v11 与 verifier/v13
+      # 的 source-gate 逐字节钉在固定基线 f783179（gradle-8.11.1），gradlew 还受
+      # 100755 模式与 basename 保护；任何自动升级都会在 verifier_gate 失败
+      # （见已关闭的 PR #96）。如确需升级 wrapper，请走专门的依赖升级轮并同步
+      # 更新门禁契约，而不是靠 Dependabot 自动 PR。
+      - dependency-name: "gradle-wrapper"
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
