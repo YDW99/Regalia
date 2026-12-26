@@ -37,3 +37,10 @@ updates:
         patterns: ["*"]
     ignore:
       - dependency-name: "actions/first-interaction"
+      # actions/ai-inference v3 移除了 GitHub Models 支持，provider 仅支持
+      # copilot，且 Copilot CLI 不预装在 runner 上（需 npm install -g
+      # @github/copilot 并用 COPILOT_GITHUB_TOKEN 认证）。summary.yml 目前只传
+      # prompt 并依赖 permissions: models: read + 默认 github.token，升级后会在
+      # issues:opened 运行时失败（见已关闭的 PR #101）。如日后迁移，请先改写
+      # summary.yml 并新增相应 secret，再解除本 ignore。
+      - dependency-name: "actions/ai-inference"
