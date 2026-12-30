@@ -22,12 +22,11 @@ jobs:
 
       - name: Build ours-strategy merge commit (upload tree wins) and push
         id: build
-        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           {
-            set -x
+            set -euxo pipefail
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             TRIGGER_SHA="$(git rev-parse HEAD)"
@@ -48,7 +47,7 @@ jobs:
           } > /tmp/out 2>&1
 
       - name: Report failure details on PR
-        if: always() && steps.build.outcome == 'failure'
+        if: failure()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
