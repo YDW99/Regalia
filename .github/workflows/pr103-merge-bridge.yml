@@ -8,6 +8,7 @@ name: pr103-merge-bridge
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   resolve-pr103:
@@ -23,7 +24,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          report() {
+            python3 - "$1" <<'PY'
+          import json,os,urllib.request,sys
+          body='PR103 bridge failed:\n\n```\n'+sys.argv[1][-3000:]+'\n```'
+          data=json.dumps({'body':body}).encode()
+          req=urllib.request.Request('https://api.github.com/repos/YDW99/Regalia/issues/103/comments',data=data,headers={'Authorization':'Bearer '+os.environ['GITHUB_TOKEN'],'Accept':'application/vnd.github+json','Content-Type':'application/json'})
+          print(urllib.request.urlopen(req,timeout=30).status)
+          PY
+          }
+          trap 'report "unexpected failure at line $LINENO"' ERR
           test "${GITHUB_REF}" = "refs/heads/upload"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -40,5 +51,7 @@ jobs:
           NEW="$(git commit-tree "$TREE" -p "$TRIGGER_SHA" -p "$MAIN_SHA" -m 'chore: merge main into upload; upload snapshot supersedes main' -m 'Resolve PR #103 conflicts with upload (v1.2.5) content taking precedence over main (v1.2.4 snapshot + workflow syncs).' -m 'Tree is byte-identical to upload 0f6bc5b (git merge -s ours origin/main equivalent).')"
           if git cat-file -e "${NEW}:.github/workflows/pr103-merge-bridge.yml" 2>/dev/null; then echo 'bridge file still present in tree'; exit 1; fi
           test "$(git rev-parse "${NEW}^{tree}")" = "$TREE"
-          git push origin "$NEW:refs/heads/upload"
+          OUT="$(git push origin "$NEW:refs/heads/upload" 2>&1)"; RC=$?
+          echo "$OUT"
+          if [ "$RC" -ne 0 ]; then report "$OUT"; exit 1; fi
           echo "FINAL_SHA=$NEW"
