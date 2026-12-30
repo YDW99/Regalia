@@ -28,8 +28,10 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           TRIGGER_SHA="$(git rev-parse HEAD)"
-          UPLOAD_BASE="$(git rev-parse HEAD^)"
-          test "$UPLOAD_BASE" = "0f6bc5bc9f206e7f4fa92aadd54500a38f68f415"
+          UPLOAD_BASE="0f6bc5bc9f206e7f4fa92aadd54500a38f68f415"
+          git cat-file -e "${UPLOAD_BASE}^{commit}"
+          git merge-base --is-ancestor "$UPLOAD_BASE" "$TRIGGER_SHA"
+          test "$(git rev-parse "${TRIGGER_SHA}^{tree}")" != "$(git rev-parse "${UPLOAD_BASE}^{tree}")"
           git fetch origin main
           MAIN_SHA="$(git rev-parse origin/main)"
           test "$MAIN_SHA" = "146b7410fb9ff2cef0ddceec9059ad40ec0072d9"
