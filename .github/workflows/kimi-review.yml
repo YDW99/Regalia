@@ -155,11 +155,12 @@ jobs:
         #   (src/kimi/client.ts: config.timeout ?? 300_000), which aborted the
         #   47,996-prompt-token review on PR #84 at 300 s right as Moonshot
         #   finished ("Kimi review failed: This operation was aborted").
-        #   YDW99/kimi-code-reviewer@3228016 wraps chat/completions with
+        #   YDW99/kimi-code-reviewer@410fe32 wraps chat/completions with
         #   node:https (bypassing undici's 300 s headersTimeout that surfaced as
-        #   "Review failed: fetch failed" on PR #103), drops the upstream
-        #   signal, and keeps a 900 s timeout armed until the body is read.
-        uses: YDW99/kimi-code-reviewer@32280165683bbd201f181315a891dcf6bd6a70a8
+        #   "Review failed: fetch failed" on PR #103), raises the K3 completion
+        #   budget (max_completion_tokens=65536, reasoning_effort=low), and
+        #   keeps a 1500 s timeout armed until the body is read.
+        uses: YDW99/kimi-code-reviewer@410fe32fc91dbc872cd4ec0a9645a07683baf494
         # S5: an API outage, quota exhaustion or a false-positive finding must
         # degrade to a warning, never block a merge.
         continue-on-error: true
