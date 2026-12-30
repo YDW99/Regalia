@@ -25,6 +25,8 @@ jobs:
         run: |
           set -euo pipefail
           test "${GITHUB_REF}" = "refs/heads/upload"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           TRIGGER_SHA="$(git rev-parse HEAD)"
           UPLOAD_BASE="$(git rev-parse HEAD^)"
           test "$UPLOAD_BASE" = "0f6bc5bc9f206e7f4fa92aadd54500a38f68f415"
@@ -33,8 +35,8 @@ jobs:
           test "$MAIN_SHA" = "146b7410fb9ff2cef0ddceec9059ad40ec0072d9"
           TREE="$(git rev-parse "${UPLOAD_BASE}^{tree}")"
           test "$TREE" = "a4a7d1927669d86ee52a88a3d6a628e3b2808276"
-          NEW="$(git commit-tree "$TREE" -p "$TRIGGER_SHA" -p "$MAIN_SHA" -m 'chore: merge main into upload; upload snapshot supersedes main' -m 'Resolve PR #103 conflicts with upload (v1.2.5) content taking precedence over main (v1.2.4 snapshot + workflow syncs).' -m 'Constructed via git commit-tree with tree byte-identical to upload 0f6bc5b (git merge -s ours origin/main equivalent).')"
-          test "$NEW" = "$(git commit-tree "$TREE" -p "$TRIGGER_SHA" -p "$MAIN_SHA" -m 'x' 2>/dev/null | head -1 || true)" || true
+          NEW="$(git commit-tree "$TREE" -p "$TRIGGER_SHA" -p "$MAIN_SHA" -m 'chore: merge main into upload; upload snapshot supersedes main' -m 'Resolve PR #103 conflicts with upload (v1.2.5) content taking precedence over main (v1.2.4 snapshot + workflow syncs).' -m 'Tree is byte-identical to upload 0f6bc5b (git merge -s ours origin/main equivalent).')"
           if git cat-file -e "${NEW}:.github/workflows/pr103-merge-bridge.yml" 2>/dev/null; then echo 'bridge file still present in tree'; exit 1; fi
+          test "$(git rev-parse "${NEW}^{tree}")" = "$TREE"
           git push origin "$NEW:refs/heads/upload"
           echo "FINAL_SHA=$NEW"
