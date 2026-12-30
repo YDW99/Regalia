@@ -46,19 +46,33 @@ jobs:
             echo "FINAL_SHA=$NEW"
           } > /tmp/out 2>&1
 
-      - name: Report failure details on PR
+      - name: Report failure details to debug branch and PR
         if: failure()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 - <<'PY'
-          import json,os,urllib.request
+          import base64,json,os,urllib.request,urllib.error
           out=open('/tmp/out',encoding='utf-8',errors='replace').read() if os.path.exists('/tmp/out') else 'no /tmp/out'
-          body='PR103 bridge failed:\n\n```\n'+out[-3500:]+'\n```'
-          data=json.dumps({'body':body}).encode()
-          req=urllib.request.Request('https://api.github.com/repos/YDW99/Regalia/issues/103/comments',data=data,headers={'Authorization':'Bearer '+os.environ['GITHUB_TOKEN'],'Accept':'application/vnd.github+json','Content-Type':'application/json'})
+          token=os.environ['GITHUB_TOKEN']
+          api='https://api.github.com/repos/YDW99/Regalia'
+          headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Content-Type':'application/json'}
           try:
-              print(urllib.request.urlopen(req,timeout=30).status)
+              req=urllib.request.Request(api+'/git/refs',data=json.dumps({'ref':'refs/heads/pr103-bridge-debug','sha':os.environ['GITHUB_SHA']}).encode(),headers=headers,method='POST')
+              urllib.request.urlopen(req,timeout=30)
           except Exception as e:
-              print('comment failed',repr(e))
+              print('create ref:',repr(e))
+          try:
+              content=base64.b64encode(out[-6000:].encode()).decode()
+              path='debug-'+os.environ['GITHUB_RUN_ID']+'.txt'
+              req=urllib.request.Request(api+'/contents/'+path,data=json.dumps({'message':'debug bridge','content':content,'branch':'pr103-bridge-debug'}).encode(),headers=headers,method='PUT')
+              print('put file:',urllib.request.urlopen(req,timeout=30).status, path)
+          except Exception as e:
+              print('put file failed:',repr(e))
+          try:
+              body='PR103 bridge failed:\n\n```\n'+out[-3000:]+'\n```'
+              req=urllib.request.Request(api+'/issues/103/comments',data=json.dumps({'body':body}).encode(),headers=headers,method='POST')
+              print('comment:',urllib.request.urlopen(req,timeout=30).status)
+          except Exception as e:
+              print('comment failed:',repr(e))
           PY
