@@ -1,0 +1,40 @@
+name: pr103-merge-bridge
+
+'on':
+  push:
+    branches: [upload]
+    paths:
+      - '.github/workflows/pr103-merge-bridge.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  resolve-pr103:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout triggering upload commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0
+
+      - name: Build ours-strategy merge commit (upload tree wins) and push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/upload"
+          TRIGGER_SHA="$(git rev-parse HEAD)"
+          UPLOAD_BASE="$(git rev-parse HEAD^)"
+          test "$UPLOAD_BASE" = "0f6bc5bc9f206e7f4fa92aadd54500a38f68f415"
+          git fetch origin main
+          MAIN_SHA="$(git rev-parse origin/main)"
+          test "$MAIN_SHA" = "146b7410fb9ff2cef0ddceec9059ad40ec0072d9"
+          TREE="$(git rev-parse "${UPLOAD_BASE}^{tree}")"
+          test "$TREE" = "a4a7d1927669d86ee52a88a3d6a628e3b2808276"
+          NEW="$(git commit-tree "$TREE" -p "$TRIGGER_SHA" -p "$MAIN_SHA" -m 'chore: merge main into upload; upload snapshot supersedes main' -m 'Resolve PR #103 conflicts with upload (v1.2.5) content taking precedence over main (v1.2.4 snapshot + workflow syncs).' -m 'Constructed via git commit-tree with tree byte-identical to upload 0f6bc5b (git merge -s ours origin/main equivalent).')"
+          test "$NEW" = "$(git commit-tree "$TREE" -p "$TRIGGER_SHA" -p "$MAIN_SHA" -m 'x' 2>/dev/null | head -1 || true)" || true
+          if git cat-file -e "${NEW}:.github/workflows/pr103-merge-bridge.yml" 2>/dev/null; then echo 'bridge file still present in tree'; exit 1; fi
+          git push origin "$NEW:refs/heads/upload"
+          echo "FINAL_SHA=$NEW"
