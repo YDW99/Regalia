@@ -21,37 +21,45 @@ jobs:
           fetch-depth: 0
 
       - name: Build ours-strategy merge commit (upload tree wins) and push
+        id: build
+        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -uo pipefail
-          report() {
-            python3 - "$1" <<'PY'
-          import json,os,urllib.request,sys
-          body='PR103 bridge failed:\n\n```\n'+sys.argv[1][-3000:]+'\n```'
+          {
+            set -x
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            TRIGGER_SHA="$(git rev-parse HEAD)"
+            UPLOAD_BASE="0f6bc5bc9f206e7f4fa92aadd54500a38f68f415"
+            git cat-file -e "${UPLOAD_BASE}^{commit}"
+            git merge-base --is-ancestor "$UPLOAD_BASE" "$TRIGGER_SHA"
+            test "$(git rev-parse "${TRIGGER_SHA}^{tree}")" != "$(git rev-parse "${UPLOAD_BASE}^{tree}")"
+            git fetch origin main
+            MAIN_SHA="$(git rev-parse origin/main)"
+            test "$MAIN_SHA" = "146b7410fb9ff2cef0ddceec9059ad40ec0072d9"
+            TREE="$(git rev-parse "${UPLOAD_BASE}^{tree}")"
+            test "$TREE" = "a4a7d1927669d86ee52a88a3d6a628e3b2808276"
+            NEW="$(git commit-tree "$TREE" -p "$TRIGGER_SHA" -p "$MAIN_SHA" -m 'chore: merge main into upload; upload snapshot supersedes main' -m 'Resolve PR #103 conflicts with upload (v1.2.5) content taking precedence over main (v1.2.4 snapshot + workflow syncs).' -m 'Tree is byte-identical to upload 0f6bc5b (git merge -s ours origin/main equivalent).')"
+            if git cat-file -e "${NEW}:.github/workflows/pr103-merge-bridge.yml" 2>/dev/null; then echo 'bridge file still present in tree'; exit 1; fi
+            test "$(git rev-parse "${NEW}^{tree}")" = "$TREE"
+            git push origin "$NEW:refs/heads/upload"
+            echo "FINAL_SHA=$NEW"
+          } > /tmp/out 2>&1
+
+      - name: Report failure details on PR
+        if: always() && steps.build.outcome == 'failure'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json,os,urllib.request
+          out=open('/tmp/out',encoding='utf-8',errors='replace').read() if os.path.exists('/tmp/out') else 'no /tmp/out'
+          body='PR103 bridge failed:\n\n```\n'+out[-3500:]+'\n```'
           data=json.dumps({'body':body}).encode()
           req=urllib.request.Request('https://api.github.com/repos/YDW99/Regalia/issues/103/comments',data=data,headers={'Authorization':'Bearer '+os.environ['GITHUB_TOKEN'],'Accept':'application/vnd.github+json','Content-Type':'application/json'})
-          print(urllib.request.urlopen(req,timeout=30).status)
+          try:
+              print(urllib.request.urlopen(req,timeout=30).status)
+          except Exception as e:
+              print('comment failed',repr(e))
           PY
-          }
-          trap 'report "unexpected failure at line $LINENO"' ERR
-          test "${GITHUB_REF}" = "refs/heads/upload"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          TRIGGER_SHA="$(git rev-parse HEAD)"
-          UPLOAD_BASE="0f6bc5bc9f206e7f4fa92aadd54500a38f68f415"
-          git cat-file -e "${UPLOAD_BASE}^{commit}"
-          git merge-base --is-ancestor "$UPLOAD_BASE" "$TRIGGER_SHA"
-          test "$(git rev-parse "${TRIGGER_SHA}^{tree}")" != "$(git rev-parse "${UPLOAD_BASE}^{tree}")"
-          git fetch origin main
-          MAIN_SHA="$(git rev-parse origin/main)"
-          test "$MAIN_SHA" = "146b7410fb9ff2cef0ddceec9059ad40ec0072d9"
-          TREE="$(git rev-parse "${UPLOAD_BASE}^{tree}")"
-          test "$TREE" = "a4a7d1927669d86ee52a88a3d6a628e3b2808276"
-          NEW="$(git commit-tree "$TREE" -p "$TRIGGER_SHA" -p "$MAIN_SHA" -m 'chore: merge main into upload; upload snapshot supersedes main' -m 'Resolve PR #103 conflicts with upload (v1.2.5) content taking precedence over main (v1.2.4 snapshot + workflow syncs).' -m 'Tree is byte-identical to upload 0f6bc5b (git merge -s ours origin/main equivalent).')"
-          if git cat-file -e "${NEW}:.github/workflows/pr103-merge-bridge.yml" 2>/dev/null; then echo 'bridge file still present in tree'; exit 1; fi
-          test "$(git rev-parse "${NEW}^{tree}")" = "$TREE"
-          OUT="$(git push origin "$NEW:refs/heads/upload" 2>&1)"; RC=$?
-          echo "$OUT"
-          if [ "$RC" -ne 0 ]; then report "$OUT"; exit 1; fi
-          echo "FINAL_SHA=$NEW"
