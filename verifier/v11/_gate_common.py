@@ -537,14 +537,14 @@ def text(rel: str) -> str:
 def v124_bump_normalize(effective: str) -> str:
     """v1.2.4 round-83: the ONLY sanctioned effective-form difference against
     the fixed base is the release version bump itself — the two fallback
-    literals (VERSION_PATCH ?: "4", VERSION_BUILD ?: "124") and the fallback
+    literals (VERSION_PATCH ?: "5", VERSION_BUILD ?: "125") and the fallback
     warning string. Mapping exactly these three edits back to their base
     forms keeps every dependency, task and other configuration line guarded;
     any other effective change still fails the comparison."""
     return (effective
-            .replace('?: "4").toInteger()', '?: "3").toInteger()')
-            .replace('?: "124").toInteger()', '?: "123").toInteger()')
-            .replace('USING FALLBACK VERSION 1.2.4', 'USING FALLBACK VERSION 1.2.3'))
+            .replace('?: "5").toInteger()', '?: "3").toInteger()')
+            .replace('?: "125").toInteger()', '?: "123").toInteger()')
+            .replace('USING FALLBACK VERSION 1.2.5', 'USING FALLBACK VERSION 1.2.3'))
 
 
 # ---------------------------------------------------------------------------
