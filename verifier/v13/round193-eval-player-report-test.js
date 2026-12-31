@@ -582,21 +582,25 @@ group('R195', () => {
     onEngineProgress(12,500,900,0,0,0,0,0,19);
     _sfDepth=33;_sfSeldepth=44;
     const manualCur=_reviewEvalBarExtraOpts();
+    reviewStep=5;onEngineProgress(20,700,1200,0,0,0,0,0,22);
+    const manualOtherView=_reviewEvalBarExtraOpts();
+    reviewStep=2;const manualBack=_reviewEvalBarExtraOpts();
     reviewStep=3;_reviewEvalRequestedStep=3;_evalRequestGen=8;
     onEngineProgress(21,700,1200,0,0,0,0,0,24);
     const manualStale=_reviewEvalBarExtraOpts();
     const snap={step:_reviewLiveDepth.step,gen:_reviewLiveDepth.gen,depth:_reviewLiveDepth.depth};
     _reviewEvalRequestedStep=1;const manualOther=_reviewEvalBarExtraOpts();
     reviewStep=2;_evalLoading=false;_reviewEvalRequestedStep=-1;_reviewAnalyzeStep=-1;_reviewLiveDepth={batch:false,gen:-1,step:-1,depth:0,seldepth:0};_sfDepth=0;_sfSeldepth=0;_evalRequestGen=0;_evalLastDispatchedGen=0;
-    return {batchCur:batchCur,batchAfterNav:batchAfterNav,batchOther:batchOther,manualCur:manualCur,manualStale:manualStale,snap:snap,manualOther:manualOther};})()`));
+    return {batchCur:batchCur,batchAfterNav:batchAfterNav,batchOther:batchOther,manualCur:manualCur,manualOtherView:manualOtherView,manualBack:manualBack,manualStale:manualStale,snap:snap,manualOther:manualOther};})()`));
   check(r195_2.batchCur.depth === 18 && r195_2.batchCur.seldepth === 25 &&
     r195_2.batchAfterNav.depth === 18 && r195_2.batchAfterNav.seldepth === 25 &&
     r195_2.batchOther.depth === 0 && r195_2.batchOther.seldepth === 0 &&
     r195_2.manualCur.depth === 12 && r195_2.manualCur.seldepth === 19 &&
+    r195_2.manualOtherView.depth === 0 && r195_2.manualBack.depth === 20 && r195_2.manualBack.seldepth === 22 &&
     r195_2.manualStale.depth === 0 && r195_2.manualStale.seldepth === 0 &&
-    r195_2.snap.step === 2 && r195_2.snap.gen === 7 && r195_2.snap.depth === 12 &&
+    r195_2.snap.step === 2 && r195_2.snap.gen === 7 && r195_2.snap.depth === 20 &&
     r195_2.manualOther.depth === 0,
-    'R195-02 batch/manual live snapshot survives navigation cache writes; debounce-era progress from the old search is not mislabeled', r195_2);
+    'R195-02 batch/manual live snapshot survives navigation and records off-view progress; debounce-era progress from the old search is not mislabeled', r195_2);
 
   // R195-03: the FEN-specific fallback warning follows parsePGN's own header
   // rules (quoted or unquoted, CR newlines, tags sharing a line) and never

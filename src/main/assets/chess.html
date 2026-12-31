@@ -12731,7 +12731,10 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
       &&typeof reviewMode!=='undefined'&&reviewMode
       &&typeof reviewStep!=='undefined'&&typeof _reviewEvalRequestedStep!=='undefined'
       &&_reviewEvalRequestedStep===reviewStep);
-    _recordReviewLiveDepth(_batchLive,_manualLive);
+    // R195-02d: record the live snapshot whenever a manual search is in flight,
+    // even if the user is currently viewing another step; the UI refresh below
+    // stays gated on the viewed step.
+    _recordReviewLiveDepth(_batchLive,!_batchLive&&_evalLoading);
     if(_batchLive||_manualLive){try{_updateReviewEvalUI();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
   }
   if(isAIThinking||isHintLoading)_updateAIThinkDisplay();
@@ -15660,12 +15663,12 @@ function _reviewFillCachedOpts(o,ce){
   const wdl=_reviewCachedWdl(ce);
   if(wdl){o.wdl=wdl;delete o.omitWdl;}
 }
-function _recordReviewLiveDepth(batchLive,manualLive){
+function _recordReviewLiveDepth(batchLive,manualInFlight){
   if(batchLive){
     _reviewLiveDepth={batch:true,gen:_evalRequestBatchGen,step:_reviewAnalyzeStep,depth:_sfDepth,seldepth:_sfSeldepth};
     return;
   }
-  if(!manualLive)return;
+  if(!manualInFlight||!reviewMode)return;
   // R195-02c: ignore progress from an older search while a new manual request
   // is still waiting in the 300ms debounce (request gen != dispatched gen).
   if(_evalRequestGen!==_evalLastDispatchedGen)return;
