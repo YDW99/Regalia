@@ -600,6 +600,7 @@ group('R195', () => {
   const r195_3cr = r195_3html('[FEN "not a fen"]\r*');
   const r195_3sameline = r195_3html('[Event "x"] [FEN "not a fen"]\n*');
   const r195_3crlines = r195_3html('[Event "x"]\r[FEN "not a fen"]\r*');
+  const r195_3multiline = r195_3html('[Event "Club\nFinal"] [FEN "invalid"] *');
   check(r195_3empty.indexOf('PGN 解析失败') >= 0 && r195_3empty.indexOf('data-invalid-fen-warn') < 0 &&
     r195_3fen.indexOf('data-invalid-fen-warn') >= 0 &&
     r195_3unquoted.indexOf('data-invalid-fen-warn') >= 0 &&
@@ -607,8 +608,9 @@ group('R195', () => {
     r195_3sameline.indexOf('data-invalid-fen-warn') >= 0 &&
     r195_3crlines.indexOf('data-invalid-fen-warn') >= 0 &&
     r195_3sameline.indexOf('<th>FEN</th>') >= 0 &&
-    r195_3crlines.indexOf('<th>FEN</th>') >= 0,
-    'R195-03 invalid-FEN warning is FEN-header specific and follows parsePGN header rules (incl. same-line tags and CR metadata)',
+    r195_3crlines.indexOf('<th>FEN</th>') >= 0 &&
+    r195_3multiline.indexOf('<th>Event</th>') >= 0 && r195_3multiline.indexOf('Club\nFinal') >= 0,
+    'R195-03 invalid-FEN warning is FEN-header specific and follows parsePGN header rules (incl. same-line tags, CR and multi-line quoted values)',
     { empty: r195_3empty, fen: r195_3fen, unquoted: r195_3unquoted, cr: r195_3cr, sameline: r195_3sameline, crlines: r195_3crlines });
 
   // R195-04: the perspective toggle keeps keyboard focus across the re-render

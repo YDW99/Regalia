@@ -6700,43 +6700,45 @@ function _statsIsHeaderNameChar(c){
   const code=c.charCodeAt(0);
   return _statsIsHeaderNameStart(c)||(code>=48&&code<=57)||c==='_';
 }
-function _statsSkipHeaderWs(line,i){
-  while(i<line.length&&_statsIsHeaderWs(line.charAt(i)))i++;
+function _statsSkipTagWs(text,i){
+  while(i<text.length){
+    const c=text.charAt(i);
+    if(c!==' '&&c!=='\t'&&c!=='\n'&&c!=='\r')break;
+    i++;
+  }
   return i;
 }
-function _statsParseHeaderAt(line,i,hdrs){
-  i=_statsSkipHeaderWs(line,i);
-  if(line.charAt(i)!=='[')return -1;
-  i=_statsSkipHeaderWs(line,i+1);
-  if(!_statsIsHeaderNameStart(line.charAt(i)))return -1;
+function _statsParseHeaderAt(text,i,hdrs){
+  i=_statsSkipTagWs(text,i);
+  if(text.charAt(i)!=='[')return -1;
+  i=_statsSkipTagWs(text,i+1);
+  if(!_statsIsHeaderNameStart(text.charAt(i)))return -1;
   const keyStart=i;
   i++;
-  while(i<line.length&&_statsIsHeaderNameChar(line.charAt(i)))i++;
-  const key=line.slice(keyStart,i);
-  i=_statsSkipHeaderWs(line,i);
-  if(line.charAt(i)!=='"')return -1;
+  while(i<text.length&&_statsIsHeaderNameChar(text.charAt(i)))i++;
+  const key=text.slice(keyStart,i);
+  i=_statsSkipTagWs(text,i);
+  if(text.charAt(i)!=='"')return -1;
   const valueStart=i+1;
   i=valueStart;
-  while(i<line.length&&line.charAt(i)!=='"')i++;
-  if(i>=line.length)return -1;
-  const value=line.slice(valueStart,i);
-  i=_statsSkipHeaderWs(line,i+1);
-  if(line.charAt(i)!==']')return -1;
+  while(i<text.length&&text.charAt(i)!=='"')i++;
+  if(i>=text.length)return -1;
+  const value=text.slice(valueStart,i);
+  i=_statsSkipTagWs(text,i+1);
+  if(text.charAt(i)!==']')return -1;
   if(hdrs[key]===undefined)hdrs[key]=value;
   return i+1;
 }
 function _statsPgnHeaderMap(rawPgn){
   const hdrs={};
-  // Normalise CR/CRLF and parse multiple tags that share a line.
-  const lines=rawPgn.replace(/\r/g,'\n').split('\n');
-  for(let li=0;li<lines.length;li++){
-    const line=lines[li];
-    let pos=0;
-    for(;;){
-      const next=_statsParseHeaderAt(line,pos,hdrs);
-      if(next<0)break;
-      pos=next;
-    }
+  // R195-03c: scan the whole text (values may span lines) after CR/CRLF
+  // normalisation; consecutive tags are accepted with any whitespace between.
+  const text=rawPgn.replace(/\r/g,'\n');
+  let pos=0;
+  for(;;){
+    const next=_statsParseHeaderAt(text,pos,hdrs);
+    if(next<0)break;
+    pos=next;
   }
   return hdrs;
 }
