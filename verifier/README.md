@@ -1,5 +1,5 @@
-> **当前 bundle 摘要（最近一次实际重建：round-192，2026-12-22）**：`chess.html` SHA-256 `f022ddb1802b0376039832849e895dd0a1de07f9a821a9278acc53eaaa57b9c4`
-> / 2116312 B / 34545 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
+> **当前 bundle 摘要（最近一次实际重建：round-195，2026-12-31）**：`chess.html` SHA-256 `42666eddff87627cb9144e80071d1966d4f407cf9ae27999ab131d4fec1d9c38`
+> / 2123092 B / 34712 LF。下方变更台账按**时间正序追加**（最旧在上、最新在下），
 > 本行与 8 处许可/目录台账头（`LICENSES/README.md` 与 7 份 `README.license`）共用同一当前摘要 —— 不要把台账里任何旧轮次的 SHA 当成当前 pin。
 
 # Regalia round-52+ Verifier

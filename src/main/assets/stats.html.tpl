@@ -1243,7 +1243,9 @@ function _statsStripTagsOutsideComments(text){
   }
   return out;
 }
+let _statsLastParseHadFen=false;
 function parsePGN(pgnText){
+  _statsLastParseHadFen=false;
   if(!pgnText)return null;
   // Normalize
   let text=pgnText.replace(/\r\n/g,'\n').replace(/\r/g,'\n');
@@ -1510,6 +1512,7 @@ function parsePGN(pgnText){
     // v1.2.4 round-136: tokenIdx is the record index, so only a LEADING NULL PLACEHOLDER must not
     //   count as a ply — a FEN that starts with Black adds no placeholder.
     if(result){result.isBlackToMoveStart=isBlackToMoveStart;result.multiGame=_multiGame;result.tokenIdxBase=_leadingPlaceholder?1:0;if(!Array.isArray(result.rejectedSan))result.rejectedSan=[];} // round-48 (BUG-14): surface multi-game truncation
+    if(!result)_statsLastParseHadFen=!!startFEN;
     return result;
   }
 
@@ -1580,7 +1583,7 @@ function parsePGN(pgnText){
   const tokens=moveText.match(/\S+/g)||[];
   const moves=[];
   let state=startFEN?fenToState(startFEN):initState();
-  if(!state)return null;
+  if(!state){_statsLastParseHadFen=!!startFEN;return null;}
   // v1.2.4 round-108 (B-06): 黑先且无 [FEN] 头时，初始局面必须由黑方行棋。
   //   否则黑方第一着会被 applySANMove 拒绝（掉招），而 moverIsWhite() 的
   //   奇偶反转又把剩余着法全部归错颜色（走法数少 1 + 黑白整体颠倒）。
@@ -6399,19 +6402,19 @@ function _renderInvalidFenFallback(showFenWarn){
 // Main render
 function render(){
   const _a11yFocusKey=_statsA11yMoveKey(document.activeElement);
-  if(_a11yFocusKey)_a11yMoveKey=_a11yFocusKey;
+  // R195-04b: the perspective toggle is a separate focus target; writing it
+  // into the move-list roving cursor would clear every move's tabindex.
+  if(_a11yFocusKey&&_a11yFocusKey!=='viewcolor')_a11yMoveKey=_a11yFocusKey;
   if(!_payload){
     document.getElementById('content').innerHTML='<main id="main" tabindex="-1"><div class="loading">'+T('no_data')+'</div></main>';
     return;
   }
   const parsed=_getParsed(); // v1.2.3 round-48 (PERF-2): cached parse (keyed by _payload.pgn)
   if(!parsed){
-    // R195-03: the FEN-specific warning is only valid when the raw PGN really
-    // carries a [FEN "..."] header; any other parse failure shows only the
-    // generic pgn_parse_error heading.
-    const _rawPgn=(_payload&&typeof _payload.pgn==='string')?_payload.pgn:'';
-    const _hasFenHeader=Object.prototype.hasOwnProperty.call(_statsPgnHeaderMap(_rawPgn),'FEN');
-    document.getElementById('content').innerHTML=_renderInvalidFenFallback(_hasFenHeader);
+    // R195-03: parsePGN records whether the failure came from a [FEN] header
+    // (including unquoted values, CR line endings and tags sharing a line);
+    // any other parse failure shows only the generic pgn_parse_error heading.
+    document.getElementById('content').innerHTML=_renderInvalidFenFallback(_statsLastParseHadFen);
     return;
   }
   // v1.0.3: Reset the _variations array before each render — it gets repopulated
@@ -6617,7 +6620,11 @@ function selectVariationMove(varId,varClickedIdx){
     // displayed ply of a variation move must come from the original SAN
     // ordinal anchorTokenIdx (relative to the leading-placeholder base), so
     // skipped/rejected mainline SAN tokens do not shift its move number.
-    const _anchorPly=Math.max(0,(typeof v.anchorTokenIdx==='number'&&v.anchorTokenIdx>=0)?v.anchorTokenIdx:0);
+    const _anchorToken=(typeof v.anchorTokenIdx==='number'&&v.anchorTokenIdx>=0)?v.anchorTokenIdx:-1;
+    const _anchorPly=Math.max(0,_anchorToken);
+    // R195-01b: a continuation variation (not replacing the anchor move) starts
+    // at the next ply after the anchor; a replacement starts at the anchor.
+    const _varDisplayBase=_anchorPly+((!_replaceLeft&&_anchorToken>=0)?1:0);
     let startState;
     if(_replaceLeft&&leftMove.preState)startState=_cloneStatsState(leftMove.preState);
     else if(prefixLen>0&&parsed.moves[prefixLen-1])startState=_cloneStatsState(parsed.moves[prefixLen-1].state);
@@ -6632,7 +6639,7 @@ function selectVariationMove(varId,varClickedIdx){
       played.push({
         notation:r.notation,from:r.from,to:r.to,piece:r.piece,captured:r.captured,
         state:{...r.postState},preState:{...curState},tokenIdx:-1,
-        displayPly:_anchorPly+i,isVariation:true
+        displayPly:_varDisplayBase+i,isVariation:true
       });
       curState=r.postState;
     }

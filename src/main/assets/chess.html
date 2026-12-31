@@ -9154,6 +9154,10 @@ let _lastEngineCallbackTime=0; // Monotonic timestamp (performance.now()) of las
 //   - _reviewAnalyzeReturnStep: step to return to after the batch completes
 //     (captured at batch start; user nav during batch doesn't change it).
 let _reviewAnalyzeStep=-1;
+// R195-02b: live-search progress snapshot. Navigation through cached steps
+// overwrites _sfDepth/_sfSeldepth, so the review bar's live fallback must read
+// a snapshot owned by the search that produced it (kind + step + batch gen).
+let _reviewLiveDepth={batch:false,gen:-1,step:-1,depth:0,seldepth:0};
 
 // v1.2.4 round-101 (A方案, 「已分析数」不一致): 「本局已分析数」的单一真源。
 //
@@ -12727,6 +12731,7 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
       &&typeof reviewMode!=='undefined'&&reviewMode
       &&typeof reviewStep!=='undefined'&&typeof _reviewEvalRequestedStep!=='undefined'
       &&_reviewEvalRequestedStep===reviewStep);
+    _recordReviewLiveDepth(_batchLive,_manualLive);
     if(_batchLive||_manualLive){try{_updateReviewEvalUI();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
   }
   if(isAIThinking||isHintLoading)_updateAIThinkDisplay();
@@ -15320,6 +15325,7 @@ function requestEngineEval(){
     const fen=_sanitizeFenForEngine(generateFEN(_rs));
     _evalForBlackTurn=_rs.currentTurn==='black';
     _reviewEvalRequestedStep=reviewStep;
+    _reviewLiveDepth={batch:false,gen:-1,step:reviewStep,depth:0,seldepth:0};
     if(typeof AndroidBridge!=='undefined'&&typeof AndroidBridge.isEngineReady==='function'&&AndroidBridge.isEngineReady()){
       // User-nav path: 300ms debounce (rapid navigation only evaluates the final position)
       if(_reviewEvalDebounceTimer)clearTimeout(_reviewEvalDebounceTimer);
@@ -15501,6 +15507,7 @@ function _requestBatchEval(step){
   _reviewAnalyzeStep=step;
   _reviewAnalyzeGen++; // increment generation
   _evalRequestBatchGen=_reviewAnalyzeGen; // captured by onEngineEval
+  _reviewLiveDepth={batch:true,gen:_evalRequestBatchGen,step:step,depth:0,seldepth:0};
   _evalRequestReviewMode=true; // we're in review mode
   _evalForBlackTurn=_rs.currentTurn==='black';
   _reviewEvalRequestedStep=step; // also set this so onEngineEval's stale-check doesn't discard before the batch check runs
@@ -15651,6 +15658,17 @@ function _reviewFillCachedOpts(o,ce){
   const wdl=_reviewCachedWdl(ce);
   if(wdl){o.wdl=wdl;delete o.omitWdl;}
 }
+function _recordReviewLiveDepth(batchLive,manualLive){
+  if(!batchLive&&!manualLive)return;
+  _reviewLiveDepth={batch:batchLive,gen:batchLive?_evalRequestBatchGen:-1,
+    step:batchLive?_reviewAnalyzeStep:_reviewEvalRequestedStep,depth:_sfDepth,seldepth:_sfSeldepth};
+}
+function _reviewLiveDepthForViewed(batchLive){
+  const live=_reviewLiveDepth;
+  if(live.batch!==batchLive||live.step!==reviewStep)return {depth:0,seldepth:0};
+  if(batchLive&&live.gen!==_evalRequestBatchGen)return {depth:0,seldepth:0};
+  return live;
+}
 function _reviewEvalBarExtraOpts(){
   const batchLive=_reviewBatchLive();
   const liveStep=_reviewLiveStepActive(batchLive);
@@ -15658,10 +15676,11 @@ function _reviewEvalBarExtraOpts(){
   const ce=_reviewCachedEntry();
   if(ce)_reviewFillCachedOpts(o,ce);
   else if(liveStep){
-    // R195-02: a live search for the viewed step contributes depth/seldepth
-    // during analyze-all and manual evaluation; other steps keep depth 0.
-    o.depth=_sfDepth;
-    o.seldepth=_sfSeldepth;
+    // R195-02: a live search for the viewed step contributes its own snapshot
+    // (not navigation's cached _sfDepth/_sfSeldepth) during analyze-all and manual eval.
+    const live=_reviewLiveDepthForViewed(batchLive);
+    o.depth=live.depth;
+    o.seldepth=live.seldepth;
   }
   return o;
 }
