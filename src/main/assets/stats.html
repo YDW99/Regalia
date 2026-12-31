@@ -7011,11 +7011,13 @@ function selectVariationMove(varId,varClickedIdx){
     // displayed ply of a variation move must come from the original SAN
     // ordinal anchorTokenIdx (relative to the leading-placeholder base), so
     // skipped/rejected mainline SAN tokens do not shift its move number.
-    const _anchorToken=(typeof v.anchorTokenIdx==='number'&&v.anchorTokenIdx>=0)?v.anchorTokenIdx:-1;
-    const _anchorPly=Math.max(0,_anchorToken);
+    const _hasAnchor=typeof v.anchorTokenIdx==='number'&&v.anchorTokenIdx>=0;
+    const _anchorPly=_hasAnchor?v.anchorTokenIdx:Math.max(0,beforeCount-1);
     // R195-01b: a continuation variation (not replacing the anchor move) starts
     // at the next ply after the anchor; a replacement starts at the anchor.
-    const _varDisplayBase=_anchorPly+((!_replaceLeft&&_anchorToken>=0)?1:0);
+    // R195-01d: entries without a usable anchor token keep the original
+    // compressed-prefix fallback used before R195-01.
+    const _varDisplayBase=_hasAnchor?(_anchorPly+(_replaceLeft?0:1)):prefixLen;
     let startState;
     if(_replaceLeft&&leftMove.preState)startState=_cloneStatsState(leftMove.preState);
     else if(prefixLen>0&&parsed.moves[prefixLen-1])startState=_cloneStatsState(parsed.moves[prefixLen-1].state);

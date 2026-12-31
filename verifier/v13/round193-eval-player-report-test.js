@@ -562,6 +562,11 @@ group('R195', () => {
   check(r195_1c.displayPly === 3 && r195_1c.html.indexOf('第 2步（黑方）') >= 0,
     'R195-01c standalone check suffix does not advance the anchor SAN ordinal (Nc6 shows 2... Nc6)', r195_1c);
 
+  // R195-01d: legacy entries without anchor metadata keep the old fallback.
+  const r195_1d = plain(sr(`(function(){_payload={pgn:'1... e5 (1... d5) 2. e4 *',moveRecords:null,evals:null};_parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_variations=[{mainIdxBefore:0,moves:['d5'],sideAtStart:'black'}];selectVariationMove(0,0);return {displayPly:_variationMoves[0]&&_variationMoves[0].displayPly,mainIdxReplaced:_variationMeta&&_variationMeta.mainIdxReplaced};})()`));
+  check(r195_1d.displayPly === 0 && r195_1d.mainIdxReplaced === 0,
+    'R195-01d legacy entries without anchor metadata keep fallback displayPly/mainIdxReplaced', r195_1d);
+
   // R195-02: live depth/seldepth snapshot is independent of navigation cache
   // and only applies to the viewed step in batch and manual eval.
   const r195_2 = plain(run(`(function(){reviewMode=true;playerColor='white';_reviewEvalCache.clear();reviewStep=2;
