@@ -69,6 +69,7 @@ CHECKS = [
     ("round-188 stats variation linearisation (unknown digit runs, output preservation, scaling)", "round188-stats-variation-linear-test.js", "node"),
     ("round-188 fix contracts (StatsActivity theme, FEN-derived Chess960, wiki credential split, trusted builder)", "round188-fix-contract-test.js", "node"),
     ("round-192 PGN RAV expansion budgets (main page parser + worker source + import notice)", "round192-rav-budget-test.js", "node"),
+    ("round-193 player-perspective evaluation reports, trend holes, RAV anchors and export CSP", "round193-eval-player-report-test.js", "node"),
 ]
 CHROMIUM = ("Chromium Chess960 SP-ID input matrix", "round114-chromium-spid-test.py", "python")
 CHROMIUM_EXTRA = ("round-180 a11y Chromium + axe matrix", "round180-a11y-chromium.py", "python")
