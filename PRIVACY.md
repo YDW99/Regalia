@@ -6,8 +6,8 @@
 
 **No new app permissions, network endpoints, data collection or telemetry were
 added.** Round-195 is a review-fix release. `chess.html` SHA-256
-`42666eddff87627cb9144e80071d1966d4f407cf9ae27999ab131d4fec1d9c38` (34,712 LF / 2,123,092 bytes);
-`stats.html` SHA-256 `e662f89a945f924be01f42df5e099759734c4b9d93b1ee2ca0bf063c122e7f47` (8,210 LF / 437,275 bytes).
+`3c62cadbafd219ba09d03657dc5a5b22ee08335f2526c76183e18ab93431fa8e` (34,721 LF / 2,123,625 bytes);
+`stats.html` SHA-256 `e98fa3a5dbaca1a90bd8da432c6178456a5901b36fab4ef70b358cff60aed971` (8,217 LF / 437,602 bytes).
 
 
 ## v1.2.4 round-192 (2026-12-22)

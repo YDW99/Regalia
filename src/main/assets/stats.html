@@ -7438,10 +7438,17 @@ function _exportStaticHTML(){
     //   button text. A localized or icon-font change must not make the
     //   buttons leak into the export, and the #statsBoardOuter block must stay.
     contentClone.querySelectorAll('[data-stats-nav]').forEach(function(el){el.remove();});
-    // R195-05: the perspective toggle is an interactive control; the static
-    // (FEN-only) export must not keep a dead button (its onclick is stripped
-    // above but the element would remain without this removal).
-    contentClone.querySelectorAll('[data-view-color-toggle]').forEach(function(el){el.remove();});
+    // R195-05: the perspective toggle is an interactive control, but the
+    // static (FEN-only) export must still record which side the report uses.
+    // Replace it with a non-interactive label of the current view instead of
+    // dropping it entirely (the static file has no _payload.playerColor).
+    contentClone.querySelectorAll('[data-view-color-toggle]').forEach(function(el){
+      const label=document.createElement('span');
+      label.className='pov-static-label';
+      label.textContent=el.textContent||'';
+      if(el.parentNode&&el.parentNode.replaceChild)el.parentNode.replaceChild(label,el);
+      else el.remove();
+    });
     contentHTML=contentClone.innerHTML;
   }
   const langAttr=_lang==='zh'?'zh':'en';

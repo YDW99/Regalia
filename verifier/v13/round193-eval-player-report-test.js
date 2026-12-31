@@ -577,19 +577,26 @@ group('R195', () => {
     const batchAfterNav=_reviewEvalBarExtraOpts();
     _reviewAnalyzeStep=1;const batchOther=_reviewEvalBarExtraOpts();
     _reviewAnalyzeAllActive=false;_evalRequestBatchGen=0;_evalLoading=true;_reviewEvalRequestedStep=2;
-    _reviewLiveDepth={batch:false,gen:-1,step:2,depth:0,seldepth:0};
+    _evalRequestGen=7;_evalLastDispatchedGen=7;
+    _reviewLiveDepth={batch:false,gen:7,step:2,depth:0,seldepth:0};
     onEngineProgress(12,500,900,0,0,0,0,0,19);
     _sfDepth=33;_sfSeldepth=44;
     const manualCur=_reviewEvalBarExtraOpts();
+    reviewStep=3;_reviewEvalRequestedStep=3;_evalRequestGen=8;
+    onEngineProgress(21,700,1200,0,0,0,0,0,24);
+    const manualStale=_reviewEvalBarExtraOpts();
+    const snap={step:_reviewLiveDepth.step,gen:_reviewLiveDepth.gen,depth:_reviewLiveDepth.depth};
     _reviewEvalRequestedStep=1;const manualOther=_reviewEvalBarExtraOpts();
-    _evalLoading=false;_reviewEvalRequestedStep=-1;_reviewAnalyzeStep=-1;_reviewLiveDepth={batch:false,gen:-1,step:-1,depth:0,seldepth:0};_sfDepth=0;_sfSeldepth=0;
-    return {batchCur:batchCur,batchAfterNav:batchAfterNav,batchOther:batchOther,manualCur:manualCur,manualOther:manualOther};})()`));
+    reviewStep=2;_evalLoading=false;_reviewEvalRequestedStep=-1;_reviewAnalyzeStep=-1;_reviewLiveDepth={batch:false,gen:-1,step:-1,depth:0,seldepth:0};_sfDepth=0;_sfSeldepth=0;_evalRequestGen=0;_evalLastDispatchedGen=0;
+    return {batchCur:batchCur,batchAfterNav:batchAfterNav,batchOther:batchOther,manualCur:manualCur,manualStale:manualStale,snap:snap,manualOther:manualOther};})()`));
   check(r195_2.batchCur.depth === 18 && r195_2.batchCur.seldepth === 25 &&
     r195_2.batchAfterNav.depth === 18 && r195_2.batchAfterNav.seldepth === 25 &&
     r195_2.batchOther.depth === 0 && r195_2.batchOther.seldepth === 0 &&
     r195_2.manualCur.depth === 12 && r195_2.manualCur.seldepth === 19 &&
+    r195_2.manualStale.depth === 0 && r195_2.manualStale.seldepth === 0 &&
+    r195_2.snap.step === 2 && r195_2.snap.gen === 7 && r195_2.snap.depth === 12 &&
     r195_2.manualOther.depth === 0,
-    'R195-02 batch/manual live snapshot survives navigation cache writes and only matches the viewed step', r195_2);
+    'R195-02 batch/manual live snapshot survives navigation cache writes; debounce-era progress from the old search is not mislabeled', r195_2);
 
   // R195-03: the FEN-specific fallback warning follows parsePGN's own header
   // rules (quoted or unquoted, CR newlines, tags sharing a line) and never
@@ -638,14 +645,14 @@ group('R195', () => {
 
   // R195-05: the static export path actually removes the perspective toggle.
   const r195_5 = plain(sr(`(function(){
-    let removed=false;
-    const toggle={remove:function(){removed=true;}};
+    let labelText=null;
+    const toggle={textContent:'黑方视角',getAttribute:function(){return null;},parentNode:{replaceChild:function(node,old){labelText=node.textContent;}}};
     const clone={
       querySelectorAll:function(sel){
         if(sel==='[data-view-color-toggle]')return {forEach:function(fn){fn(toggle);}};
         return {forEach:function(){}};
       },
-      get innerHTML(){return (removed?'':'<button data-view-color-toggle="1">视角</button>')+'<div class="stat-item">ok</div>';}
+      get innerHTML(){return (labelText!==null?'<span class="pov-static-label">'+labelText+'</span>':'<button data-view-color-toggle="1">'+toggle.textContent+'</button>')+'<div class="stat-item">ok</div>';}
     };
     const oldQS=document.querySelector,oldGID=document.getElementById,oldExp=AndroidBridge.exportStatsHTML;
     globalThis.__exp195=null;
@@ -654,11 +661,12 @@ group('R195', () => {
     AndroidBridge.exportStatsHTML=function(h){globalThis.__exp195=h;};
     _exportStaticHTML();
     document.querySelector=oldQS;document.getElementById=oldGID;AndroidBridge.exportStatsHTML=oldExp;
-    return {removed:removed,html:globalThis.__exp195};
+    return {labelText:labelText,html:globalThis.__exp195};
   })()`));
-  check(r195_5 && r195_5.removed === true && typeof r195_5.html === 'string' &&
-    r195_5.html.indexOf('data-view-color-toggle') < 0 && r195_5.html.indexOf('stat-item') >= 0,
-    'R195-05 static export execution removes [data-view-color-toggle] elements', r195_5);
+  check(r195_5 && r195_5.labelText === '黑方视角' && typeof r195_5.html === 'string' &&
+    r195_5.html.indexOf('data-view-color-toggle') < 0 && r195_5.html.indexOf('pov-static-label') >= 0 &&
+    r195_5.html.indexOf('黑方视角') >= 0 && r195_5.html.indexOf('stat-item') >= 0,
+    'R195-05 static export replaces [data-view-color-toggle] with a non-interactive current-view label', r195_5);
 });
 
 console.log('round193-eval-player-report: passed=' + passed + ' failed=' + failed);
