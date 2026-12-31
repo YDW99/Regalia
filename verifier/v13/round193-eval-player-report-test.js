@@ -349,7 +349,8 @@ group('F', () => {
 
   // Selection exactness with rejected token hole.
   const selPgn = '1. e4 zzz e5 *';
-  const pParsed = plain(sr(`(function(){const p=parsePGN(${JSON.stringify(selPgn)});return {n:p?p.moves.length:-1,toks:p?p.moves.map(m=>m.tokenIdx):[]};})()`));
+  stats.__selPgn = selPgn;
+  const pParsed = plain(sr(`(function(){const p=parsePGN(globalThis.__selPgn);return {n:p?p.moves.length:-1,toks:p?p.moves.map(m=>m.tokenIdx):[]};})()`));
   check(pParsed.n === 2 && pParsed.toks[1] === 2, 'F04 setup: rejected SAN occupies tokenIdx slot 1', pParsed);
   const evalsWithHole = [{ eval: 150, mate: 0 }, null, { eval: -250, mate: 0 }];
   setupStats(selPgn, evalsWithHole, 'white');
@@ -439,7 +440,10 @@ group('G', () => {
 // H — RAV anchors, navigation bounds, legacy fallback, parseFromMoveRecords
 // =====================================================================
 group('H', () => {
-  const ravCase = (pgn, vid, idx) => sr(`(function(){_payload={pgn:${JSON.stringify(pgn)},moveRecords:null,evals:null,playerColor:'white'};_parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_variations=[];const p=parsePGN(_payload.pgn);renderPGNText(p,null,null);selectVariationMove(${vid},${idx});const seq=(_variationMoves||[]).map(m=>m.notation);const meta=_variationMeta?{vc:_variationMeta.varClickedIdx,pvc:_variationMeta.playedVarCount}:null;return {seq:seq,meta:meta,v:(typeof _variations!=='undefined'&&_variations[${vid}])?_variations[${vid}]:null};})()`);
+  const ravCase = (pgn, vid, idx) => {
+    stats.__ravCaseArgs = {pgn: pgn, vid: vid, idx: idx};
+    return sr(`(function(){const _a=globalThis.__ravCaseArgs;_payload={pgn:_a.pgn,moveRecords:null,evals:null,playerColor:'white'};_parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_variations=[];const p=parsePGN(_payload.pgn);renderPGNText(p,null,null);selectVariationMove(_a.vid,_a.idx);const seq=(_variationMoves||[]).map(m=>m.notation);const meta=_variationMeta?{vc:_variationMeta.varClickedIdx,pvc:_variationMeta.playedVarCount}:null;return {seq:seq,meta:meta,v:(typeof _variations!=='undefined'&&_variations[_a.vid])?_variations[_a.vid]:null};})()`);
+  };
   const c1 = plain(ravCase('1. e4 e5 (1... c5) 2. Nf3', 0, 0));
   check(JSON.stringify(c1.seq) === JSON.stringify(['e4', 'c5']), 'H01 RAV 1. e4 e5 (1... c5): anchor is black alternative before e5 → [e4,c5]', c1.seq);
   const c2 = plain(ravCase('1. e4 (1... c5) 2. Nf3', 0, 0));
