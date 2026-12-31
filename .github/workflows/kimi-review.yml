@@ -11,7 +11,7 @@
 #   See docs/kimi-code-reviewer-setup.md for the official-rule citations.
 #
 # 2026-12-31 KIMI EFFORT POLICY (no permission/trigger/credential change):
-#   * fork pin 672cb314: default reasoning_effort=high (was low) and
+#   * fork pin 792a8cf4: default reasoning_effort=high (was low) and
 #     max_completion_tokens=131072 (was 65536). Both are action inputs fed
 #     from repository variables KIMI_REVIEW_REASONING_EFFORT /
 #     KIMI_REVIEW_MAX_COMPLETION_TOKENS, defaulting to high / 131072.
@@ -166,14 +166,17 @@ jobs:
         #   (src/kimi/client.ts: config.timeout ?? 300_000), which aborted the
         #   47,996-prompt-token review on PR #84 at 300 s right as Moonshot
         #   finished ("Kimi review failed: This operation was aborted").
-        #   YDW99/kimi-code-reviewer@672cb314 wraps chat/completions with
+        #   YDW99/kimi-code-reviewer@792a8cf4 wraps chat/completions with
         #   node:https (bypassing undici's 300 s headersTimeout that surfaced as
         #   "Review failed: fetch failed" on PR #103), defaults K3 to
         #   reasoning_effort=high and max_completion_tokens=131072, validates
         #   the two action inputs below, and keeps a 1500 s client timeout armed
-        #   until the body is read. Note: Moonshot's non-streaming server timeout
-        #   is 900 s, so max remains an opt-in backup for smaller/critical PRs.
-        uses: YDW99/kimi-code-reviewer@672cb314f7e943a18e37c3f2bde68bb721c90b1b
+        #   until the body is read. It retries transient 408/425/429/5xx and
+        #   network failures up to 7 times with exponential backoff + jitter and
+        #   Retry-After support inside that shared deadline. Note: Moonshot's
+        #   non-streaming server timeout is 900 s, so max remains an opt-in
+        #   backup for smaller/critical PRs.
+        uses: YDW99/kimi-code-reviewer@792a8cf48624053b8569d56c960286f729e7f9bc
         # S5: an API outage, quota exhaustion or a false-positive finding must
         # degrade to a warning, never block a merge.
         continue-on-error: true
