@@ -8,7 +8,7 @@
 
 > 基线 `upload@391709b`。修复：R195-01 显式锚点变例的显示步数改用 `anchorTokenIdx`（`displayPly`/`mainIdxReplaced`）；R195-02 批处理/手动实时搜索在查看步回退 `_sfDepth`/`_sfSeldepth`；R195-03 非法 FEN 专项警告仅对带 `[FEN]` 头的 PGN 显示，头正则行首改为横向空白匹配；R195-04 视角切换按钮重渲染后保持键盘焦点；R195-05 静态 HTML 导出移除 `[data-view-color-toggle]`。文档：`BUILDING.md` 门禁说明、wiki 7 页适用范围提交与 `Releases.md` 发布状态。测试：B10 `omitWdl` 断言加固（新增 B10b 正向对照），`draw-claim-scope-test.js` 逐按钮校验 handler 配对，`round193-eval-player-report-test.js` 新增 R195-01～05 五条断言。
 >
-> 当前 `src/main/assets/chess.html`：**34679 LF / 2122133 B** / SHA-256 `30f1fbf2711a597872dc5a86835ff0099eaaeb1d362ddd0f809cfa0677324747`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**8118 LF / 434213 B** / SHA-256 `1f6f0f3d6ddaca51e8ba9bc2471e780d73efeb39b0160d28182ea3719720bb9b`。`round193-eval-player-report-test.js` 86 条；`draw-claim-scope-test.js` 25 条。已更新 v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`（30f1fbf2…）与 v13 `source-gate.py` helper pin。
+> 当前 `src/main/assets/chess.html`：**34693 LF / 2121974 B** / SHA-256 `ce4980b868faa95b562d17f01627ca7b806d314db1a0e89c141acc718484ce38`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**8157 LF / 435505 B** / SHA-256 `f9bd40dc7e94580894a276eb1df6aadd129277adb1fb1411b754478170316fd8`。`round193-eval-player-report-test.js` 86 条；`draw-claim-scope-test.js` 25 条。已更新 v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`（ce4980b8…）与 v13 `source-gate.py` helper pin。另按 SonarCloud PR #107 质量门修复 6 个新增代码异味：拆分 `_reviewEvalBarExtraOpts` 降低认知复杂度、去掉 `typeof` 比较、将两处正则头解析改为确定性扫描器、视角键改用 `dataset`。
 
 ## v1.2.5 round-194b（2026-12-23）— 申领和棋弹窗 emoji 与趋势下方重复摘要精简（bundle 重建）
 

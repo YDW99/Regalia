@@ -580,7 +580,7 @@ group('R195', () => {
     { empty: r195_3empty, fen: r195_3fen });
 
   // R195-04: the perspective toggle keeps keyboard focus across the re-render.
-  const r195_4key = sr("(function(){return _statsA11yMoveKey({getAttribute:function(k){return k==='data-view-color-toggle'?'1':null;},id:''});})()");
+  const r195_4key = sr("(function(){return _statsA11yMoveKey({dataset:{viewColorToggle:'1'},getAttribute:function(){return null;},id:''});})()");
   const r195_4focus = plain(sr(`(function(){const orig=document.getElementById;let got=null;const btn={getAttribute:function(){return null;},setAttribute:function(){},focus:function(){got='viewcolor';}};const root={querySelector:function(sel){return sel==='[data-view-color-toggle]'?btn:null;}};document.getElementById=function(id){return id==='content'?root:null;};_statsAfterRender('viewcolor');document.getElementById=orig;return got;})()`));
   check(r195_4key === 'viewcolor' && r195_4focus === 'viewcolor',
     'R195-04 perspective toggle has a focus key and focus is restored after render', { key: r195_4key, focus: r195_4focus });

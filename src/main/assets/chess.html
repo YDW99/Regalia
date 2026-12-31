@@ -15627,25 +15627,39 @@ function _evalBarExtrasHTML(opts){
   }
   return {depthStr,progressStr,wdlStr};
 }
+function _reviewBatchLive(){
+  return _reviewAnalyzeAllActive&&_evalRequestBatchGen>0;
+}
+function _reviewLiveStepActive(batchLive){
+  if(batchLive)return _reviewAnalyzeStep===reviewStep;
+  return _evalLoading&&_reviewEvalRequestedStep===reviewStep;
+}
+function _reviewCachedEntry(){
+  return reviewMode&&_reviewEvalCache?_reviewEvalCache.peek(reviewStep):null;
+}
+function _reviewCachedWdl(ce){
+  if(ce.kind==='terminal')return null;
+  if(!Number.isFinite(ce.wdlW)||!Number.isFinite(ce.wdlD)||!Number.isFinite(ce.wdlL))return null;
+  if(ce.wdlW<0||ce.wdlD<0||ce.wdlL<0)return null;
+  return {w:ce.wdlW,d:ce.wdlD,l:ce.wdlL};
+}
+function _reviewFillCachedOpts(o,ce){
+  if(ce.kind!=='terminal'){
+    if(Number.isFinite(ce.depth)&&ce.depth>0)o.depth=Math.trunc(ce.depth);
+    if(Number.isFinite(ce.seldepth)&&ce.seldepth>0)o.seldepth=Math.trunc(ce.seldepth);
+  }
+  const wdl=_reviewCachedWdl(ce);
+  if(wdl){o.wdl=wdl;delete o.omitWdl;}
+}
 function _reviewEvalBarExtraOpts(){
-  const _batchLive=(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive&&typeof _evalRequestBatchGen!=='undefined'&&_evalRequestBatchGen>0);
-  const _batchViewingStep=(_batchLive&&typeof _reviewAnalyzeStep!=='undefined'&&typeof reviewStep!=='undefined'&&_reviewAnalyzeStep===reviewStep);
-  const _manualLive=(!_batchLive&&_evalLoading
-    &&typeof _reviewEvalRequestedStep!=='undefined'&&typeof reviewStep!=='undefined'
-    &&_reviewEvalRequestedStep===reviewStep);
-  const ce=(typeof reviewMode!=='undefined'&&reviewMode&&typeof reviewStep!=='undefined'&&_reviewEvalCache)?_reviewEvalCache.peek(reviewStep):null;
-  const o={progress:_batchLive||_manualLive,omitWdl:true,depth:0,seldepth:0};
-  if(ce){
-    o.depth=(ce.kind!=='terminal'&&Number.isFinite(ce.depth)&&ce.depth>0)?Math.trunc(ce.depth):0;
-    o.seldepth=(ce.kind!=='terminal'&&Number.isFinite(ce.seldepth)&&ce.seldepth>0)?Math.trunc(ce.seldepth):0;
-    if(ce.kind!=='terminal'&&Number.isFinite(ce.wdlW)&&Number.isFinite(ce.wdlD)&&Number.isFinite(ce.wdlL)&&ce.wdlW>=0&&ce.wdlD>=0&&ce.wdlL>=0){
-      o.wdl={w:ce.wdlW,d:ce.wdlD,l:ce.wdlL};delete o.omitWdl;
-    }
-  }else if(_batchViewingStep||_manualLive){
-    // R195-02: a live search for the step the user is viewing must contribute
-    // depth/seldepth even while the batch is running. Without this the extras
-    // block (dVal > 0) hid D/SD/nodes/NPS during analyze-all. Other steps keep
-    // depth 0 so another position's live depth never leaks into the bar.
+  const batchLive=_reviewBatchLive();
+  const liveStep=_reviewLiveStepActive(batchLive);
+  const o={progress:batchLive||liveStep,omitWdl:true,depth:0,seldepth:0};
+  const ce=_reviewCachedEntry();
+  if(ce)_reviewFillCachedOpts(o,ce);
+  else if(liveStep){
+    // R195-02: a live search for the viewed step contributes depth/seldepth
+    // during analyze-all and manual evaluation; other steps keep depth 0.
     o.depth=_sfDepth;
     o.seldepth=_sfSeldepth;
   }

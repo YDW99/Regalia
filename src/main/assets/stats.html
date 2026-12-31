@@ -6681,14 +6681,53 @@ function renderPGNText(parsed,evalData,comments){
   return h;
 }
 
+// R195-03: deterministic line scanner for `[Name "value"]` PGN tags. A regex
+// with repeated whitespace classes was flagged by static analysis as
+// backtracking-prone; this scanner stays O(line length) and keeps the same
+// "tag at line start" match semantics as the previous expression.
+function _statsIsHeaderWs(c){return c===' '||c==='\t';}
+function _statsIsHeaderNameStart(c){
+  const code=c.charCodeAt(0);
+  return (code>=65&&code<=90)||(code>=97&&code<=122);
+}
+function _statsIsHeaderNameChar(c){
+  const code=c.charCodeAt(0);
+  return _statsIsHeaderNameStart(c)||(code>=48&&code<=57)||c==='_';
+}
+function _statsSkipHeaderWs(line,i){
+  while(i<line.length&&_statsIsHeaderWs(line.charAt(i)))i++;
+  return i;
+}
+function _statsParseHeaderLine(line,hdrs){
+  if(line.endsWith('\r'))line=line.slice(0,-1);
+  let i=_statsSkipHeaderWs(line,0);
+  if(line.charAt(i)!=='[')return;
+  i=_statsSkipHeaderWs(line,i+1);
+  if(!_statsIsHeaderNameStart(line.charAt(i)))return;
+  const keyStart=i;
+  i++;
+  while(i<line.length&&_statsIsHeaderNameChar(line.charAt(i)))i++;
+  const key=line.slice(keyStart,i);
+  i=_statsSkipHeaderWs(line,i);
+  if(line.charAt(i)!=='"')return;
+  const valueStart=i+1;
+  i=valueStart;
+  while(i<line.length&&line.charAt(i)!=='"')i++;
+  if(i>=line.length)return;
+  const value=line.slice(valueStart,i);
+  i=_statsSkipHeaderWs(line,i+1);
+  if(line.charAt(i)!==']')return;
+  if(hdrs[key]===undefined)hdrs[key]=value;
+}
+function _statsPgnHeaderMap(rawPgn){
+  const hdrs={};
+  const lines=rawPgn.split('\n');
+  for(let li=0;li<lines.length;li++)_statsParseHeaderLine(lines[li],hdrs);
+  return hdrs;
+}
 function _renderInvalidFenFallback(showFenWarn){
   const rawPgn=(_payload&&typeof _payload.pgn==='string')?_payload.pgn:'';
-  const hdrs={};
-  // R195-03: horizontal whitespace only at the line start — a cross-line \s*
-  // could backtrack quadratically over a long whitespace-only PGN.
-  const hdrRe=/^[^\S\r\n]*\[[^\S\r\n]*([A-Za-z][A-Za-z0-9_]*)[^\S\r\n]*"([^"]*)"[^\S\r\n]*\]/gm;
-  let m=null;
-  while((m=hdrRe.exec(rawPgn))!==null){if(hdrs[m[1]]===undefined)hdrs[m[1]]=m[2];}
+  const hdrs=_statsPgnHeaderMap(rawPgn);
   let h='<main id="main" tabindex="-1">';
   h+='<div class="section" data-invalid-fen-fallback="1" role="alert" style="border:1px solid #c0392b;background:rgba(192,57,43,.14)">';
   h+='<h2 style="color:#e74c3c;margin-top:0">'+_escFEN(T('pgn_parse_error'))+'</h2>';
@@ -6718,7 +6757,7 @@ function render(){
     // carries a [FEN "..."] header; any other parse failure shows only the
     // generic pgn_parse_error heading.
     const _rawPgn=(_payload&&typeof _payload.pgn==='string')?_payload.pgn:'';
-    const _hasFenHeader=/^[^\S\r\n]*\[[^\S\r\n]*FEN[^\S\r\n]*"[^"]*"[^\S\r\n]*\]/m.test(_rawPgn);
+    const _hasFenHeader=Object.prototype.hasOwnProperty.call(_statsPgnHeaderMap(_rawPgn),'FEN');
     document.getElementById('content').innerHTML=_renderInvalidFenFallback(_hasFenHeader);
     return;
   }
@@ -7229,7 +7268,7 @@ document.addEventListener('keydown',function(e){
 },false);
 function _statsA11yMoveKey(el){
   if(!el||!el.getAttribute)return null;
-  if(el.getAttribute('data-view-color-toggle'))return 'viewcolor';
+  if(el.dataset&&el.dataset.viewColorToggle)return 'viewcolor';
   const k=el.getAttribute('data-move-idx');
   if(k)return k;
   if(el.id==='fenChip')return 'fen';
