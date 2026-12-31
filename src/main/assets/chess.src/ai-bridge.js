@@ -7238,7 +7238,10 @@ function _reviewLiveDepthForViewed(batchLive){
 function _reviewEvalBarExtraOpts(){
   const batchLive=_reviewBatchLive();
   const liveStep=_reviewLiveStepActive(batchLive);
-  const o={progress:batchLive||liveStep,omitWdl:true,depth:0,seldepth:0};
+  // R196-03: progress (and omitProgress) must follow the VIEWED step's live search,
+  // never batchLive or a global _evalLoading from another step; cached steps keep
+  // their own depth/seldepth/WDL via _reviewFillCachedOpts.
+  const o={progress:liveStep,omitProgress:!liveStep,omitWdl:true,depth:0,seldepth:0};
   const ce=_reviewCachedEntry();
   if(ce)_reviewFillCachedOpts(o,ce);
   else if(liveStep){

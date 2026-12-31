@@ -1615,7 +1615,12 @@ function parsePGN(pgnText){
       token=_rest;
     }else if(/^\d+\.+$/.test(token)){continue;} // Skip move numbers (e.g. "1.", "2...")
     // Strip move number prefix (e.g. "1.e4" → "e4")
-    const clean=_splitSanSuffix(token.replace(/^\d+\.+\s*/,'')).core;
+    // R196-01: standalone suffix-only tokens (e.g. !+, +, ?#) after move-number
+    // strip are annotations, not moves; skip without consuming a SAN ordinal
+    // (matches chess.html parsePGN and keeps the renderer's _moveIdx aligned).
+    const _tokBody=token.replace(/^\d+\.+\s*/,'');
+    if(/^[+!#?]+$/.test(_tokBody))continue;
+    const clean=_splitSanSuffix(_tokBody).core;
     if(!clean)continue;
     // v1.2.4 round-120 (R120-18): hand the stripped check/mate suffix to
     //   applySANMove() — the castling branches cannot re-derive it.
@@ -3112,6 +3117,7 @@ function parityIsWhite(i,parsed){
   const blackStart=parsed&&parsed.isBlackToMoveStart;
   return blackStart?(i%2===1):(i%2===0);
 }
+function _anchorPlyParity(ord){return typeof ord==='number'&&ord>=0?(ord%2===0):true;}
 function moverIsWhite(i,parsed){
   const mv=parsed&&parsed.moves&&parsed.moves[i];
   if(mv&&mv.piece&&(mv.piece.color==='white'||mv.piece.color==='black'))return mv.piece.color==='white';
@@ -6073,7 +6079,11 @@ function renderPGNText(parsed,evalData,comments){
       // Uses moverIsWhite to handle Black-to-move-start games correctly.
       // (This inference is only applied when no move-number prefix is found
       //  in the variation text — the prefix takes precedence when present.)
-      let sideInferred=(_leftArrIdx>=0)?(moverIsWhite(_leftArrIdx,parsed)?'white':'black'):(nextSide||'white');
+      // R196-02: infer from the anchor SAN ordinal itself (parity + start side),
+      // so a rejected anchor token still contributes its ply to side inference.
+      const _anchorOrd=_moveIdx-1;
+      const _anchorSide=(_anchorOrd>=0)?((((_anchorOrd%2===0)!==!!parsed.isBlackToMoveStart)?true:false)?'white':'black'):null;
+      let sideInferred=_anchorSide||((_leftArrIdx>=0)?(moverIsWhite(_leftArrIdx,parsed)?'white':'black'):(nextSide||'white'));
       let varSideSet=false; // becomes true once we determine the side
       while(vi<variationText.length){
         if(variationText[vi]==='{'){
@@ -6371,7 +6381,18 @@ function _statsParseHeaderAt(text,i,hdrs){
   while(i<text.length&&_statsIsHeaderNameChar(text.charAt(i)))i++;
   const key=text.slice(keyStart,i);
   i=_statsSkipTagWs(text,i);
-  if(text.charAt(i)!=='"')return -1;
+  if(text.charAt(i)!=='"'){
+    // R196-04: accept unquoted tag values (e.g. [FEN invalid]), matching _pgnHeaderTags.
+    const _vs=i;
+    while(i<text.length&&text.charAt(i)!==']'&&text.charAt(i)!=='['&&text.charAt(i)!=='\n')i++;
+    const _rawVal=text.slice(_vs,i).trim();
+    if(!_rawVal)return -1;
+    if(text.charAt(i)===']'){
+      if(hdrs[key]===undefined)hdrs[key]=_rawVal;
+      return i+1;
+    }
+    return -1;
+  }
   const valueStart=i+1;
   i=valueStart;
   while(i<text.length){
@@ -6391,7 +6412,17 @@ function _statsParseHeaderAt(text,i,hdrs){
   if(hdrs[key]===undefined)hdrs[key]=value;
   return i+1;
 }
-function _statsSkipHeaderGap(text,i){
+function _statsRecoverHeaderPos(text,pos){
+  // R196-04: recovery is only valid while still in the tag section. If the
+  // current non-gap position is not '[' (e.g. it is movetext like '1. e4'),
+  // stop instead of scanning into movetext comments.
+  if(text.charAt(pos)!=='[')return -1;
+  const closeIdx=text.indexOf(']',pos+1);
+  const nextOpen=text.indexOf('[',pos+1);
+  if(nextOpen>=0&&(closeIdx<0||nextOpen<closeIdx))return nextOpen;
+  if(closeIdx>=0)return closeIdx+1;
+  return -1;
+}function _statsSkipHeaderGap(text,i){
   for(;;){
     i=_statsSkipTagWs(text,i);
     if(i>=text.length)return i;
@@ -6420,7 +6451,12 @@ function _statsPgnHeaderMap(rawPgn){
   for(;;){
     pos=_statsSkipHeaderGap(text,pos);
     const next=_statsParseHeaderAt(text,pos,hdrs);
-    if(next<0)break;
+    if(next<0){
+      const _rec=_statsRecoverHeaderPos(text,pos);
+      if(_rec<0)break;
+      pos=_rec;
+      continue;
+    }
     pos=next;
   }
   return hdrs;
@@ -6658,7 +6694,12 @@ function selectVariationMove(varId,varClickedIdx){
       if(st&&parsed.isBlackToMoveStart&&!parsed.startFEN)st.currentTurn='black';
       return st;
     };
-    const _replaceLeft=(leftMove!==null&&leftColor===startTurn);
+    // R196-02: keep _replaceLeft strictly about cutting the real mainline move
+    // (prefixLen/startState); display ply uses _varReplacesAnchorPly so a rejected
+    // anchor token still gets its own ply number without dropping leftMove.
+    const _leftIsAnchor=(leftMove!==null&&_ordOf(leftMove)===v.anchorTokenIdx);
+    const _anchorTurn=((_anchorPlyParity(v.anchorTokenIdx))!==!!parsed.isBlackToMoveStart)?'white':'black';
+    const _replaceLeft=(_leftIsAnchor&&leftColor===startTurn);
     const prefixLen=_replaceLeft?beforeCount-1:beforeCount;
     // R195-01: prefixLen/beforeCount are COMPRESSED moves[] indices. The
     // displayed ply of a variation move must come from the original SAN
@@ -6670,7 +6711,8 @@ function selectVariationMove(varId,varClickedIdx){
     // at the next ply after the anchor; a replacement starts at the anchor.
     // R195-01d: entries without a usable anchor token keep the original
     // compressed-prefix fallback used before R195-01.
-    const _varDisplayBase=_hasAnchor?(_anchorPly+(_replaceLeft?0:1)):prefixLen;
+    const _varReplacesAnchorPly=_leftIsAnchor?(leftColor===startTurn):(_anchorTurn===startTurn);
+    const _varDisplayBase=_hasAnchor?(_anchorPly+(_varReplacesAnchorPly?0:1)):prefixLen;
     let startState;
     if(_replaceLeft&&leftMove.preState)startState=_cloneStatsState(leftMove.preState);
     else if(prefixLen>0&&parsed.moves[prefixLen-1])startState=_cloneStatsState(parsed.moves[prefixLen-1].state);
