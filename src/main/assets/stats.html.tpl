@@ -158,8 +158,8 @@ table th{color:var(--accent);font-weight:600}
 table tr:hover{background:rgba(212,160,23,.05)}
 .classification{display:inline-block;padding:2px 8px;border-radius:4px;font-size:.75rem;font-weight:600}
 .classification.brilliant{background:#5cb85c;color:#fff}
-.classification.best{background:#3a8;color:#fff}
-.classification.great{background:#3a8;color:#fff}
+.classification.best{background:#3a8;color:#0b2a22}
+.classification.great{background:#3a8;color:#0b2a22}
 .classification.good{background:#a0c060;color:#1a0a0a}
 .classification.inaccuracy{background:#f0c040;color:#1a0a0a}
 .classification.mistake{background:#e08030;color:#fff}
@@ -3278,7 +3278,11 @@ function _statsToggleViewColor(){
   render();
 }
 function _statsEscAttrDq(s){
-  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const src=String(s==null?'':s);
+  const map={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'};
+  let out='';
+  for(let i=0;i<src.length;i++){const c=src.charAt(i);out+=(map[c]||c);}
+  return out;
 }
 function _statsViewToggleBtnHtml(playerColor){
   const isW=playerColor!=='black';
@@ -7081,7 +7085,7 @@ function exportHTML(){
 function _showStatsExportDialog(){
   var overlay=document.createElement('div');
   overlay.className='dov';
-  overlay.setAttribute('data-dlg','stats-export');
+  overlay.dataset.dlg='stats-export';
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
   overlay.setAttribute('aria-labelledby','statsExportTitle');
@@ -7153,6 +7157,15 @@ function _exportStaticHTML(){
   if(typeof AndroidBridge!=='undefined'&&AndroidBridge.exportStatsHTML){AndroidBridge.exportStatsHTML(staticHTML);}
 }
 
+// Round-196 (Sonar S7721/S7780): hoisted to top level and uses String.raw for the escape pattern.
+function _statsReplaceDeclStrict(js,declText,label){
+  const pattern=String.raw`[.*+?^`+'${'+String.raw`}()|[\]\\]`;
+  const re=new RegExp('^'+declText.replace(new RegExp(pattern,'g'),String.raw`\$&`)+'[ \t]*$','gm');
+  const ms=js.match(re),cnt=ms?ms.length:0;
+  if(cnt!==1){try{console.error('[StatsExport] '+label+': expected 1 line match, found '+cnt);}catch(_e){/* best-effort logging in export path */}}
+  return js.replace(re,'');
+}
+
 // v1.0.3: Export full interactive HTML — selectable moves, no header buttons
 function _exportFullHTML(){
   let styleCSS='';
@@ -7174,12 +7187,7 @@ function _exportFullHTML(){
   // Round 193 (R-3): line-anchored replacement with match-count assertion. A
   // duplicate or reformatted declaration logs console.error (fail loud) AND
   // removes every matching declaration so the export script stays compilable.
-  function _replaceDeclStrict(js,declText,label){
-    const re=new RegExp('^'+declText.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'[ \t]*$','gm');
-    const ms=js.match(re),cnt=ms?ms.length:0;
-    if(cnt!==1){try{console.error('[StatsExport] '+label+': expected 1 line match, found '+cnt);}catch(_e){}}
-    return js.replace(re,'');
-  }
+  const _replaceDeclStrict=_statsReplaceDeclStrict;
   scriptJS=_replaceDeclStrict(scriptJS,'let _payload=null;','let _payload');
   scriptJS=_replaceDeclStrict(scriptJS,"let _lang='zh';",'let _lang');
   // Replace button functions with empty stubs
@@ -7250,7 +7258,8 @@ function _exportFullHTML(){
     if(_payload.gameVariant)_outPayload.gameVariant=_payload.gameVariant;
     if(_payload.visualAnnotations)_outPayload.visualAnnotations=_payload.visualAnnotations;
   }
-  _outPayload.playerColor=(typeof _statsPlayerViewColor==='function')?_statsPlayerViewColor():(lang&&_payload&&_payload.playerColor==='black'?'black':'white');
+  if(typeof _statsPlayerViewColor==='function')_outPayload.playerColor=_statsPlayerViewColor();
+  else _outPayload.playerColor=(lang&&_payload&&_payload.playerColor==='black')?'black':'white';
   scriptJS='var _payload='+JSON.stringify(_outPayload).replace(/</g, String.raw`\u003c`)+';\n'+
     'var _lang='+_enc(lang)+';\n'+
     scriptJS;
@@ -7263,7 +7272,7 @@ function _exportFullHTML(){
       const _cv=_cspMeta.getAttribute('content');
       if(_cv)_cspContent=_cv;
     }
-  }catch(_e){}
+  }catch(_e){/* best-effort: keep the default CSP string if the meta lookup throws */}
   const fullHTML='<!DOCTYPE html>\n'+
     '<html lang="'+lang+'">\n'+
     '<head>\n'+
@@ -7292,7 +7301,7 @@ function requestImport(){
 function _showStatsImportDialog(){
   var overlay=document.createElement('div');
   overlay.className='dov';
-  overlay.setAttribute('data-dlg','stats-import');
+  overlay.dataset.dlg='stats-import';
   overlay.setAttribute('role','dialog');
   overlay.setAttribute('aria-modal','true');
   overlay.setAttribute('aria-labelledby','statsImportTitle');
