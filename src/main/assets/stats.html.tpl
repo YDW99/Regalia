@@ -6374,13 +6374,42 @@ function _statsParseHeaderAt(text,i,hdrs){
   if(text.charAt(i)!=='"')return -1;
   const valueStart=i+1;
   i=valueStart;
-  while(i<text.length&&text.charAt(i)!=='"')i++;
-  if(i>=text.length)return -1;
+  while(i<text.length){
+    const c=text.charAt(i);
+    if(c==='"')break;
+    if(c==='\\'){
+      const nx=text.charAt(i+1);
+      if(nx==='\n'||nx==='\r'||nx===''){i=text.length;break;}
+      i+=2;continue;
+    }
+    i++;
+  }
+  if(i>=text.length||text.charAt(i)!=='"')return -1;
   const value=text.slice(valueStart,i);
   i=_statsSkipTagWs(text,i+1);
   if(text.charAt(i)!==']')return -1;
   if(hdrs[key]===undefined)hdrs[key]=value;
   return i+1;
+}
+function _statsSkipHeaderGap(text,i){
+  for(;;){
+    i=_statsSkipTagWs(text,i);
+    if(i>=text.length)return i;
+    const c=text.charAt(i);
+    if(c==='{'){
+      const e=text.indexOf('}',i+1);
+      i=e<0?text.length:e+1;continue;
+    }
+    if(c===';'){
+      const e=text.indexOf('\n',i+1);
+      i=e<0?text.length:e+1;continue;
+    }
+    if(c==='%'&&(i===0||text.charAt(i-1)==='\n')){
+      const e=text.indexOf('\n',i+1);
+      i=e<0?text.length:e+1;continue;
+    }
+    return i;
+  }
 }
 function _statsPgnHeaderMap(rawPgn){
   const hdrs={};
@@ -6389,6 +6418,7 @@ function _statsPgnHeaderMap(rawPgn){
   const text=rawPgn.replace(/\r/g,'\n');
   let pos=0;
   for(;;){
+    pos=_statsSkipHeaderGap(text,pos);
     const next=_statsParseHeaderAt(text,pos,hdrs);
     if(next<0)break;
     pos=next;
