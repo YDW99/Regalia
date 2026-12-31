@@ -1,8 +1,8 @@
 # Kimi Code Reviewer 接入说明（YDW99/Regalia）
 
 > 目标 Action：`howardpen9/kimi-code-reviewer`（社区维护，MIT）；2026-12-19 起钉
-> Regalia fork `YDW99/kimi-code-reviewer@410fe32fc91dbc872cd4ec0a9645a07683baf494`
-> （900 s → 1500 s 请求超时、node:https 绕过 undici 300 s 限额，并把 K3 输出预算提到 max_completion_tokens=65536 + reasoning_effort=low；其余与上游 `460ade8b` 相同，见 §5 第 9 条）
+> Regalia fork `YDW99/kimi-code-reviewer@672cb314f7e943a18e37c3f2bde68bb721c90b1b`
+> （请求超时 1500 s、node:https 绕过 undici 300 s 限额；默认 `reasoning_effort=high` + `max_completion_tokens=131072`，可用 action inputs / 仓库变量切换 low/high/max；其余与上游 `460ade8b` 相同，见 §5 第 9 条）
 > 当前落地：**round97 — 选项 A（合规更正）**：保留 **v2**（钉 commit
 > `460ade8bd46be58626af4e6242295742b27c86b9`），默认凭据改为
 > **Moonshot 开放平台按量付费 key**，**移除 UA shim**
@@ -93,6 +93,8 @@ workflow 用 `${{ vars.MOONSHOT_MODEL_ID || 'kimi-k3.1-pro' }}`：
 | `model` | `${{ vars.MOONSHOT_MODEL_ID \|\| '…' }}` | 显式写，绕开上游默认值 |
 | `language` | `zh-CN` | |
 | `fail_on` | `never` | 只管审查结论，不管 API 故障 |
+| `reasoning_effort` | `${{ vars.KIMI_REVIEW_REASONING_EFFORT \|\| 'high' }}` | `low` / `high` / `max`；默认 `high`；非法值回退 `high` 并输出 Actions warning |
+| `max_completion_tokens` | `${{ vars.KIMI_REVIEW_MAX_COMPLETION_TOKENS \|\| '131072' }}` | 包含 reasoning；须为 65536–1048576 整数，非法值回退 `131072` |
 | `config_path` | `.kimi-review.yml` | ⚠️ v2 loader 硬编码该文件名，此 input 当前**静默忽略** |
 
 **不再存在** `the removed User-Agent shim step` step 与
@@ -279,19 +281,23 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
    body、check-run 输出与 job summary 追加显式「AI 生成内容声明」；PR 作者可通过
    `no-ai-review` 标签或描述中的 `<!-- no-ai-review -->` 标记退出，工作流
    在触发时于 checkout 前即跳过（事后追加不追溯）。不要删除或绕过标识步骤。
-9. **客户端超时与 fork（2026-12-19）**：上游 `460ade8b` 的 `KimiClient`
-   把 `fetch` 超时写死为 300 s（`config.timeout ?? 300_000`，已编进
-   `action/dist/index.js`）。PR #84 的审查请求用了 47,996 输入 tokens，在 300 s
-   整被该超时 abort（报错 `This operation was aborted`，Moonshot 侧同一秒已生成
-   完 4,789 输出 tokens），导致 check-run failure 且无 review。现钉 fork
-   `YDW99/kimi-code-reviewer@410fe32fc91dbc872cd4ec0a9645a07683baf494`：
-   新增 `action/dist/entry.js` 包装入口，对 `/chat/completions` 请求丢弃上游的
+9. **客户端超时、推理档位与 fork（2026-12-31 更新）**：上游 `460ade8b` 的
+   `KimiClient` 把 `fetch` 超时写死为 300 s（`config.timeout ?? 300_000`，已编进
+   `action/dist/index.js`）；PR #84 的审查请求用了 47,996 输入 tokens，在 300 s
+   整被该超时 abort。现钉 fork
+   `YDW99/kimi-code-reviewer@672cb314f7e943a18e37c3f2bde68bb721c90b1b`：
+   新增 `action/dist/entry.js` 包装入口，对 `/chat/completions` 请求丢弃上游
    300 s signal，改用 `node:https` 绕过 undici 300 s headersTimeout，并把
-   `max_tokens=16384` 改为 `max_completion_tokens=65536` + `reasoning_effort=low`
-   （K3.1 Pro 始终开启思考模式；PR #103 的输出恰好卡在 16,384 tokens 导致 JSON
-   截断，评论报 `Failed to parse Kimi response as JSON`）；超时上限 1500 s，
-   计时器直到响应正文读取完成才清除。其余请求与上游 bundle 均未改动。
-   升级上游前先确认其是否已提供可配置超时。
+   `max_tokens=16384` 改为可配置的 `max_completion_tokens`（默认 131072）与
+   `reasoning_effort`（默认 `high`）。两个 action 输入经 fork 校验：effort 只接受
+   `low` / `high` / `max`；completion 预算只接受 65536–1048576 的整数；非法值
+   警告并回退默认值，不把坏参数发给 API。workflow 用
+   `vars.KIMI_REVIEW_REASONING_EFFORT` / `vars.KIMI_REVIEW_MAX_COMPLETION_TOKENS`
+   覆盖而不改 pin。K3.1 Pro 始终思考，PR #103 曾在 16,384 tokens 截断并报
+   `Failed to parse Kimi response as JSON`。**注意**：官方非流式请求服务端超时为
+   900 s；fork 的 1500 s 只是客户端计时器，`max` 只建议用于关键且较小的 PR；
+   跑 `max` 前先用 `high` 观察耗时，若接近 900 s 则先拆分 PR 或改流式实现。
+   其余请求与上游 bundle 均未改动；升级上游前先确认其是否已提供可配置超时。
 
 ---
 
@@ -390,3 +396,5 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 `kimi-review.yml` 不得出现 UA 伪造字面量、`NODE_OPTIONS`、`api.kimi.com`、`pull_request_target`；必须保留 `fail_on: never`、`continue-on-error: true`、顶层 `contents: read`、job 内 `pull-requests: write` + `checks: write`、`branches: [main, upload]`。
 
 2026-12-19 追加：必须保留 `Label AI-generated review output` 步骤（显式「AI 生成内容声明」）、`no-ai-review` 标签/`<!-- no-ai-review -->` 描述标记的跳过条件、`Guard — skip review if PR touches credential-bearing files` 的 fail-closed 守卫，以及 `MOONSHOT_API_KEY` 缺失时的 `Kimi Code Review skipped` warning 预检（不阻断合并）。
+
+2026-12-31 追加：`reasoning_effort` 与 `max_completion_tokens` 必须保留在 `with:` 中并分别默认 `high` 与 `131072`，允许由 `KIMI_REVIEW_REASONING_EFFORT` / `KIMI_REVIEW_MAX_COMPLETION_TOKENS` 仓库变量覆盖；fork pin 必须是完整 40 位 SHA，不得退回 `410fe32` 的 `low` / `65536` 配置。
