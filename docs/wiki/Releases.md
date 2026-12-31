@@ -1,8 +1,8 @@
 # 发布索引
 
-> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `63ea27a`
 > **事实来源**：仓库 `PATCH-NOTES.md`、`worklog.md`、GitHub Releases
-> **最后核对**：2026-12-05 · 核对方式：`curl -s https://api.github.com/repos/YDW99/Regalia/releases`
+> **最后核对**：2026-12-31 · 核对方式：`curl -s https://api.github.com/repos/YDW99/Regalia/releases`
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->
@@ -13,10 +13,11 @@
 
 ## 已发布的版本
 
-GitHub Releases 当前有 **17 个** release：
+GitHub Releases 当前有 **18 个** release：
 
 ```
-v1.2.3  2026-11-23   ← 最新已发布
+v1.2.4  2026-12-22   ← 最新已发布
+v1.2.3  2026-11-23
 v1.2.2  2026-07-14
 v1.2.1  2026-07-14
 v1.2.0  2026-07-12
@@ -35,9 +36,9 @@ v1.0.1  2026-06-16
 v1.0.0  2026-06-15
 ```
 
-每个 release 附带 `Regalia-<版本>-release.apk`（如最新一版的 `Regalia-v1.2.3-release.apk`）、`README.zip`、`LICENSE.NOTICE.zip` 与中英双语手册（`Regalia-v<版本>-manual-{zh,en}.html`）。
+每个 release 附带 `Regalia-<版本>-release.apk`（如最新一版的 `Regalia-v1.2.4-release.apk`）、`README.zip`、`LICENSE.NOTICE.zip` 与中英双语手册（`Regalia-v<版本>-manual-{zh,en}.html`）。
 
-> ⚠️ **注意版本号的差异**：仓库 `version.properties` 当前是分支开发版 **v1.2.5 / 10205**；GitHub Releases 已发布的最新正式版是 **v1.2.4 / 10204**（tag `v1.2.4` 指向 `main` `a41095b`）。v1.2.5 代码在 `upload` 分支开发中，**尚未发布为 Release**，外部下载链接请继续使用 v1.2.4 正式 Release 链接（`PATCH-NOTES.md` 的 round-96 条目里明确写了"1.2.4 APK 重签"属于"未做"事项）。**普通用户请下载 v1.2.3**。
+> ⚠️ **注意版本号的差异**：仓库 `version.properties` 当前是分支开发版 **v1.2.5 / 10205**；GitHub Releases 已发布的最新正式版是 **v1.2.4 / 10204**（tag `v1.2.4` 指向 `main` `a41095b`）。v1.2.5 代码在 `upload` 分支开发中，**尚未发布为 Release**，外部下载链接请继续使用 v1.2.4 正式 Release 链接（`PATCH-NOTES.md` 的 round-96 条目里明确写了"1.2.4 APK 重签"属于"未做"事项）。**普通用户请下载 v1.2.4**。
 
 查询命令：
 
@@ -54,7 +55,7 @@ curl -s https://api.github.com/repos/YDW99/Regalia/releases \
 | `main` 分支 | 落后于 `upload` |
 | 开发版本 | v1.2.5 / versionCode 10205 |
 | 最新已发布 Release | v1.2.4 / versionCode 10204（tag `v1.2.4`） |
-| 最新内部轮次 | **round-151 为固定审查基线**；**round-152 为本地修复工作树** —— 去误报后的全量审查修复，未执行远端写操作 |
+| 最新内部轮次 | **round-195**（基于 v1.2.5 的修复分支，待合并）；已合并基线为 round-194b |
 
 分支：
 

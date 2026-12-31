@@ -161,8 +161,12 @@ group('B', () => {
   check(bOpts.includes('D11') && bOpts.includes('SD19') && !bOpts.includes('D29'),
     'B09 _buildEvalHTML opts.depth/seldepth take precedence over globals', bOpts);
   const bOmit = run("_buildEvalHTML({emoji:'🙂',desc:'略优',score:'+0.8'},{omitWdl:true,depth:11})");
-  check(!bOmit.includes('80%W') && !bOmit.includes('胜10%') && !bOmit.includes('%L'),
-    'B10 opts.omitWdl suppresses global WDL fallback', bOmit);
+  check(!/\d+%/.test(bOmit) && !/胜|和|负|WDL|%W|%D|%L/.test(bOmit),
+    'B10 opts.omitWdl suppresses global WDL fallback (no WDL percentage output)', bOmit);
+  const bDefaultWdl = run("_buildEvalHTML({emoji:'🙂',desc:'略优',score:'+0.8'},{depth:11})");
+  check(/\d+%/.test(bDefaultWdl) && (bDefaultWdl.includes('胜1%') || bDefaultWdl.includes('1%W')) &&
+    (bDefaultWdl.includes('负98%') || bDefaultWdl.includes('98%L')),
+    'B10b default path (omitWdl unset) still outputs win/draw/loss percentages', bDefaultWdl);
   check(!run("_buildEvalHTML({emoji:'🙂',desc:'略优',score:'+0.8'},{})").includes('12K'),
     'B11 default _buildEvalHTML without opts.progress hides throughput ticker');
 
@@ -536,6 +540,56 @@ group('I', () => {
   check(staticHtml.includes('http-equiv="Content-Security-Policy"') && staticHtml.includes("script-src 'none'") && staticHtml.includes("object-src 'none'") && !staticHtml.includes('<script'),
     'I06 static export carries tightened script-src none CSP meta and contains no scripts');
   sr("document.querySelector=globalThis.__oldQSE;AndroidBridge.exportStatsHTML=function(){};");
+});
+
+// =====================================================================
+// R195 — fixes for the round-195 review items
+// =====================================================================
+group('R195', () => {
+  // R195-01: rejected mainline SAN tokens must not shift the displayed ply
+  // of an explicit-anchor variation move.
+  const r195_1 = plain(sr(`(function(){_payload={pgn:'1. zzz zzz 2. e4 e5 (2... c5)',moveRecords:null,evals:null,playerColor:'white'};_parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_variations=[];const p=parsePGN(_payload.pgn);renderPGNText(p,null,null);selectVariationMove(0,0);const m=_variationMoves[_variationMoves.length-1];return {displayPly:m&&m.displayPly,mainIdxReplaced:_variationMeta&&_variationMeta.mainIdxReplaced,html:document.getElementById('content').innerHTML};})()`));
+  check(r195_1.displayPly === 3 && r195_1.mainIdxReplaced === 3 && r195_1.html.indexOf('第 2步（黑方）') >= 0,
+    'R195-01 skipped rejected SAN keeps variation move display ply (c5 shows 2... c5)', r195_1);
+
+  // R195-02: live depth/seldepth belong to the viewed step in batch and manual eval.
+  const r195_2 = plain(run(`(function(){reviewMode=true;playerColor='white';_reviewEvalCache.clear();reviewStep=2;
+    _reviewAnalyzeAllActive=true;_evalRequestBatchGen=1;_reviewAnalyzeStep=2;_sfDepth=18;_sfSeldepth=25;_evalLoading=false;
+    const batchCur=_reviewEvalBarExtraOpts();
+    _reviewAnalyzeStep=1;const batchOther=_reviewEvalBarExtraOpts();
+    _reviewAnalyzeAllActive=false;_evalRequestBatchGen=0;_evalLoading=true;_reviewEvalRequestedStep=2;
+    const manualCur=_reviewEvalBarExtraOpts();
+    _reviewEvalRequestedStep=1;const manualOther=_reviewEvalBarExtraOpts();
+    _evalLoading=false;_reviewEvalRequestedStep=-1;_reviewAnalyzeStep=-1;_sfDepth=0;_sfSeldepth=0;
+    return {batchCur:batchCur,batchOther:batchOther,manualCur:manualCur,manualOther:manualOther};})()`));
+  check(r195_2.batchCur.depth === 18 && r195_2.batchCur.seldepth === 25 &&
+    r195_2.batchOther.depth === 0 && r195_2.batchOther.seldepth === 0 &&
+    r195_2.manualCur.depth === 18 && r195_2.manualCur.seldepth === 25 &&
+    r195_2.manualOther.depth === 0,
+    'R195-02 batch/manual live depth and seldepth fall back only for the viewed step', r195_2);
+
+  // R195-03: the FEN-specific fallback warning is only shown for a real [FEN]
+  // header, not for every parse failure.
+  sr(`_lang='zh';_payload={pgn:'',moveRecords:null,evals:null};_parsedCacheKey=null;_parsedCacheResult=null;render();`);
+  const r195_3empty = sr("document.getElementById('content').innerHTML");
+  sr(`_lang='zh';_payload={pgn:'[FEN "not a fen"]\\n*',moveRecords:null,evals:null};_parsedCacheKey=null;_parsedCacheResult=null;render();`);
+  const r195_3fen = sr("document.getElementById('content').innerHTML");
+  check(r195_3empty.indexOf('PGN 解析失败') >= 0 && r195_3empty.indexOf('data-invalid-fen-warn') < 0 &&
+    r195_3fen.indexOf('data-invalid-fen-warn') >= 0,
+    'R195-03 invalid-FEN warning is FEN-header specific (generic parse failure shows pgn_parse_error only)',
+    { empty: r195_3empty, fen: r195_3fen });
+
+  // R195-04: the perspective toggle keeps keyboard focus across the re-render.
+  const r195_4key = sr("(function(){return _statsA11yMoveKey({getAttribute:function(k){return k==='data-view-color-toggle'?'1':null;},id:''});})()");
+  const r195_4focus = plain(sr(`(function(){const orig=document.getElementById;let got=null;const btn={getAttribute:function(){return null;},setAttribute:function(){},focus:function(){got='viewcolor';}};const root={querySelector:function(sel){return sel==='[data-view-color-toggle]'?btn:null;}};document.getElementById=function(id){return id==='content'?root:null;};_statsAfterRender('viewcolor');document.getElementById=orig;return got;})()`));
+  check(r195_4key === 'viewcolor' && r195_4focus === 'viewcolor',
+    'R195-04 perspective toggle has a focus key and focus is restored after render', { key: r195_4key, focus: r195_4focus });
+
+  // R195-05: the static export drops the perspective toggle entirely.
+  const r195_5src = statsScriptText.slice(statsScriptText.indexOf('function _exportStaticHTML'), statsScriptText.indexOf('function _exportFullHTML'));
+  check(r195_5src.indexOf("querySelectorAll('[data-view-color-toggle]')") >= 0 &&
+    r195_5src.indexOf('[data-view-color-toggle]') >= 0,
+    'R195-05 static export removes [data-view-color-toggle] elements');
 });
 
 console.log('round193-eval-player-report: passed=' + passed + ' failed=' + failed);

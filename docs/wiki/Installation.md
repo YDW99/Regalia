@@ -1,8 +1,8 @@
 # 安装与首次启动
 
-> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `63ea27a`
 > **事实来源**：仓库 `README.md` 的 Download / Requirements 章节、`Manual/Regalia-v1.2.4-manual-zh.html`
-> **最后核对**：2026-12-05 · 核对方式：`grep -n -A20 "## Download" README.md`
+> **最后核对**：2026-12-31 · 核对方式：`grep -n -A20 "## Download" README.md`
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->

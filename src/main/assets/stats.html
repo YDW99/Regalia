@@ -6681,16 +6681,18 @@ function renderPGNText(parsed,evalData,comments){
   return h;
 }
 
-function _renderInvalidFenFallback(){
+function _renderInvalidFenFallback(showFenWarn){
   const rawPgn=(_payload&&typeof _payload.pgn==='string')?_payload.pgn:'';
   const hdrs={};
-  const hdrRe=/^\s*\[\s*([A-Za-z][A-Za-z0-9_]*)\s+"([^"]*)"\s*\]/gm;
+  // R195-03: horizontal whitespace only at the line start — a cross-line \s*
+  // could backtrack quadratically over a long whitespace-only PGN.
+  const hdrRe=/^[^\S\r\n]*\[[^\S\r\n]*([A-Za-z][A-Za-z0-9_]*)[^\S\r\n]*"([^"]*)"[^\S\r\n]*\]/gm;
   let m=null;
   while((m=hdrRe.exec(rawPgn))!==null){if(hdrs[m[1]]===undefined)hdrs[m[1]]=m[2];}
   let h='<main id="main" tabindex="-1">';
   h+='<div class="section" data-invalid-fen-fallback="1" role="alert" style="border:1px solid #c0392b;background:rgba(192,57,43,.14)">';
   h+='<h2 style="color:#e74c3c;margin-top:0">'+_escFEN(T('pgn_parse_error'))+'</h2>';
-  h+='<div class="loading" style="color:var(--text);text-align:left;padding:6px 0">'+_escFEN(T('invalid_fen_header_warn'))+'</div>';
+  if(showFenWarn)h+='<div class="loading" style="color:var(--text);text-align:left;padding:6px 0" data-invalid-fen-warn="1">'+_escFEN(T('invalid_fen_header_warn'))+'</div>';
   h+='</div>';
   h+='<div class="section"><h2>'+_escFEN(T('metadata'))+'</h2><table>';
   const keys=Object.keys(hdrs);
@@ -6712,7 +6714,12 @@ function render(){
   }
   const parsed=_getParsed(); // v1.2.3 round-48 (PERF-2): cached parse (keyed by _payload.pgn)
   if(!parsed){
-    document.getElementById('content').innerHTML=_renderInvalidFenFallback();
+    // R195-03: the FEN-specific warning is only valid when the raw PGN really
+    // carries a [FEN "..."] header; any other parse failure shows only the
+    // generic pgn_parse_error heading.
+    const _rawPgn=(_payload&&typeof _payload.pgn==='string')?_payload.pgn:'';
+    const _hasFenHeader=/^[^\S\r\n]*\[[^\S\r\n]*FEN[^\S\r\n]*"[^"]*"[^\S\r\n]*\]/m.test(_rawPgn);
+    document.getElementById('content').innerHTML=_renderInvalidFenFallback(_hasFenHeader);
     return;
   }
   // v1.0.3: Reset the _variations array before each render — it gets repopulated
@@ -6914,6 +6921,11 @@ function selectVariationMove(varId,varClickedIdx){
     };
     const _replaceLeft=(leftMove!==null&&leftColor===startTurn);
     const prefixLen=_replaceLeft?beforeCount-1:beforeCount;
+    // R195-01: prefixLen/beforeCount are COMPRESSED moves[] indices. The
+    // displayed ply of a variation move must come from the original SAN
+    // ordinal anchorTokenIdx (relative to the leading-placeholder base), so
+    // skipped/rejected mainline SAN tokens do not shift its move number.
+    const _anchorPly=Math.max(0,(typeof v.anchorTokenIdx==='number'&&v.anchorTokenIdx>=0)?v.anchorTokenIdx:0);
     let startState;
     if(_replaceLeft&&leftMove.preState)startState=_cloneStatsState(leftMove.preState);
     else if(prefixLen>0&&parsed.moves[prefixLen-1])startState=_cloneStatsState(parsed.moves[prefixLen-1].state);
@@ -6928,7 +6940,7 @@ function selectVariationMove(varId,varClickedIdx){
       played.push({
         notation:r.notation,from:r.from,to:r.to,piece:r.piece,captured:r.captured,
         state:{...r.postState},preState:{...curState},tokenIdx:-1,
-        displayPly:prefixLen+i,isVariation:true
+        displayPly:_anchorPly+i,isVariation:true
       });
       curState=r.postState;
     }
@@ -6938,7 +6950,7 @@ function selectVariationMove(varId,varClickedIdx){
     for(let i=0;i<prefixLen;i++)synthMoves.push(parsed.moves[i]);
     for(let i=0;i<played.length&&i<=effIdx;i++)synthMoves.push(played[i]);
     _variationMoves=synthMoves;
-    _variationMeta={varId,varClickedIdx:effIdx,requestedVarClickedIdx:varClickedIdx,playedVarCount:played.length>0?effIdx+1:0,varCount:played.length>0?effIdx+1:0,maxVarIdx,maxVarIdxComputed:maxVarIdx,mainIdxReplaced:Math.max(0,beforeCount-1),startTurn:startTurn};
+    _variationMeta={varId,varClickedIdx:effIdx,requestedVarClickedIdx:varClickedIdx,playedVarCount:played.length>0?effIdx+1:0,varCount:played.length>0?effIdx+1:0,maxVarIdx,maxVarIdxComputed:maxVarIdx,mainIdxReplaced:_anchorPly,startTurn:startTurn};
     _selectedMoveIdx=-1;
     _fenSelected=false;
     render();
@@ -7217,6 +7229,7 @@ document.addEventListener('keydown',function(e){
 },false);
 function _statsA11yMoveKey(el){
   if(!el||!el.getAttribute)return null;
+  if(el.getAttribute('data-view-color-toggle'))return 'viewcolor';
   const k=el.getAttribute('data-move-idx');
   if(k)return k;
   if(el.id==='fenChip')return 'fen';
@@ -7229,6 +7242,7 @@ function _statsAfterRender(focusKey){
     let opt=null;
     if(focusKey){
       if(focusKey==='fen')opt=document.getElementById('fenChip');
+      else if(focusKey==='viewcolor')opt=root.querySelector('[data-view-color-toggle]');
       else opt=root.querySelector('[data-move-idx="'+focusKey+'"]');
     }
     if(!opt)opt=root.querySelector('.pgn-display [role="option"][tabindex="0"]');
@@ -7247,6 +7261,7 @@ document.addEventListener('keydown',function(e){
   const key=_statsA11yMoveKey(t);
   if(!key)return;
   if(e.key==='Enter'||e.key===' '){e.preventDefault();t.click();return;}
+  if(key==='viewcolor')return;
   if(e.key!=='ArrowDown'&&e.key!=='ArrowUp'&&e.key!=='ArrowLeft'&&e.key!=='ArrowRight'&&e.key!=='Home'&&e.key!=='End')return;
   const list=Array.prototype.slice.call(document.querySelectorAll('.pgn-display [data-move-idx][role="option"]')).filter(function(el){return el.getAttribute('aria-disabled')!=='true';});
   if(!list.length)return;
@@ -7331,6 +7346,10 @@ function _exportStaticHTML(){
     //   button text. A localized or icon-font change must not make the
     //   buttons leak into the export, and the #statsBoardOuter block must stay.
     contentClone.querySelectorAll('[data-stats-nav]').forEach(function(el){el.remove();});
+    // R195-05: the perspective toggle is an interactive control; the static
+    // (FEN-only) export must not keep a dead button (its onclick is stripped
+    // above but the element would remain without this removal).
+    contentClone.querySelectorAll('[data-view-color-toggle]').forEach(function(el){el.remove();});
     contentHTML=contentClone.innerHTML;
   }
   const langAttr=_lang==='zh'?'zh':'en';

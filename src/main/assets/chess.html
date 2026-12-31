@@ -15629,6 +15629,7 @@ function _evalBarExtrasHTML(opts){
 }
 function _reviewEvalBarExtraOpts(){
   const _batchLive=(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive&&typeof _evalRequestBatchGen!=='undefined'&&_evalRequestBatchGen>0);
+  const _batchViewingStep=(_batchLive&&typeof _reviewAnalyzeStep!=='undefined'&&typeof reviewStep!=='undefined'&&_reviewAnalyzeStep===reviewStep);
   const _manualLive=(!_batchLive&&_evalLoading
     &&typeof _reviewEvalRequestedStep!=='undefined'&&typeof reviewStep!=='undefined'
     &&_reviewEvalRequestedStep===reviewStep);
@@ -15640,8 +15641,13 @@ function _reviewEvalBarExtraOpts(){
     if(ce.kind!=='terminal'&&Number.isFinite(ce.wdlW)&&Number.isFinite(ce.wdlD)&&Number.isFinite(ce.wdlL)&&ce.wdlW>=0&&ce.wdlD>=0&&ce.wdlL>=0){
       o.wdl={w:ce.wdlW,d:ce.wdlD,l:ce.wdlL};delete o.omitWdl;
     }
-  }else if(_manualLive){
+  }else if(_batchViewingStep||_manualLive){
+    // R195-02: a live search for the step the user is viewing must contribute
+    // depth/seldepth even while the batch is running. Without this the extras
+    // block (dVal > 0) hid D/SD/nodes/NPS during analyze-all. Other steps keep
+    // depth 0 so another position's live depth never leaks into the bar.
     o.depth=_sfDepth;
+    o.seldepth=_sfSeldepth;
   }
   return o;
 }
