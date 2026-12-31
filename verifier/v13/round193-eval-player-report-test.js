@@ -548,13 +548,19 @@ group('I', () => {
 group('R195', () => {
   // R195-01: rejected mainline SAN tokens must not shift the displayed ply
   // of an explicit-anchor variation move.
-  const r195Var = (pgn, vid, idx) => plain(sr(`(function(){_payload={pgn:${JSON.stringify(pgn)},moveRecords:null,evals:null,playerColor:'white'};_parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_variations=[];const p=parsePGN(_payload.pgn);renderPGNText(p,null,null);selectVariationMove(${vid},${idx});const m=_variationMoves[_variationMoves.length-1];return {displayPly:m&&m.displayPly,mainIdxReplaced:_variationMeta&&_variationMeta.mainIdxReplaced,html:document.getElementById('content').innerHTML};})()`));
+  const r195Var = (pgn, vid, idx) => {
+    stats.__r195 = {pgn: pgn, vid: vid, idx: idx};
+    return plain(sr(`(function(){_payload={pgn:globalThis.__r195.pgn,moveRecords:null,evals:null,playerColor:'white'};_parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_variations=[];const p=parsePGN(_payload.pgn);renderPGNText(p,null,null);selectVariationMove(globalThis.__r195.vid,globalThis.__r195.idx);const m=_variationMoves[_variationMoves.length-1];return {displayPly:m&&m.displayPly,mainIdxReplaced:_variationMeta&&_variationMeta.mainIdxReplaced,html:document.getElementById('content').innerHTML};})()`));
+  };
   const r195_1 = r195Var('1. zzz zzz 2. e4 e5 (2... c5)', 0, 0);
   check(r195_1.displayPly === 3 && r195_1.mainIdxReplaced === 3 && r195_1.html.indexOf('第 2步（黑方）') >= 0,
     'R195-01 skipped rejected SAN keeps variation move display ply (c5 shows 2... c5)', r195_1);
   const r195_1b = r195Var('1. e4 e5 (2. Nf3 Nc6) *', 0, 0);
   check(r195_1b.displayPly === 2 && r195_1b.html.indexOf('第 2步（白方）') >= 0,
     'R195-01b continuation variation starts at the ply after the anchor (Nf3 shows 2. Nf3)', r195_1b);
+  const r195_1c = r195Var('1. e4 + e5 (2. Nf3 Nc6) *', 0, 1);
+  check(r195_1c.displayPly === 3 && r195_1c.html.indexOf('第 2步（黑方）') >= 0,
+    'R195-01c standalone check suffix does not advance the anchor SAN ordinal (Nc6 shows 2... Nc6)', r195_1c);
 
   // R195-02: live depth/seldepth snapshot is independent of navigation cache
   // and only applies to the viewed step in batch and manual eval.
@@ -584,7 +590,8 @@ group('R195', () => {
   // rules (quoted or unquoted, CR newlines, tags sharing a line) and never
   // fires for a generic parse failure.
   const r195_3html = pgn => {
-    sr(`_lang='zh';_payload={pgn:${JSON.stringify(pgn)},moveRecords:null,evals:null};_parsedCacheKey=null;_parsedCacheResult=null;render();`);
+    stats.__r195pgn = pgn;
+    sr("_lang='zh';_payload={pgn:globalThis.__r195pgn,moveRecords:null,evals:null};_parsedCacheKey=null;_parsedCacheResult=null;render();");
     return sr("document.getElementById('content').innerHTML");
   };
   const r195_3empty = r195_3html('');
@@ -592,13 +599,17 @@ group('R195', () => {
   const r195_3unquoted = r195_3html('[FEN not-a-fen]\n*');
   const r195_3cr = r195_3html('[FEN "not a fen"]\r*');
   const r195_3sameline = r195_3html('[Event "x"] [FEN "not a fen"]\n*');
+  const r195_3crlines = r195_3html('[Event "x"]\r[FEN "not a fen"]\r*');
   check(r195_3empty.indexOf('PGN 解析失败') >= 0 && r195_3empty.indexOf('data-invalid-fen-warn') < 0 &&
     r195_3fen.indexOf('data-invalid-fen-warn') >= 0 &&
     r195_3unquoted.indexOf('data-invalid-fen-warn') >= 0 &&
     r195_3cr.indexOf('data-invalid-fen-warn') >= 0 &&
-    r195_3sameline.indexOf('data-invalid-fen-warn') >= 0,
-    'R195-03 invalid-FEN warning is FEN-header specific and follows parsePGN header rules',
-    { empty: r195_3empty, fen: r195_3fen, unquoted: r195_3unquoted, cr: r195_3cr, sameline: r195_3sameline });
+    r195_3sameline.indexOf('data-invalid-fen-warn') >= 0 &&
+    r195_3crlines.indexOf('data-invalid-fen-warn') >= 0 &&
+    r195_3sameline.indexOf('<th>FEN</th>') >= 0 &&
+    r195_3crlines.indexOf('<th>FEN</th>') >= 0,
+    'R195-03 invalid-FEN warning is FEN-header specific and follows parsePGN header rules (incl. same-line tags and CR metadata)',
+    { empty: r195_3empty, fen: r195_3fen, unquoted: r195_3unquoted, cr: r195_3cr, sameline: r195_3sameline, crlines: r195_3crlines });
 
   // R195-04: the perspective toggle keeps keyboard focus across the re-render
   // without destroying the move-list roving cursor.

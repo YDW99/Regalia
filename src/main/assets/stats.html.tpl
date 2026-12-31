@@ -6310,10 +6310,13 @@ function renderPGNText(parsed,evalData,comments){
       i++;
     }
     if(i>_rawStart){
-      result+=_escFEN(movetext.substring(_rawStart,i));
+      const _rawTok=movetext.substring(_rawStart,i);
+      result+=_escFEN(_rawTok);
       // v1.2.4 round-169 (#45): parsePGN skips a bare digit token (no dots) without
       //   allocating a SAN ordinal — 42 is shown as-is but must not shift the mapping.
-      if(!/^\d+$/.test(movetext.substring(_rawStart,i)))_moveIdx++;
+      // R195-01c: parsePGN also skips suffix-only tokens (+, #, +!?, !?...), whose
+      //   core after _splitSanSuffix is empty; they must not advance _moveIdx either.
+      if(!/^\d+$/.test(_rawTok)&&_splitSanSuffix(_rawTok).core!=='')_moveIdx++;
     }else{
       // v1.2.4 round-188 (F-04): same linear fallback as the variation loop.
       if(movetext[i]>='0'&&movetext[i]<='9'){
@@ -6354,31 +6357,40 @@ function _statsSkipHeaderWs(line,i){
   while(i<line.length&&_statsIsHeaderWs(line.charAt(i)))i++;
   return i;
 }
-function _statsParseHeaderLine(line,hdrs){
-  if(line.endsWith('\r'))line=line.slice(0,-1);
-  let i=_statsSkipHeaderWs(line,0);
-  if(line.charAt(i)!=='[')return;
+function _statsParseHeaderAt(line,i,hdrs){
+  i=_statsSkipHeaderWs(line,i);
+  if(line.charAt(i)!=='[')return -1;
   i=_statsSkipHeaderWs(line,i+1);
-  if(!_statsIsHeaderNameStart(line.charAt(i)))return;
+  if(!_statsIsHeaderNameStart(line.charAt(i)))return -1;
   const keyStart=i;
   i++;
   while(i<line.length&&_statsIsHeaderNameChar(line.charAt(i)))i++;
   const key=line.slice(keyStart,i);
   i=_statsSkipHeaderWs(line,i);
-  if(line.charAt(i)!=='"')return;
+  if(line.charAt(i)!=='"')return -1;
   const valueStart=i+1;
   i=valueStart;
   while(i<line.length&&line.charAt(i)!=='"')i++;
-  if(i>=line.length)return;
+  if(i>=line.length)return -1;
   const value=line.slice(valueStart,i);
   i=_statsSkipHeaderWs(line,i+1);
-  if(line.charAt(i)!==']')return;
+  if(line.charAt(i)!==']')return -1;
   if(hdrs[key]===undefined)hdrs[key]=value;
+  return i+1;
 }
 function _statsPgnHeaderMap(rawPgn){
   const hdrs={};
-  const lines=rawPgn.split('\n');
-  for(let li=0;li<lines.length;li++)_statsParseHeaderLine(lines[li],hdrs);
+  // Normalise CR/CRLF and parse multiple tags that share a line.
+  const lines=rawPgn.replace(/\r/g,'\n').split('\n');
+  for(let li=0;li<lines.length;li++){
+    const line=lines[li];
+    let pos=0;
+    for(;;){
+      const next=_statsParseHeaderAt(line,pos,hdrs);
+      if(next<0)break;
+      pos=next;
+    }
+  }
   return hdrs;
 }
 function _renderInvalidFenFallback(showFenWarn){
