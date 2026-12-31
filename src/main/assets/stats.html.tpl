@@ -3307,74 +3307,97 @@ function _statsPlayerCardShell(inner,playerColor,extraAttrs,ariaLabel,withToggle
     +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><h2 style="margin:0">'+T('player_eval')+'</h2>'+(withToggle!==false?_statsViewToggleBtnHtml(playerColor):'')+'</div>'
     +inner+'</div>';
 }
-function _statsPlayerEvaluationHtml(parsed,evalData,selection){
-  // Self-contained: round188 E09-E11 extracts only this function into a minimal VM.
-  const pc=(typeof _statsPlayerViewColor==='function')?_statsPlayerViewColor():(typeof _statsViewColor!=='undefined'&&(_statsViewColor==='white'||_statsViewColor==='black')?_statsViewColor:((_payload&&_payload.playerColor)==='black'?'black':'white'));
-  const esc=typeof _escFEN==='function'?_escFEN:function(s){return String(s==null?'':s);};
-  const lbl=String(T('player_eval'));
-  const tog='<button type="button" class="btn" data-view-color-toggle="1" aria-pressed="'+(pc!=='black'?'true':'false')+'" title="'+esc(T('toggle_pov_hint'))+'" style="font-size:.7rem;padding:3px 8px;margin-left:auto" onclick="_statsToggleViewColor()">'+esc(pc!=='black'?T('view_white'):T('view_black'))+'</button>';
-  const card=function(inner,extra,aria){
-    return '<div class="section" data-player-eval="1" role="status" '+(extra||'')+' aria-label="'+esc(aria)+'">'
-      +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><h2 style="margin:0">'+esc(lbl)+'</h2>'+tog+'</div>'
-      +inner+'</div>';
-  };
-  const body=function(em,tx,wl,wlOuter){
-    return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:1.45rem" aria-hidden="true">'+em+'</span><span style="font-size:1.02rem;font-weight:600">'+esc(tx)+'</span><span style="color:var(--muted)">'+(wlOuter?('('+esc(T('white_eval'))+': '+esc(wl)+')'):('('+esc(wl)+')'))+'</span></div>';
-  };
-  const repOf=function(e){
-    if(!e||!Number.isFinite(e.eval))return null;
-    if(typeof evalPlayerEntryReport==='function')return evalPlayerEntryReport(e,pc);
-    if(e.kind==='terminal'||e.result==='1-0'||e.result==='0-1'||e.result==='1/2-1/2'){
-      if(e.result!=='1-0'&&e.result!=='0-1')return {emoji:'🤝',descKey:'draw_game'};
-      const pw=(pc==='white')===(e.result==='1-0');
-      return {emoji:pw?'🏆':'💀',descKey:pw?'player_win':'player_loss'};
-    }
-    const r=evalPlayerReport(_statsEvalWhiteValue(e),pc);
-    return r?{emoji:r.emoji,descKey:r.descKey}:null;
-  };
-  if(selection&&typeof selection==='object'){
-    if(selection.mode==='initial'){
-      const m=T('no_eval_for_position');
-      return card('<div class="loading">'+esc(m)+'</div>', 'data-player-eval-empty="1" data-eval-source="initial"', lbl+': '+m);
-    }
-    if(selection.mode==='variation'){
-      const m=T('no_eval_for_variation');
-      return card('<div class="loading" data-no-var-eval="1">'+esc(m)+'</div>', 'data-player-eval-empty="1" data-eval-source="variation-none"', lbl+': '+m);
-    }
-    if(selection.mode==='main'){
-      const e=selection.entry,r=repOf(e);
-      if(r){
-        const d=T(r.descKey),wl=_statsEvalLabel(e);
-        return card(body(r.emoji,d,wl,false),'data-eval-source="main"',lbl+': '+r.emoji+' '+d+'; '+T('white_eval')+': '+wl);
-      }
-      const m=T('no_eval_for_position');
-      return card('<div class="loading" data-no-pos-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="main-none"',lbl+': '+m);
-    }
+function _statsPlayerEvalColor(){
+  if(typeof _statsPlayerViewColor==='function')return _statsPlayerViewColor();
+  if(typeof _statsViewColor!=='undefined'&&(_statsViewColor==='white'||_statsViewColor==='black'))return _statsViewColor;
+  return ((_payload&&_payload.playerColor)==='black')?'black':'white';
+}
+function _statsPlayerEvalToggleHtml(pc,esc){
+  const pressed=(pc==='black')?'false':'true';
+  const viewLbl=(pc==='black')?T('view_black'):T('view_white');
+  return '<button type="button" class="btn" data-view-color-toggle="1" aria-pressed="'+pressed+'" title="'+esc(T('toggle_pov_hint'))+'" style="font-size:.7rem;padding:3px 8px;margin-left:auto" onclick="_statsToggleViewColor()">'+esc(viewLbl)+'</button>';
+}
+function _statsPlayerEvalCardHtml(lbl,tog,esc,inner,extra,aria){
+  return '<div class="section" data-player-eval="1" role="status" '+(extra||'')+' aria-label="'+esc(aria)+'">'
+    +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><h2 style="margin:0">'+esc(lbl)+'</h2>'+tog+'</div>'
+    +inner+'</div>';
+}
+function _statsPlayerEvalBodyHtml(esc,em,tx,wl,wlOuter){
+  const wlStr=wlOuter?('('+esc(T('white_eval'))+': '+esc(wl)+')'):('('+esc(wl)+')');
+  return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:1.45rem" aria-hidden="true">'+em+'</span><span style="font-size:1.02rem;font-weight:600">'+esc(tx)+'</span><span style="color:var(--muted)">'+wlStr+'</span></div>';
+}
+function _statsPlayerEvalReportOf(e,pc){
+  if(!e||!Number.isFinite(e.eval))return null;
+  if(typeof evalPlayerEntryReport==='function')return evalPlayerEntryReport(e,pc);
+  if(e.kind==='terminal'||e.result==='1-0'||e.result==='0-1'||e.result==='1/2-1/2'){
+    if(e.result!=='1-0'&&e.result!=='0-1')return {emoji:'🤝',descKey:'draw_game'};
+    const pw=(pc==='white')===(e.result==='1-0');
+    return {emoji:pw?'🏆':'💀',descKey:pw?'player_win':'player_loss'};
   }
-  if(!Array.isArray(evalData)||evalData.length===0)return '';
-  let e=null;
-  for(let i=evalData.length-1;i>=0;i--){if(evalData[i]){e=evalData[i];break;}}
-  if(!e)return '';
+  const r=evalPlayerReport(_statsEvalWhiteValue(e),pc);
+  return r?{emoji:r.emoji,descKey:r.descKey}:null;
+}
+function _statsPlayerEvalSelectionHtml(selection,ctx){
+  const lbl=ctx.lbl,esc=ctx.esc;
+  if(selection.mode==='initial'){
+    const m=T('no_eval_for_position');
+    return ctx.card(lbl,'<div class="loading">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="initial"',lbl+': '+m,esc);
+  }
+  if(selection.mode==='variation'){
+    const m=T('no_eval_for_variation');
+    return ctx.card(lbl,'<div class="loading" data-no-var-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="variation-none"',lbl+': '+m,esc);
+  }
+  if(selection.mode==='main'){
+    const e=selection.entry,r=_statsPlayerEvalReportOf(e,ctx.pc);
+    if(r){
+      const d=T(r.descKey),wl=_statsEvalLabel(e);
+      return ctx.card(lbl,ctx.body(r.emoji,d,wl,false),'data-eval-source="main"',lbl+': '+r.emoji+' '+d+'; '+T('white_eval')+': '+wl,esc);
+    }
+    const m=T('no_eval_for_position');
+    return ctx.card(lbl,'<div class="loading" data-no-pos-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="main-none"',lbl+': '+m,esc);
+  }
+  return null;
+}
+function _statsPlayerEvalLatestHtml(e,ctx){
+  const pc=ctx.pc,lbl=ctx.lbl,esc=ctx.esc;
   let emoji='🔬',desc='',whiteLabel='—';
   if(e.kind==='terminal'){
-    if(e.result==='1/2-1/2'){emoji='🤝';desc=T('draw_game');whiteLabel=_statsEvalLabel(e);}
+    if(e.result==='1/2-1/2'){emoji='🤝';desc=T('draw_game');}
     else if(e.result==='1-0'||e.result==='0-1'){
       const playerWins=(pc==='white')===(e.result==='1-0');
       emoji=playerWins?'🏆':'💀';
       desc=T(playerWins?'player_win':'player_loss');
-      whiteLabel=_statsEvalLabel(e);
-    }else{
-      return '';
-    }
+    }else return '';
+    whiteLabel=_statsEvalLabel(e);
   }else{
-    const whiteValue=_statsEvalWhiteValue(e);
-    const report=evalPlayerReport(whiteValue,pc);
+    const report=evalPlayerReport(_statsEvalWhiteValue(e),pc);
     if(!report)return '';
     emoji=report.emoji;
     desc=T(report.descKey);
     whiteLabel=_statsEvalLabel(e);
   }
-  return card(body(emoji,desc,whiteLabel,true),'data-eval-source="latest"',lbl+': '+emoji+' '+desc+'; '+T('white_eval')+': '+whiteLabel);
+  return ctx.card(lbl,ctx.body(emoji,desc,whiteLabel,true),'data-eval-source="latest"',lbl+': '+emoji+' '+desc+'; '+T('white_eval')+': '+whiteLabel,esc);
+}
+function _statsPlayerEvaluationHtml(parsed,evalData,selection){
+  // round188 E09-E11 injects _statsPlayerEval* helpers into its minimal VM alongside this function.
+  const pc=_statsPlayerEvalColor();
+  const esc=typeof _escFEN==='function'?_escFEN:function(s){return String(s==null?'':s);};
+  const lbl=String(T('player_eval'));
+  const tog=_statsPlayerEvalToggleHtml(pc,esc);
+  const ctx={
+    pc:pc,lbl:lbl,esc:esc,
+    card:function(label,inner,extra,aria,_e){return _statsPlayerEvalCardHtml(label,tog,esc,inner,extra,aria);},
+    body:function(em,tx,wl,wlOuter){return _statsPlayerEvalBodyHtml(esc,em,tx,wl,wlOuter);}
+  };
+  if(selection&&typeof selection==='object'){
+    const selHtml=_statsPlayerEvalSelectionHtml(selection,ctx);
+    if(selHtml!==null)return selHtml;
+  }
+  if(!Array.isArray(evalData)||evalData.length===0)return '';
+  let e=null;
+  for(let i=evalData.length-1;i>=0;i--){if(evalData[i]){e=evalData[i];break;}}
+  if(!e)return '';
+  return _statsPlayerEvalLatestHtml(e,ctx);
 }
 
 // Render statistics
@@ -6086,8 +6109,13 @@ function renderPGNText(parsed,evalData,comments){
       // R196-02: infer from the anchor SAN ordinal itself (parity + start side),
       // so a rejected anchor token still contributes its ply to side inference.
       const _anchorOrd=_moveIdx-1;
-      const _anchorSide=(_anchorOrd>=0)?((((_anchorOrd%2===0)!==!!parsed.isBlackToMoveStart)?true:false)?'white':'black'):null;
-      let sideInferred=_anchorSide||((_leftArrIdx>=0)?(moverIsWhite(_leftArrIdx,parsed)?'white':'black'):(nextSide||'white'));
+      let _anchorSide=null;
+      if(_anchorOrd>=0){_anchorSide=((_anchorOrd%2===0)!==!!parsed.isBlackToMoveStart)?'white':'black';}
+      let sideInferred=_anchorSide;
+      if(sideInferred===null){
+        if(_leftArrIdx>=0)sideInferred=moverIsWhite(_leftArrIdx,parsed)?'white':'black';
+        else sideInferred=nextSide||'white';
+      }
       let varSideSet=false; // becomes true once we determine the side
       while(vi<variationText.length){
         if(variationText[vi]==='{'){
@@ -6360,7 +6388,7 @@ function renderPGNText(parsed,evalData,comments){
 // "tag at line start" match semantics as the previous expression.
 function _statsIsHeaderWs(c){return c===' '||c==='\t';}
 function _statsIsHeaderNameStart(c){
-  const code=c.charCodeAt(0);
+  const code=c.codePointAt(0);
   return (code>=65&&code<=90)||(code>=97&&code<=122);
 }
 function _statsIsHeaderNameChar(c){
@@ -6375,6 +6403,27 @@ function _statsSkipTagWs(text,i){
   }
   return i;
 }
+function _statsScanBareHeaderValue(text,i){
+  const vs=i;
+  while(i<text.length&&text.charAt(i)!==']'&&text.charAt(i)!=='['&&text.charAt(i)!=='\n')i++;
+  return {value:text.slice(vs,i).trim(),end:i,quoted:false};
+}
+function _statsScanQuotedHeaderValue(text,i){
+  const valueStart=i+1;
+  i=valueStart;
+  while(i<text.length){
+    const c=text.charAt(i);
+    if(c==='"')break;
+    if(c==='\\'){
+      const nx=text.charAt(i+1);
+      if(nx==='\n'||nx==='\r'||nx==='')return {value:'',end:-1,quoted:true};
+      i+=2;continue;
+    }
+    i++;
+  }
+  if(i>=text.length||text.charAt(i)!=='"')return {value:'',end:-1,quoted:true};
+  return {value:text.slice(valueStart,i),end:i+1,quoted:true};
+}
 function _statsParseHeaderAt(text,i,hdrs){
   i=_statsSkipTagWs(text,i);
   if(text.charAt(i)!=='[')return -1;
@@ -6385,36 +6434,12 @@ function _statsParseHeaderAt(text,i,hdrs){
   while(i<text.length&&_statsIsHeaderNameChar(text.charAt(i)))i++;
   const key=text.slice(keyStart,i);
   i=_statsSkipTagWs(text,i);
-  if(text.charAt(i)!=='"'){
-    // R196-04: accept unquoted tag values (e.g. [FEN invalid]), matching _pgnHeaderTags.
-    const _vs=i;
-    while(i<text.length&&text.charAt(i)!==']'&&text.charAt(i)!=='['&&text.charAt(i)!=='\n')i++;
-    const _rawVal=text.slice(_vs,i).trim();
-    if(!_rawVal)return -1;
-    if(text.charAt(i)===']'){
-      if(hdrs[key]===undefined)hdrs[key]=_rawVal;
-      return i+1;
-    }
-    return -1;
-  }
-  const valueStart=i+1;
-  i=valueStart;
-  while(i<text.length){
-    const c=text.charAt(i);
-    if(c==='"')break;
-    if(c==='\\'){
-      const nx=text.charAt(i+1);
-      if(nx==='\n'||nx==='\r'||nx===''){i=text.length;break;}
-      i+=2;continue;
-    }
-    i++;
-  }
-  if(i>=text.length||text.charAt(i)!=='"')return -1;
-  const value=text.slice(valueStart,i);
-  i=_statsSkipTagWs(text,i+1);
-  if(text.charAt(i)!==']')return -1;
-  if(hdrs[key]===undefined)hdrs[key]=value;
-  return i+1;
+  const sv=(text.charAt(i)==='"')?_statsScanQuotedHeaderValue(text,i):_statsScanBareHeaderValue(text,i);
+  if(sv.end<0||!sv.value)return -1;
+  const nextPos=_statsSkipTagWs(text,sv.end);
+  if(text.charAt(nextPos)!==']')return -1;
+  if(hdrs[key]===undefined)hdrs[key]=sv.value;
+  return nextPos+1;
 }
 function _statsRecoverHeaderPos(text,pos){
   // R196-04: recovery is only valid while still in the tag section. If the
@@ -6426,24 +6451,29 @@ function _statsRecoverHeaderPos(text,pos){
   if(nextOpen>=0&&(closeIdx<0||nextOpen<closeIdx))return nextOpen;
   if(closeIdx>=0)return closeIdx+1;
   return -1;
-}function _statsSkipHeaderGap(text,i){
+}function _statsHeaderGapSkipOne(text,i){
+  const c=text.charAt(i);
+  if(c==='{'){
+    const e=text.indexOf('}',i+1);
+    return e<0?text.length:e+1;
+  }
+  if(c===';'){
+    const e=text.indexOf('\n',i+1);
+    return e<0?text.length:e+1;
+  }
+  if(c==='%'&&(i===0||text.charAt(i-1)==='\n')){
+    const e=text.indexOf('\n',i+1);
+    return e<0?text.length:e+1;
+  }
+  return -1;
+}
+function _statsSkipHeaderGap(text,i){
   for(;;){
     i=_statsSkipTagWs(text,i);
     if(i>=text.length)return i;
-    const c=text.charAt(i);
-    if(c==='{'){
-      const e=text.indexOf('}',i+1);
-      i=e<0?text.length:e+1;continue;
-    }
-    if(c===';'){
-      const e=text.indexOf('\n',i+1);
-      i=e<0?text.length:e+1;continue;
-    }
-    if(c==='%'&&(i===0||text.charAt(i-1)==='\n')){
-      const e=text.indexOf('\n',i+1);
-      i=e<0?text.length:e+1;continue;
-    }
-    return i;
+    const next=_statsHeaderGapSkipOne(text,i);
+    if(next<0)return i;
+    i=next;
   }
 }
 function _statsPgnHeaderMap(rawPgn){
@@ -6691,7 +6721,8 @@ function selectVariationMove(varId,varClickedIdx){
     while(_lo<=_hi){const _m=(_lo+_hi)>>1,_o=_ordOf(parsed.moves[_m]);if(_o!==null&&_o<=v.anchorTokenIdx){_leftIdx=_m;_lo=_m+1;}else _hi=_m-1;}
     const beforeCount=_leftIdx+1;
     const leftMove=beforeCount>0?parsed.moves[beforeCount-1]:null;
-    const leftColor=leftMove?(moverIsWhite(beforeCount-1,parsed)?'white':'black'):null;
+    let leftColor=null;
+    if(leftMove)leftColor=moverIsWhite(beforeCount-1,parsed)?'white':'black';
     const startTurn=v.startTurn||v.sideAtStart||(leftColor||'white');
     const _initStart=function(){
       const st=parsed.startFEN?fenToState(parsed.startFEN):initState();
@@ -6715,7 +6746,7 @@ function selectVariationMove(varId,varClickedIdx){
     // at the next ply after the anchor; a replacement starts at the anchor.
     // R195-01d: entries without a usable anchor token keep the original
     // compressed-prefix fallback used before R195-01.
-    const _varReplacesAnchorPly=_leftIsAnchor?(leftColor===startTurn):(_anchorTurn===startTurn);
+    const _varReplacesAnchorPly=_leftIsAnchor?leftColor===startTurn:_anchorTurn===startTurn;
     const _varDisplayBase=_hasAnchor?(_anchorPly+(_varReplacesAnchorPly?0:1)):prefixLen;
     let startState;
     if(_replaceLeft&&leftMove.preState)startState=_cloneStatsState(leftMove.preState);
