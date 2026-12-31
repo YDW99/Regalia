@@ -1243,7 +1243,9 @@ function _statsStripTagsOutsideComments(text){
   }
   return out;
 }
+let _statsLastParseHadFen=false;
 function parsePGN(pgnText){
+  _statsLastParseHadFen=false;
   if(!pgnText)return null;
   // Normalize
   let text=pgnText.replace(/\r\n/g,'\n').replace(/\r/g,'\n');
@@ -1510,6 +1512,7 @@ function parsePGN(pgnText){
     // v1.2.4 round-136: tokenIdx is the record index, so only a LEADING NULL PLACEHOLDER must not
     //   count as a ply — a FEN that starts with Black adds no placeholder.
     if(result){result.isBlackToMoveStart=isBlackToMoveStart;result.multiGame=_multiGame;result.tokenIdxBase=_leadingPlaceholder?1:0;if(!Array.isArray(result.rejectedSan))result.rejectedSan=[];} // round-48 (BUG-14): surface multi-game truncation
+    if(!result)_statsLastParseHadFen=!!startFEN;
     return result;
   }
 
@@ -1580,7 +1583,7 @@ function parsePGN(pgnText){
   const tokens=moveText.match(/\S+/g)||[];
   const moves=[];
   let state=startFEN?fenToState(startFEN):initState();
-  if(!state)return null;
+  if(!state){_statsLastParseHadFen=!!startFEN;return null;}
   // v1.2.4 round-108 (B-06): 黑先且无 [FEN] 头时，初始局面必须由黑方行棋。
   //   否则黑方第一着会被 applySANMove 拒绝（掉招），而 moverIsWhite() 的
   //   奇偶反转又把剩余着法全部归错颜色（走法数少 1 + 黑白整体颠倒）。
@@ -6307,10 +6310,13 @@ function renderPGNText(parsed,evalData,comments){
       i++;
     }
     if(i>_rawStart){
-      result+=_escFEN(movetext.substring(_rawStart,i));
+      const _rawTok=movetext.substring(_rawStart,i);
+      result+=_escFEN(_rawTok);
       // v1.2.4 round-169 (#45): parsePGN skips a bare digit token (no dots) without
       //   allocating a SAN ordinal — 42 is shown as-is but must not shift the mapping.
-      if(!/^\d+$/.test(movetext.substring(_rawStart,i)))_moveIdx++;
+      // R195-01c: parsePGN also skips suffix-only tokens (+, #, +!?, !?...), whose
+      //   core after _splitSanSuffix is empty; they must not advance _moveIdx either.
+      if(!/^\d+$/.test(_rawTok)&&_splitSanSuffix(_rawTok).core!=='')_moveIdx++;
     }else{
       // v1.2.4 round-188 (F-04): same linear fallback as the variation loop.
       if(movetext[i]>='0'&&movetext[i]<='9'){
@@ -6334,16 +6340,98 @@ function renderPGNText(parsed,evalData,comments){
   return h;
 }
 
-function _renderInvalidFenFallback(){
-  const rawPgn=(_payload&&typeof _payload.pgn==='string')?_payload.pgn:'';
+// R195-03: deterministic line scanner for `[Name "value"]` PGN tags. A regex
+// with repeated whitespace classes was flagged by static analysis as
+// backtracking-prone; this scanner stays O(line length) and keeps the same
+// "tag at line start" match semantics as the previous expression.
+function _statsIsHeaderWs(c){return c===' '||c==='\t';}
+function _statsIsHeaderNameStart(c){
+  const code=c.charCodeAt(0);
+  return (code>=65&&code<=90)||(code>=97&&code<=122);
+}
+function _statsIsHeaderNameChar(c){
+  const code=c.charCodeAt(0);
+  return _statsIsHeaderNameStart(c)||(code>=48&&code<=57)||c==='_';
+}
+function _statsSkipTagWs(text,i){
+  while(i<text.length){
+    const c=text.charAt(i);
+    if(c!==' '&&c!=='\t'&&c!=='\n'&&c!=='\r')break;
+    i++;
+  }
+  return i;
+}
+function _statsParseHeaderAt(text,i,hdrs){
+  i=_statsSkipTagWs(text,i);
+  if(text.charAt(i)!=='[')return -1;
+  i=_statsSkipTagWs(text,i+1);
+  if(!_statsIsHeaderNameStart(text.charAt(i)))return -1;
+  const keyStart=i;
+  i++;
+  while(i<text.length&&_statsIsHeaderNameChar(text.charAt(i)))i++;
+  const key=text.slice(keyStart,i);
+  i=_statsSkipTagWs(text,i);
+  if(text.charAt(i)!=='"')return -1;
+  const valueStart=i+1;
+  i=valueStart;
+  while(i<text.length){
+    const c=text.charAt(i);
+    if(c==='"')break;
+    if(c==='\\'){
+      const nx=text.charAt(i+1);
+      if(nx==='\n'||nx==='\r'||nx===''){i=text.length;break;}
+      i+=2;continue;
+    }
+    i++;
+  }
+  if(i>=text.length||text.charAt(i)!=='"')return -1;
+  const value=text.slice(valueStart,i);
+  i=_statsSkipTagWs(text,i+1);
+  if(text.charAt(i)!==']')return -1;
+  if(hdrs[key]===undefined)hdrs[key]=value;
+  return i+1;
+}
+function _statsSkipHeaderGap(text,i){
+  for(;;){
+    i=_statsSkipTagWs(text,i);
+    if(i>=text.length)return i;
+    const c=text.charAt(i);
+    if(c==='{'){
+      const e=text.indexOf('}',i+1);
+      i=e<0?text.length:e+1;continue;
+    }
+    if(c===';'){
+      const e=text.indexOf('\n',i+1);
+      i=e<0?text.length:e+1;continue;
+    }
+    if(c==='%'&&(i===0||text.charAt(i-1)==='\n')){
+      const e=text.indexOf('\n',i+1);
+      i=e<0?text.length:e+1;continue;
+    }
+    return i;
+  }
+}
+function _statsPgnHeaderMap(rawPgn){
   const hdrs={};
-  const hdrRe=/^\s*\[\s*([A-Za-z][A-Za-z0-9_]*)\s+"([^"]*)"\s*\]/gm;
-  let m=null;
-  while((m=hdrRe.exec(rawPgn))!==null){if(hdrs[m[1]]===undefined)hdrs[m[1]]=m[2];}
+  // R195-03c: scan the whole text (values may span lines) after CR/CRLF
+  // normalisation; consecutive tags are accepted with any whitespace between.
+  const text=rawPgn.replace(/\r/g,'\n');
+  let pos=0;
+  for(;;){
+    pos=_statsSkipHeaderGap(text,pos);
+    const next=_statsParseHeaderAt(text,pos,hdrs);
+    if(next<0)break;
+    pos=next;
+  }
+  return hdrs;
+}
+function _renderInvalidFenFallback(showFenWarn){
+  const rawPgn=(_payload&&typeof _payload.pgn==='string')?_payload.pgn:'';
+  const hdrs=_statsPgnHeaderMap(rawPgn);
   let h='<main id="main" tabindex="-1">';
   h+='<div class="section" data-invalid-fen-fallback="1" role="alert" style="border:1px solid #c0392b;background:rgba(192,57,43,.14)">';
   h+='<h2 style="color:#e74c3c;margin-top:0">'+_escFEN(T('pgn_parse_error'))+'</h2>';
-  h+='<div class="loading" style="color:var(--text);text-align:left;padding:6px 0">'+_escFEN(T('invalid_fen_header_warn'))+'</div>';
+  if(showFenWarn)h+='<div class="loading" style="color:var(--text);text-align:left;padding:6px 0" data-invalid-fen-warn="1">'+_escFEN(T('invalid_fen_header_warn'))+'</div>';
   h+='</div>';
   h+='<div class="section"><h2>'+_escFEN(T('metadata'))+'</h2><table>';
   const keys=Object.keys(hdrs);
@@ -6358,14 +6446,19 @@ function _renderInvalidFenFallback(){
 // Main render
 function render(){
   const _a11yFocusKey=_statsA11yMoveKey(document.activeElement);
-  if(_a11yFocusKey)_a11yMoveKey=_a11yFocusKey;
+  // R195-04b: the perspective toggle is a separate focus target; writing it
+  // into the move-list roving cursor would clear every move's tabindex.
+  if(_a11yFocusKey&&_a11yFocusKey!=='viewcolor')_a11yMoveKey=_a11yFocusKey;
   if(!_payload){
     document.getElementById('content').innerHTML='<main id="main" tabindex="-1"><div class="loading">'+T('no_data')+'</div></main>';
     return;
   }
   const parsed=_getParsed(); // v1.2.3 round-48 (PERF-2): cached parse (keyed by _payload.pgn)
   if(!parsed){
-    document.getElementById('content').innerHTML=_renderInvalidFenFallback();
+    // R195-03: parsePGN records whether the failure came from a [FEN] header
+    // (including unquoted values, CR line endings and tags sharing a line);
+    // any other parse failure shows only the generic pgn_parse_error heading.
+    document.getElementById('content').innerHTML=_renderInvalidFenFallback(_statsLastParseHadFen);
     return;
   }
   // v1.0.3: Reset the _variations array before each render — it gets repopulated
@@ -6567,6 +6660,17 @@ function selectVariationMove(varId,varClickedIdx){
     };
     const _replaceLeft=(leftMove!==null&&leftColor===startTurn);
     const prefixLen=_replaceLeft?beforeCount-1:beforeCount;
+    // R195-01: prefixLen/beforeCount are COMPRESSED moves[] indices. The
+    // displayed ply of a variation move must come from the original SAN
+    // ordinal anchorTokenIdx (relative to the leading-placeholder base), so
+    // skipped/rejected mainline SAN tokens do not shift its move number.
+    const _hasAnchor=typeof v.anchorTokenIdx==='number'&&v.anchorTokenIdx>=0;
+    const _anchorPly=_hasAnchor?v.anchorTokenIdx:Math.max(0,beforeCount-1);
+    // R195-01b: a continuation variation (not replacing the anchor move) starts
+    // at the next ply after the anchor; a replacement starts at the anchor.
+    // R195-01d: entries without a usable anchor token keep the original
+    // compressed-prefix fallback used before R195-01.
+    const _varDisplayBase=_hasAnchor?(_anchorPly+(_replaceLeft?0:1)):prefixLen;
     let startState;
     if(_replaceLeft&&leftMove.preState)startState=_cloneStatsState(leftMove.preState);
     else if(prefixLen>0&&parsed.moves[prefixLen-1])startState=_cloneStatsState(parsed.moves[prefixLen-1].state);
@@ -6581,7 +6685,7 @@ function selectVariationMove(varId,varClickedIdx){
       played.push({
         notation:r.notation,from:r.from,to:r.to,piece:r.piece,captured:r.captured,
         state:{...r.postState},preState:{...curState},tokenIdx:-1,
-        displayPly:prefixLen+i,isVariation:true
+        displayPly:_varDisplayBase+i,isVariation:true
       });
       curState=r.postState;
     }
@@ -6591,7 +6695,7 @@ function selectVariationMove(varId,varClickedIdx){
     for(let i=0;i<prefixLen;i++)synthMoves.push(parsed.moves[i]);
     for(let i=0;i<played.length&&i<=effIdx;i++)synthMoves.push(played[i]);
     _variationMoves=synthMoves;
-    _variationMeta={varId,varClickedIdx:effIdx,requestedVarClickedIdx:varClickedIdx,playedVarCount:played.length>0?effIdx+1:0,varCount:played.length>0?effIdx+1:0,maxVarIdx,maxVarIdxComputed:maxVarIdx,mainIdxReplaced:Math.max(0,beforeCount-1),startTurn:startTurn};
+    _variationMeta={varId,varClickedIdx:effIdx,requestedVarClickedIdx:varClickedIdx,playedVarCount:played.length>0?effIdx+1:0,varCount:played.length>0?effIdx+1:0,maxVarIdx,maxVarIdxComputed:maxVarIdx,mainIdxReplaced:_anchorPly,startTurn:startTurn};
     _selectedMoveIdx=-1;
     _fenSelected=false;
     render();
@@ -6870,6 +6974,7 @@ document.addEventListener('keydown',function(e){
 },false);
 function _statsA11yMoveKey(el){
   if(!el||!el.getAttribute)return null;
+  if(el.dataset&&el.dataset.viewColorToggle)return 'viewcolor';
   const k=el.getAttribute('data-move-idx');
   if(k)return k;
   if(el.id==='fenChip')return 'fen';
@@ -6882,6 +6987,7 @@ function _statsAfterRender(focusKey){
     let opt=null;
     if(focusKey){
       if(focusKey==='fen')opt=document.getElementById('fenChip');
+      else if(focusKey==='viewcolor')opt=root.querySelector('[data-view-color-toggle]');
       else opt=root.querySelector('[data-move-idx="'+focusKey+'"]');
     }
     if(!opt)opt=root.querySelector('.pgn-display [role="option"][tabindex="0"]');
@@ -6900,6 +7006,7 @@ document.addEventListener('keydown',function(e){
   const key=_statsA11yMoveKey(t);
   if(!key)return;
   if(e.key==='Enter'||e.key===' '){e.preventDefault();t.click();return;}
+  if(key==='viewcolor')return;
   if(e.key!=='ArrowDown'&&e.key!=='ArrowUp'&&e.key!=='ArrowLeft'&&e.key!=='ArrowRight'&&e.key!=='Home'&&e.key!=='End')return;
   const list=Array.prototype.slice.call(document.querySelectorAll('.pgn-display [data-move-idx][role="option"]')).filter(function(el){return el.getAttribute('aria-disabled')!=='true';});
   if(!list.length)return;
@@ -6984,6 +7091,17 @@ function _exportStaticHTML(){
     //   button text. A localized or icon-font change must not make the
     //   buttons leak into the export, and the #statsBoardOuter block must stay.
     contentClone.querySelectorAll('[data-stats-nav]').forEach(function(el){el.remove();});
+    // R195-05: the perspective toggle is an interactive control, but the
+    // static (FEN-only) export must still record which side the report uses.
+    // Replace it with a non-interactive label of the current view instead of
+    // dropping it entirely (the static file has no _payload.playerColor).
+    contentClone.querySelectorAll('[data-view-color-toggle]').forEach(function(el){
+      const label=document.createElement('span');
+      label.className='pov-static-label';
+      label.textContent=el.textContent||'';
+      if(el.parentNode&&el.parentNode.replaceChild)el.parentNode.replaceChild(label,el);
+      else el.remove();
+    });
     contentHTML=contentClone.innerHTML;
   }
   const langAttr=_lang==='zh'?'zh':'en';

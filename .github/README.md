@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-194b**（2026-12-23，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：在 round-193 统一玩家自身优劣势 emoji 报告与 PR #94（round-194）PGN 独立 SAN 后缀修复的基础上，申领和棋弹窗标题与按钮改为 `🫲🏻 可以申领和棋` / `🤜🏻 继续对局` / `🫱🏻 接受和棋`（英文同步 emoji 前缀），并删除复盘趋势折线图下方重复的玩家报告摘要条（评估栏报告徽标保留）。回归电池 **29 scripts / 1498 assertions**（`round193` 80 条）。bundle：34,673 LF / 2,121,627 B / SHA-256 `4ea557f7797c7c2ac5df3b3dc4a3cc397e015b73d418db48baed9849c7b53d42`（round-185 以来同步契约保持）。
+> **交付轮次**：本树处于 **round-195**（2026-12-31，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：round-195 按 PR #107 评审修复 RAV 显式锚点/续走变例显示步数、复盘评估栏实时深度快照、非法 FEN 降级页提示与表头解析、视角切换按钮焦点与静态导出，并加固 `round193` / `draw-claim-scope` 测试。本次 `round193-eval-player-report-test.js` **89 条断言**（原 80 条）；`draw-claim-scope-test.js` 25 条；`round188-stats-variation-linear-test.js` 4 条；完整 29 脚本 `round114-run-all` 电池由 `verifier_gate` 运行（结果见 PR 检查/工作流运行）。bundle：34,724 LF / 2,123,860 B / SHA-256 `3cc59fc0e84a30042fe8705e2a5277308ff383ce61e72433fd9851b4e8cd5384`。
 
 # Regalia ♔
 

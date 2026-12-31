@@ -708,6 +708,10 @@ let _lastEngineCallbackTime=0; // Monotonic timestamp (performance.now()) of las
 //   - _reviewAnalyzeReturnStep: step to return to after the batch completes
 //     (captured at batch start; user nav during batch doesn't change it).
 let _reviewAnalyzeStep=-1;
+// R195-02b: live-search progress snapshot. Navigation through cached steps
+// overwrites _sfDepth/_sfSeldepth, so the review bar's live fallback must read
+// a snapshot owned by the search that produced it (kind + step + batch gen).
+let _reviewLiveDepth={batch:false,gen:-1,step:-1,depth:0,seldepth:0};
 
 // v1.2.4 round-101 (A方案, 「已分析数」不一致): 「本局已分析数」的单一真源。
 //
@@ -4281,6 +4285,10 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
       &&typeof reviewMode!=='undefined'&&reviewMode
       &&typeof reviewStep!=='undefined'&&typeof _reviewEvalRequestedStep!=='undefined'
       &&_reviewEvalRequestedStep===reviewStep);
+    // R195-02d: record the live snapshot whenever a manual search is in flight,
+    // even if the user is currently viewing another step; the UI refresh below
+    // stays gated on the viewed step.
+    _recordReviewLiveDepth(_batchLive,!_batchLive&&_evalLoading);
     if(_batchLive||_manualLive){try{_updateReviewEvalUI();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
   }
   if(isAIThinking||isHintLoading)_updateAIThinkDisplay();
@@ -6890,6 +6898,9 @@ function requestEngineEval(){
           else{AndroidBridge.engineEval(fen);}
           // v1.2.3 round-44 (G1): record the gen actually dispatched.
           _evalLastDispatchedGen=_evalRequestGen;
+          // R195-02c: bind the manual live-depth snapshot at the real dispatch
+          // point (not at debounce schedule time).
+          _reviewLiveDepth={batch:false,gen:_evalRequestGen,step:_reviewEvalRequestedStep,depth:0,seldepth:0};
           // v1.2.3 round-52 (T5): record the dispatched position identity (fen)
           //   for onEngineEval's stale-callback check, and keep a small ring of
           //   recent review-mode dispatches so a superseded callback can still
@@ -7055,6 +7066,7 @@ function _requestBatchEval(step){
   _reviewAnalyzeStep=step;
   _reviewAnalyzeGen++; // increment generation
   _evalRequestBatchGen=_reviewAnalyzeGen; // captured by onEngineEval
+  _reviewLiveDepth={batch:true,gen:_evalRequestBatchGen,step:step,depth:0,seldepth:0};
   _evalRequestReviewMode=true; // we're in review mode
   _evalForBlackTurn=_rs.currentTurn==='black';
   _reviewEvalRequestedStep=step; // also set this so onEngineEval's stale-check doesn't discard before the batch check runs
@@ -7181,21 +7193,60 @@ function _evalBarExtrasHTML(opts){
   }
   return {depthStr,progressStr,wdlStr};
 }
+function _reviewBatchLive(){
+  return _reviewAnalyzeAllActive&&_evalRequestBatchGen>0;
+}
+function _reviewLiveStepActive(batchLive){
+  if(batchLive)return _reviewAnalyzeStep===reviewStep;
+  return _evalLoading&&_reviewEvalRequestedStep===reviewStep;
+}
+function _reviewCachedEntry(){
+  return reviewMode&&_reviewEvalCache?_reviewEvalCache.peek(reviewStep):null;
+}
+function _reviewCachedWdl(ce){
+  if(ce.kind==='terminal')return null;
+  if(!Number.isFinite(ce.wdlW)||!Number.isFinite(ce.wdlD)||!Number.isFinite(ce.wdlL))return null;
+  if(ce.wdlW<0||ce.wdlD<0||ce.wdlL<0)return null;
+  return {w:ce.wdlW,d:ce.wdlD,l:ce.wdlL};
+}
+function _reviewFillCachedOpts(o,ce){
+  if(ce.kind!=='terminal'){
+    if(Number.isFinite(ce.depth)&&ce.depth>0)o.depth=Math.trunc(ce.depth);
+    if(Number.isFinite(ce.seldepth)&&ce.seldepth>0)o.seldepth=Math.trunc(ce.seldepth);
+  }
+  const wdl=_reviewCachedWdl(ce);
+  if(wdl){o.wdl=wdl;delete o.omitWdl;}
+}
+function _recordReviewLiveDepth(batchLive,manualInFlight){
+  if(batchLive){
+    _reviewLiveDepth={batch:true,gen:_evalRequestBatchGen,step:_reviewAnalyzeStep,depth:_sfDepth,seldepth:_sfSeldepth};
+    return;
+  }
+  if(!manualInFlight||!reviewMode)return;
+  // R195-02c: ignore progress from an older search while a new manual request
+  // is still waiting in the 300ms debounce (request gen != dispatched gen).
+  if(_evalRequestGen!==_evalLastDispatchedGen)return;
+  _reviewLiveDepth={batch:false,gen:_evalRequestGen,step:_reviewEvalRequestedStep,depth:_sfDepth,seldepth:_sfSeldepth};
+}
+function _reviewLiveDepthForViewed(batchLive){
+  const live=_reviewLiveDepth;
+  if(live.batch!==batchLive||live.step!==reviewStep)return {depth:0,seldepth:0};
+  if(batchLive&&live.gen!==_evalRequestBatchGen)return {depth:0,seldepth:0};
+  if(!batchLive&&live.gen!==_evalRequestGen)return {depth:0,seldepth:0};
+  return live;
+}
 function _reviewEvalBarExtraOpts(){
-  const _batchLive=(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive&&typeof _evalRequestBatchGen!=='undefined'&&_evalRequestBatchGen>0);
-  const _manualLive=(!_batchLive&&_evalLoading
-    &&typeof _reviewEvalRequestedStep!=='undefined'&&typeof reviewStep!=='undefined'
-    &&_reviewEvalRequestedStep===reviewStep);
-  const ce=(typeof reviewMode!=='undefined'&&reviewMode&&typeof reviewStep!=='undefined'&&_reviewEvalCache)?_reviewEvalCache.peek(reviewStep):null;
-  const o={progress:_batchLive||_manualLive,omitWdl:true,depth:0,seldepth:0};
-  if(ce){
-    o.depth=(ce.kind!=='terminal'&&Number.isFinite(ce.depth)&&ce.depth>0)?Math.trunc(ce.depth):0;
-    o.seldepth=(ce.kind!=='terminal'&&Number.isFinite(ce.seldepth)&&ce.seldepth>0)?Math.trunc(ce.seldepth):0;
-    if(ce.kind!=='terminal'&&Number.isFinite(ce.wdlW)&&Number.isFinite(ce.wdlD)&&Number.isFinite(ce.wdlL)&&ce.wdlW>=0&&ce.wdlD>=0&&ce.wdlL>=0){
-      o.wdl={w:ce.wdlW,d:ce.wdlD,l:ce.wdlL};delete o.omitWdl;
-    }
-  }else if(_manualLive){
-    o.depth=_sfDepth;
+  const batchLive=_reviewBatchLive();
+  const liveStep=_reviewLiveStepActive(batchLive);
+  const o={progress:batchLive||liveStep,omitWdl:true,depth:0,seldepth:0};
+  const ce=_reviewCachedEntry();
+  if(ce)_reviewFillCachedOpts(o,ce);
+  else if(liveStep){
+    // R195-02: a live search for the viewed step contributes its own snapshot
+    // (not navigation's cached _sfDepth/_sfSeldepth) during analyze-all and manual eval.
+    const live=_reviewLiveDepthForViewed(batchLive);
+    o.depth=live.depth;
+    o.seldepth=live.seldepth;
   }
   return o;
 }

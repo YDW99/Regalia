@@ -161,8 +161,12 @@ group('B', () => {
   check(bOpts.includes('D11') && bOpts.includes('SD19') && !bOpts.includes('D29'),
     'B09 _buildEvalHTML opts.depth/seldepth take precedence over globals', bOpts);
   const bOmit = run("_buildEvalHTML({emoji:'🙂',desc:'略优',score:'+0.8'},{omitWdl:true,depth:11})");
-  check(!bOmit.includes('80%W') && !bOmit.includes('胜10%') && !bOmit.includes('%L'),
-    'B10 opts.omitWdl suppresses global WDL fallback', bOmit);
+  check(!/\d+%/.test(bOmit) && !/胜|和|负|WDL|%W|%D|%L/.test(bOmit),
+    'B10 opts.omitWdl suppresses global WDL fallback (no WDL percentage output)', bOmit);
+  const bDefaultWdl = run("_buildEvalHTML({emoji:'🙂',desc:'略优',score:'+0.8'},{depth:11})");
+  check(/\d+%/.test(bDefaultWdl) && (bDefaultWdl.includes('胜1%') || bDefaultWdl.includes('1%W')) &&
+    (bDefaultWdl.includes('负98%') || bDefaultWdl.includes('98%L')),
+    'B10b default path (omitWdl unset) still outputs win/draw/loss percentages', bDefaultWdl);
   check(!run("_buildEvalHTML({emoji:'🙂',desc:'略优',score:'+0.8'},{})").includes('12K'),
     'B11 default _buildEvalHTML without opts.progress hides throughput ticker');
 
@@ -536,6 +540,137 @@ group('I', () => {
   check(staticHtml.includes('http-equiv="Content-Security-Policy"') && staticHtml.includes("script-src 'none'") && staticHtml.includes("object-src 'none'") && !staticHtml.includes('<script'),
     'I06 static export carries tightened script-src none CSP meta and contains no scripts');
   sr("document.querySelector=globalThis.__oldQSE;AndroidBridge.exportStatsHTML=function(){};");
+});
+
+// =====================================================================
+// R195 — fixes for the round-195 review items
+// =====================================================================
+group('R195', () => {
+  // R195-01: rejected mainline SAN tokens must not shift the displayed ply
+  // of an explicit-anchor variation move.
+  const r195Var = (pgn, vid, idx) => {
+    stats.__r195 = {pgn: pgn, vid: vid, idx: idx};
+    return plain(sr(`(function(){_payload={pgn:globalThis.__r195.pgn,moveRecords:null,evals:null,playerColor:'white'};_parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_variations=[];const p=parsePGN(_payload.pgn);renderPGNText(p,null,null);selectVariationMove(globalThis.__r195.vid,globalThis.__r195.idx);const m=_variationMoves[_variationMoves.length-1];return {displayPly:m&&m.displayPly,mainIdxReplaced:_variationMeta&&_variationMeta.mainIdxReplaced,html:document.getElementById('content').innerHTML};})()`));
+  };
+  const r195_1 = r195Var('1. zzz zzz 2. e4 e5 (2... c5)', 0, 0);
+  check(r195_1.displayPly === 3 && r195_1.mainIdxReplaced === 3 && r195_1.html.indexOf('第 2步（黑方）') >= 0,
+    'R195-01 skipped rejected SAN keeps variation move display ply (c5 shows 2... c5)', r195_1);
+  const r195_1b = r195Var('1. e4 e5 (2. Nf3 Nc6) *', 0, 0);
+  check(r195_1b.displayPly === 2 && r195_1b.html.indexOf('第 2步（白方）') >= 0,
+    'R195-01b continuation variation starts at the ply after the anchor (Nf3 shows 2. Nf3)', r195_1b);
+  const r195_1c = r195Var('1. e4 + e5 (2. Nf3 Nc6) *', 0, 1);
+  check(r195_1c.displayPly === 3 && r195_1c.html.indexOf('第 2步（黑方）') >= 0,
+    'R195-01c standalone check suffix does not advance the anchor SAN ordinal (Nc6 shows 2... Nc6)', r195_1c);
+
+  // R195-01d: legacy entries without anchor metadata keep the old fallback.
+  const r195_1d = plain(sr(`(function(){_payload={pgn:'1... e5 (1... d5) 2. e4 *',moveRecords:null,evals:null};_parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_variations=[{mainIdxBefore:0,moves:['d5'],sideAtStart:'black'}];selectVariationMove(0,0);return {displayPly:_variationMoves[0]&&_variationMoves[0].displayPly,mainIdxReplaced:_variationMeta&&_variationMeta.mainIdxReplaced};})()`));
+  check(r195_1d.displayPly === 0 && r195_1d.mainIdxReplaced === 0,
+    'R195-01d legacy entries without anchor metadata keep fallback displayPly/mainIdxReplaced', r195_1d);
+
+  // R195-02: live depth/seldepth snapshot is independent of navigation cache
+  // and only applies to the viewed step in batch and manual eval.
+  const r195_2 = plain(run(`(function(){reviewMode=true;playerColor='white';_reviewEvalCache.clear();reviewStep=2;
+    _reviewAnalyzeAllActive=true;_evalRequestBatchGen=1;_reviewAnalyzeStep=2;_evalLoading=false;
+    onEngineProgress(18,1000,2000,0,0,0,0,0,25);
+    const batchCur=_reviewEvalBarExtraOpts();
+    _sfDepth=22;_sfSeldepth=40;
+    const batchAfterNav=_reviewEvalBarExtraOpts();
+    _reviewAnalyzeStep=1;const batchOther=_reviewEvalBarExtraOpts();
+    _reviewAnalyzeAllActive=false;_evalRequestBatchGen=0;_evalLoading=true;_reviewEvalRequestedStep=2;
+    _evalRequestGen=7;_evalLastDispatchedGen=7;
+    _reviewLiveDepth={batch:false,gen:7,step:2,depth:0,seldepth:0};
+    onEngineProgress(12,500,900,0,0,0,0,0,19);
+    _sfDepth=33;_sfSeldepth=44;
+    const manualCur=_reviewEvalBarExtraOpts();
+    reviewStep=5;onEngineProgress(20,700,1200,0,0,0,0,0,22);
+    const manualOtherView=_reviewEvalBarExtraOpts();
+    reviewStep=2;const manualBack=_reviewEvalBarExtraOpts();
+    reviewStep=3;_reviewEvalRequestedStep=3;_evalRequestGen=8;
+    onEngineProgress(21,700,1200,0,0,0,0,0,24);
+    const manualStale=_reviewEvalBarExtraOpts();
+    const snap={step:_reviewLiveDepth.step,gen:_reviewLiveDepth.gen,depth:_reviewLiveDepth.depth};
+    _reviewEvalRequestedStep=1;const manualOther=_reviewEvalBarExtraOpts();
+    reviewStep=2;_evalLoading=false;_reviewEvalRequestedStep=-1;_reviewAnalyzeStep=-1;_reviewLiveDepth={batch:false,gen:-1,step:-1,depth:0,seldepth:0};_sfDepth=0;_sfSeldepth=0;_evalRequestGen=0;_evalLastDispatchedGen=0;
+    return {batchCur:batchCur,batchAfterNav:batchAfterNav,batchOther:batchOther,manualCur:manualCur,manualOtherView:manualOtherView,manualBack:manualBack,manualStale:manualStale,snap:snap,manualOther:manualOther};})()`));
+  check(r195_2.batchCur.depth === 18 && r195_2.batchCur.seldepth === 25 &&
+    r195_2.batchAfterNav.depth === 18 && r195_2.batchAfterNav.seldepth === 25 &&
+    r195_2.batchOther.depth === 0 && r195_2.batchOther.seldepth === 0 &&
+    r195_2.manualCur.depth === 12 && r195_2.manualCur.seldepth === 19 &&
+    r195_2.manualOtherView.depth === 0 && r195_2.manualBack.depth === 20 && r195_2.manualBack.seldepth === 22 &&
+    r195_2.manualStale.depth === 0 && r195_2.manualStale.seldepth === 0 &&
+    r195_2.snap.step === 2 && r195_2.snap.gen === 7 && r195_2.snap.depth === 20 &&
+    r195_2.manualOther.depth === 0,
+    'R195-02 batch/manual live snapshot survives navigation and records off-view progress; debounce-era progress from the old search is not mislabeled', r195_2);
+
+  // R195-03: the FEN-specific fallback warning follows parsePGN's own header
+  // rules (quoted or unquoted, CR newlines, tags sharing a line) and never
+  // fires for a generic parse failure.
+  const r195_3html = pgn => {
+    stats.__r195pgn = pgn;
+    sr("_lang='zh';_payload={pgn:globalThis.__r195pgn,moveRecords:null,evals:null};_parsedCacheKey=null;_parsedCacheResult=null;render();");
+    return sr("document.getElementById('content').innerHTML");
+  };
+  const r195_3empty = r195_3html('');
+  const r195_3fen = r195_3html('[FEN "not a fen"]\n*');
+  const r195_3unquoted = r195_3html('[FEN not-a-fen]\n*');
+  const r195_3cr = r195_3html('[FEN "not a fen"]\r*');
+  const r195_3sameline = r195_3html('[Event "x"] [FEN "not a fen"]\n*');
+  const r195_3crlines = r195_3html('[Event "x"]\r[FEN "not a fen"]\r*');
+  const r195_3multiline = r195_3html('[Event "Club\nFinal"] [FEN "invalid"] *');
+  const r195_3escape = r195_3html('[Event "Club \\"Final\\""] [Site "Club"] [FEN "invalid"] *');
+  const r195_3comment = r195_3html('[Event "A"] {note}\n%esc\n[Site "Club"] ;one\n[FEN "invalid"] *');
+  check(r195_3empty.indexOf('PGN 解析失败') >= 0 && r195_3empty.indexOf('data-invalid-fen-warn') < 0 &&
+    r195_3fen.indexOf('data-invalid-fen-warn') >= 0 &&
+    r195_3unquoted.indexOf('data-invalid-fen-warn') >= 0 &&
+    r195_3cr.indexOf('data-invalid-fen-warn') >= 0 &&
+    r195_3sameline.indexOf('data-invalid-fen-warn') >= 0 &&
+    r195_3crlines.indexOf('data-invalid-fen-warn') >= 0 &&
+    r195_3sameline.indexOf('<th>FEN</th>') >= 0 &&
+    r195_3crlines.indexOf('<th>FEN</th>') >= 0 &&
+    r195_3multiline.indexOf('<th>Event</th><td>Club\nFinal</td>') >= 0 &&
+    r195_3multiline.indexOf('<th>FEN</th>') >= 0 &&
+    r195_3escape.indexOf('<th>Event</th>') >= 0 &&
+    r195_3escape.indexOf('<th>Site</th>') >= 0 &&
+    r195_3escape.indexOf('<th>FEN</th>') >= 0 &&
+    r195_3comment.indexOf('<th>Site</th>') >= 0 &&
+    r195_3comment.indexOf('<th>FEN</th>') >= 0,
+    'R195-03 invalid-FEN warning is FEN-header specific and follows parsePGN header rules (incl. same-line tags, CR, multi-line/escaped values and comment gaps)',
+    { empty: r195_3empty, fen: r195_3fen, unquoted: r195_3unquoted, cr: r195_3cr, sameline: r195_3sameline, crlines: r195_3crlines, multiline: r195_3multiline, escape: r195_3escape, comment: r195_3comment });
+
+  // R195-04: the perspective toggle keeps keyboard focus across the re-render
+  // without destroying the move-list roving cursor.
+  const r195_4key = sr("(function(){return _statsA11yMoveKey({dataset:{viewColorToggle:'1'},getAttribute:function(){return null;},id:''});})()");
+  const r195_4focus = plain(sr(`(function(){const orig=document.getElementById;let got=null;const btn={getAttribute:function(){return null;},setAttribute:function(){},focus:function(){got='viewcolor';}};const root={querySelector:function(sel){return sel==='[data-view-color-toggle]'?btn:null;}};document.getElementById=function(id){return id==='content'?root:null;};_statsAfterRender('viewcolor');document.getElementById=orig;return got;})()`));
+  sr(`_a11yMoveKey='main:1';_payload={pgn:'1. e4 e5 *',moveRecords:null,evals:null,playerColor:'white'};_statsViewColor='white';document.activeElement={dataset:{viewColorToggle:'1'},getAttribute:function(){return null;},id:''};_parsedCacheKey=null;_parsedCacheResult=null;render();document.activeElement=null;`);
+  const r195_4cursor = sr('_a11yMoveKey');
+  check(r195_4key === 'viewcolor' && r195_4focus === 'viewcolor' && r195_4cursor === 'main:1',
+    'R195-04 perspective toggle has a focus key, focus is restored and the move-list cursor is preserved',
+    { key: r195_4key, focus: r195_4focus, cursor: r195_4cursor });
+
+  // R195-05: the static export path actually removes the perspective toggle.
+  const r195_5 = plain(sr(`(function(){
+    let labelText=null;
+    const toggle={textContent:'黑方视角',getAttribute:function(){return null;},parentNode:{replaceChild:function(node,old){labelText=node.textContent;}}};
+    const clone={
+      querySelectorAll:function(sel){
+        if(sel==='[data-view-color-toggle]')return {forEach:function(fn){fn(toggle);}};
+        return {forEach:function(){}};
+      },
+      get innerHTML(){return (labelText!==null?'<span class="pov-static-label">'+labelText+'</span>':'<button data-view-color-toggle="1">'+toggle.textContent+'</button>')+'<div class="stat-item">ok</div>';}
+    };
+    const oldQS=document.querySelector,oldGID=document.getElementById,oldExp=AndroidBridge.exportStatsHTML;
+    globalThis.__exp195=null;
+    document.querySelector=function(sel){ if(sel==='style')return {textContent:''}; return null; };
+    document.getElementById=function(id){ return id==='content'?{cloneNode:function(){return clone;}}:null; };
+    AndroidBridge.exportStatsHTML=function(h){globalThis.__exp195=h;};
+    _exportStaticHTML();
+    document.querySelector=oldQS;document.getElementById=oldGID;AndroidBridge.exportStatsHTML=oldExp;
+    return {labelText:labelText,html:globalThis.__exp195};
+  })()`));
+  check(r195_5 && r195_5.labelText === '黑方视角' && typeof r195_5.html === 'string' &&
+    r195_5.html.indexOf('data-view-color-toggle') < 0 && r195_5.html.indexOf('pov-static-label') >= 0 &&
+    r195_5.html.indexOf('黑方视角') >= 0 && r195_5.html.indexOf('stat-item') >= 0,
+    'R195-05 static export replaces [data-view-color-toggle] with a non-interactive current-view label', r195_5);
 });
 
 console.log('round193-eval-player-report: passed=' + passed + ' failed=' + failed);
