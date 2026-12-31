@@ -281,10 +281,10 @@ Regalia/
 │   │   ├── round188-fix-contract-test.js # Round-188/189 StatsActivity theme, FEN-derived Chess960, wiki isolation, trusted builder and cancelled-read interrupt contracts (22 assertions)
 │   │   ├── round188-tablebase-fixtures.json # Saved real Lichess tablebase responses used by the offline round-188 WDL test
 │   │   ├── round192-rav-budget-test.js # Round-192 V-01 bounded RAV expansion (74 assertions: depth/copy/char budgets, legal parity, Worker parity, bilingual notice, failure/multi-game priority)
-│   │   ├── round193-eval-player-report-test.js # Round-193 Player-POV evaluation reports, trend holes, RAV anchors and export CSP (80 assertions)
+│   │   ├── round193-eval-player-report-test.js # Round-193 Player-POV evaluation reports, trend holes, RAV anchors and export CSP (89 assertions)
 │   │   ├── run-and-log.sh # Manual verifier runner/log helper (archived; not referenced by a workflow, still a required archive file)
 │   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 29 scripts / 1498 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192/193 contracts)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 29 scripts / 1507 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192/193 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement

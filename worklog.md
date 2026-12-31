@@ -2009,3 +2009,11 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - 用户上传更新后的 `LICENSE&NOTICE.zip`：58,601 B / SHA-256 `3af9ebd9a1c340b0f077546c9415e31286488a399216cee7dcd37b6d2f4feb01`；10 个条目（9 文件 + 目录项）全部 `0x0800`，CRC 通过；仅归档内 `NOTICE` 变化并现与根 `NOTICE` 逐字节一致（16,621 B / `93828372…`），其余成员未变。
 - `verifier/v13/source-gate.py` 的 `EXPECTED_LICENSE_SHA256` 追随新字节，旧 `6deebe3a…` 仅留作 provenance 注释；同步 `LICENSES/README.md`、`BUILDING.md`、`docs/wiki/License.md`、`verifier/README.license`、README 与 `.github/README.md` 目录树注释、`PATCH-NOTES.md`；不改版本号、bundle pin、helper pin、根 `NOTICE` 与历史日志。
 - 本地校验归档与 pin 一致；本轮不涉及 Android 构建、APK 或 `upload.zip`。
+
+
+## round-195 审查修复（PR #107，2026-12-31，基线 upload）
+
+- R195-01～10：修复 RAV 变例显示步数与显式锚点（含续走变例、被拒 SAN 令牌）、复盘评估栏实时深度与进度快照、非法 FEN 降级页提示与 PGN 表头解析、视角切换按钮焦点与静态导出等；另加固 `round193-eval-player-report-test.js` 与 `draw-claim-scope-test.js`。
+- Bundle：`chess.html` **34,724 LF / 2,123,860 B / SHA-256 `3cc59fc0e84a30042fe8705e2a5277308ff383ce61e72433fd9851b4e8cd5384`**；`stats.html` **8,217 LF / 437,602 B / SHA-256 `e98fa3a5dbaca1a90bd8da432c6178456a5901b36fab4ef70b358cff60aed971`**。
+- 验证器增量：`round193-eval-player-report-test.js` 断言 80→89；`draw-claim-scope-test.js` 25 条；`round188-stats-variation-linear-test.js` 4 条；`verifier/v11` 与 `verifier/v13` 的 bundle pin 及 helper pin 同步。
+- 未改版本号与 Android 构建；未执行 git push。
