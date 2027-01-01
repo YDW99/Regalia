@@ -1,4 +1,4 @@
-> **交付轮次**：本树处于 **round-195**（2026-12-31，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：round-195 按 PR #107 评审修复 RAV 显式锚点/续走变例显示步数、复盘评估栏实时深度快照、非法 FEN 降级页提示与表头解析、视角切换按钮焦点与静态导出，并加固 `round193` / `draw-claim-scope` 测试。本次 `round193-eval-player-report-test.js` **89 条断言**（原 80 条）；`draw-claim-scope-test.js` 25 条；`round188-stats-variation-linear-test.js` 4 条；完整 29 脚本 `round114-run-all` 电池由 `verifier_gate` 运行（结果见 PR 检查/工作流运行）。bundle：34,724 LF / 2,123,860 B / SHA-256 `3cc59fc0e84a30042fe8705e2a5277308ff383ce61e72433fd9851b4e8cd5384`。
+> **交付轮次**：本树处于 **round-196**（2027-01-01，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：round-196 在 round-195 基础上完成 CodeQL 4 条告警处理、SonarCloud 可维护性回 A 重构与 pin/台账同步；本轮 `round193-eval-player-report-test.js` **93 条断言**（round-195 为 89 条）；完整 29 脚本 `round114-run-all` 电池 **1511 PASS assertions**（round-195 为 1507）。bundle：34,759 LF / 2,124,618 B / SHA-256 `3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d`。
 
 # Regalia ♔
 
@@ -274,10 +274,10 @@ Regalia/
 │   │   ├── round188-fix-contract-test.js # Round-188/189 StatsActivity theme, FEN-derived Chess960, wiki isolation, trusted builder and cancelled-read interrupt contracts (22 assertions)
 │   │   ├── round188-tablebase-fixtures.json # Saved real Lichess tablebase responses used by the offline round-188 WDL test
 │   │   ├── round192-rav-budget-test.js # Round-192 V-01 bounded RAV expansion (74 assertions: depth/copy/char budgets, legal parity, Worker parity, bilingual notice, failure/multi-game priority)
-│   │   ├── round193-eval-player-report-test.js # Round-193 Player-POV evaluation reports, trend holes, RAV anchors and export CSP (89 assertions)
+│   │   ├── round193-eval-player-report-test.js # Round-193 Player-POV evaluation reports, trend holes, RAV anchors and export CSP (93 assertions)
 │   │   ├── run-and-log.sh # Manual verifier runner/log helper (archived; not referenced by a workflow, still a required archive file)
 │   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 29 scripts / 1507 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192/193 contracts)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 29 scripts / 1511 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192/193 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement

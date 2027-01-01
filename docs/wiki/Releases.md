@@ -55,7 +55,7 @@ curl -s https://api.github.com/repos/YDW99/Regalia/releases \
 | `main` 分支 | 落后于 `upload` |
 | 开发版本 | v1.2.5 / versionCode 10205 |
 | 最新已发布 Release | v1.2.4 / versionCode 10204（tag `v1.2.4`） |
-| 最新内部轮次 | **round-195**（已合入 `upload@1e85eda`，待随 #103 合并到 `main`）；已合并基线为 round-194b |
+| 最新内部轮次 | **round-196**（已合入 `upload`，待随 #103 合并到 `main`；round-195 基线为 `1e85eda`）；已合并基线为 round-194b |
 
 分支：
 
