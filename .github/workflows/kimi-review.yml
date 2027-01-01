@@ -10,6 +10,17 @@
 #       filtering, third-party processing disclosure, static regressions.
 #   See docs/kimi-code-reviewer-setup.md for the official-rule citations.
 #
+# 2026-12-31 KIMI EFFORT POLICY (no permission/trigger/credential change):
+#   * fork pin 792a8cf4: default reasoning_effort=high (was low) and
+#     max_completion_tokens=131072 (was 65536). Both are action inputs fed
+#     from repository variables KIMI_REVIEW_REASONING_EFFORT /
+#     KIMI_REVIEW_MAX_COMPLETION_TOKENS, defaulting to high / 131072.
+#   * max is the opt-in backup for high-risk PRs; low is the docs-only / triage
+#     fallback. Change the repository variables and re-run the workflow; do NOT
+#     add new `on:` trigger types for per-PR switching.
+#   * The fork validates inputs and warns + falls back to high / 131072 rather
+#     than sending an invalid value to Moonshot.
+#
 # 2026-12-19 COMPLIANCE HARDENING (no permission/trigger/credential change):
 #   * Explicit AI-generated content label appended to the generated PR review,
 #     check-run output and job summary (用户服务协议 §六 / 《人工智能生成合成内容标识办法》).
@@ -155,10 +166,17 @@ jobs:
         #   (src/kimi/client.ts: config.timeout ?? 300_000), which aborted the
         #   47,996-prompt-token review on PR #84 at 300 s right as Moonshot
         #   finished ("Kimi review failed: This operation was aborted").
-        #   YDW99/kimi-code-reviewer@75da513 adds an entry wrapper that raises
-        #   the chat/completions timeout to 900 s and keeps it armed until the
-        #   response body is read; everything else is upstream.
-        uses: YDW99/kimi-code-reviewer@75da513e77f7472b274faa4e3d224fb622e6a15a
+        #   YDW99/kimi-code-reviewer@792a8cf4 wraps chat/completions with
+        #   node:https (bypassing undici's 300 s headersTimeout that surfaced as
+        #   "Review failed: fetch failed" on PR #103), defaults K3 to
+        #   reasoning_effort=high and max_completion_tokens=131072, validates
+        #   the two action inputs below, and keeps a 1500 s client timeout armed
+        #   until the body is read. It retries transient 408/425/429/5xx and
+        #   network failures up to 7 times with exponential backoff + jitter and
+        #   Retry-After support inside that shared deadline. Note: Moonshot's
+        #   non-streaming server timeout is 900 s, so max remains an opt-in
+        #   backup for smaller/critical PRs.
+        uses: YDW99/kimi-code-reviewer@792a8cf48624053b8569d56c960286f729e7f9bc
         # S5: an API outage, quota exhaustion or a false-positive finding must
         # degrade to a warning, never block a merge.
         continue-on-error: true
@@ -176,6 +194,11 @@ jobs:
           model: ${{ vars.MOONSHOT_MODEL_ID || 'kimi-k3.1-pro' }}
           language: zh-CN
           fail_on: never
+          # 2026-12-31: default high / 131072. Override with repository
+          # variables (no workflow edit); the fork rejects invalid values and
+          # falls back to these defaults with an Actions warning.
+          reasoning_effort: ${{ vars.KIMI_REVIEW_REASONING_EFFORT || 'high' }}
+          max_completion_tokens: ${{ vars.KIMI_REVIEW_MAX_COMPLETION_TOKENS || '131072' }}
           # round-100 (T-15): the `config_path: .kimi-review.yml` input that
           #   used to sit here was a DEAD INPUT — upstream v2's config/loader.ts
           #   hardcodes the file name `.kimi-review.yml` and never reads the
