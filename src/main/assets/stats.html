@@ -4392,10 +4392,8 @@ function _rsTimeStdDev(allVals,total){
   return stdDev;
 }
 
-function _rsTimeSummaryPartA(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals,stdDev){
-  const _timeIsWhite=moverIsWhite;
-  const _timeMoveNum=(i)=>_statsMoveNumber(parsed,i);
-
+function _rsTimeSummaryPartA(agg){
+  const {total,whiteTotal,blackTotal,whiteCount,blackCount,allVals}=agg;
   let h='';
   const wAvg=whiteCount>0?whiteTotal/whiteCount:0;
   const bAvg=blackCount>0?blackTotal/blackCount:0;
@@ -4411,10 +4409,11 @@ function _rsTimeSummaryPartA(total,whiteTotal,blackTotal,whiteCount,blackCount,m
   return h;
 }
 
-function _rsTimeSummaryPartB(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals,stdDev,parsed,moves,tm,times){
-  return _rsTimePartB1(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,longMoves,fastMoves,allVals,stdDev,parsed,moves)+_rsTimePartB2(total,openT,openN,midT,midN,endT,endN);
+function _rsTimeSummaryPartB(agg,parsed,moves,stdDev){
+  return _rsTimePartB1(agg,moves,stdDev,parsed)+_rsTimePartB2(agg.total,agg.openT,agg.openN,agg.midT,agg.midN,agg.endT,agg.endN);
 }
-function _rsTimePartB1(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,longMoves,fastMoves,allVals,stdDev,parsed,moves){
+function _rsTimePartB1(agg,moves,stdDev,parsed){
+  const {allVals,maxIdx,maxT,minIdx,minT,longMoves,fastMoves}=agg;
   const _timeIsWhite=moverIsWhite;
   const _timeMoveNum=(i)=>_statsMoveNumber(parsed,i);
   let h='';
@@ -4478,8 +4477,9 @@ function _rsTimeManagement(parsed,moves){
     h+=_rsTimeControlHeaderHtml(tm);
     const {total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals}=_rsTimeAggLoop(times,moves,parsed);
     const stdDev=_rsTimeStdDev(allVals,total);
-    h+=_rsTimeSummaryPartA(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals,stdDev);
-    h+=_rsTimeSummaryPartB(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals,stdDev,parsed,moves,tm,times);
+    const _timeAgg={total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals};
+    h+=_rsTimeSummaryPartA(_timeAgg);
+    h+=_rsTimeSummaryPartB(_timeAgg,parsed,moves,stdDev);
     h+=_rsTimeSummaryPartC(tm,times,parsed,moves);
   }
   h+='</div>';
@@ -6714,7 +6714,7 @@ function renderPGNText(parsed,evalData,comments){
       //   allocating a SAN ordinal — 42 is shown as-is but must not shift the mapping.
       // R195-01c: parsePGN also skips suffix-only tokens (+, #, +!?, !?...), whose
       //   core after _splitSanSuffix is empty; they must not advance _moveIdx either.
-      if(!/^\d+$/.test(_rawTok)&&_splitSanSuffix(_rawTok).core!=='')_moveIdx++;
+      if(!/^\d+$/.test(_rawTok)&&!/^[+!#?]+$/.test(_rawTok))_moveIdx++;
     }else{
       // v1.2.4 round-188 (F-04): same linear fallback as the variation loop.
       if(movetext[i]>='0'&&movetext[i]<='9'){
@@ -6797,17 +6797,16 @@ function _statsParseHeaderAt(text,i,hdrs){
   if(hdrs[key]===undefined)hdrs[key]=sv.value;
   return nextPos+1;
 }
-function _statsRecoverHeaderPos(text,pos){
-  // R196-04: recovery is only valid while still in the tag section. If the
-  // current non-gap position is not '[' (e.g. it is movetext like '1. e4'),
-  // stop instead of scanning into movetext comments.
-  if(text.charAt(pos)!=='[')return -1;
-  const closeIdx=text.indexOf(']',pos+1);
-  const nextOpen=text.indexOf('[',pos+1);
-  if(nextOpen>=0&&(closeIdx<0||nextOpen<closeIdx))return nextOpen;
-  if(closeIdx>=0)return closeIdx+1;
-  return -1;
-}function _statsHeaderGapSkipOne(text,i){
+function _statsSkipHeaderGap(text,i){
+  for(;;){
+    i=_statsSkipTagWs(text,i);
+    if(i>=text.length)return i;
+    const next=_statsHeaderGapSkipOne(text,i);
+    if(next<0)return i;
+    i=next;
+  }
+}
+function _statsHeaderGapSkipOne(text,i){
   const c=text.charAt(i);
   if(c==='{'){
     const e=text.indexOf('}',i+1);
@@ -6823,14 +6822,23 @@ function _statsRecoverHeaderPos(text,pos){
   }
   return -1;
 }
-function _statsSkipHeaderGap(text,i){
-  for(;;){
-    i=_statsSkipTagWs(text,i);
-    if(i>=text.length)return i;
-    const next=_statsHeaderGapSkipOne(text,i);
-    if(next<0)return i;
-    i=next;
+function _statsRecoverHeaderPos(text,pos){
+  // R196-04: recovery is only valid while still in the tag section. If the
+  // current non-gap position is not '[' (e.g. it is movetext like '1. e4'),
+  // stop instead of scanning into movetext comments.
+  if(text.charAt(pos)!=='[')return -1;
+  // round-197 (R197-01): return the next '[' that lies OUTSIDE {...}, ;... and
+  // line-leading % comment gaps, advancing linearly with the shared gap skipper.
+  // Each recovery strictly advances past pos and never rescans to EOF on ']', so
+  // a run of unclosed '[' tags stays O(n) total and never injects comment text.
+  const n=text.length;
+  let i=pos+1;
+  while(i<n){
+    if(text.charAt(i)==='[')return i;
+    const after=_statsHeaderGapSkipOne(text,i);
+    i=after>=0?after:i+1;
   }
+  return -1;
 }
 function _statsPgnHeaderMap(rawPgn){
   const hdrs={};
@@ -6865,7 +6873,7 @@ function _renderInvalidFenFallback(showFenWarn){
   else h+='<tr><td>'+_escFEN(T('no_data'))+'</td></tr>';
   h+='</table></div>';
   h+='<div class="section"><h2>'+_escFEN(T('pgn_text'))+'</h2><pre style="white-space:pre-wrap;word-break:break-word;font-size:.78rem;background:var(--input-bg);padding:10px;border-radius:6px;margin:0">'+_escFEN(rawPgn)+'</pre></div>';
-  h+='<div class="section"><button type="button" class="btn" onclick="requestImport()">'+_escFEN(T('import_label')||'Import PGN')+'</button></div>';
+  h+='<div class="section"><button type="button" class="btn" data-fallback-import="1" onclick="requestImport()">'+_escFEN(T('import_label')||'Import PGN')+'</button></div>';
   h+='</main>';
   return h;
 }
@@ -7090,7 +7098,13 @@ function selectVariationMove(varId,varClickedIdx){
     // anchor token still gets its own ply number without dropping leftMove.
     const _leftIsAnchor=(leftMove!==null&&_ordOf(leftMove)===v.anchorTokenIdx);
     const _anchorTurn=((_anchorPlyParity(v.anchorTokenIdx))!==!!parsed.isBlackToMoveStart)?'white':'black';
-    const _replaceLeft=(_leftIsAnchor&&leftColor===startTurn);
+    // R197-04: a null/skipped record advances turn without adding a moves[] entry,
+    // so the leftmost replayed move can sit at this anchor ordinal with a DIFFERENT
+    // piece colour than the ordinal's expected turn. In that case the mismatched
+    // record is occupying the variation's slot: cut it (prefixLen=beforeCount-1) and
+    // start from its preState so the variation move replays on the right turn.
+    const _anchorColorMismatch=(_leftIsAnchor&&leftColor!==_anchorTurn);
+    const _replaceLeft=(_leftIsAnchor&&(leftColor===startTurn||_anchorColorMismatch));
     const prefixLen=_replaceLeft?beforeCount-1:beforeCount;
     // R195-01: prefixLen/beforeCount are COMPRESSED moves[] indices. The
     // displayed ply of a variation move must come from the original SAN
@@ -7102,7 +7116,7 @@ function selectVariationMove(varId,varClickedIdx){
     // at the next ply after the anchor; a replacement starts at the anchor.
     // R195-01d: entries without a usable anchor token keep the original
     // compressed-prefix fallback used before R195-01.
-    const _varReplacesAnchorPly=_leftIsAnchor?leftColor===startTurn:_anchorTurn===startTurn;
+    const _varReplacesAnchorPly=_leftIsAnchor?(leftColor===startTurn||_anchorColorMismatch):_anchorTurn===startTurn;
     const _varDisplayBase=_hasAnchor?(_anchorPly+(_varReplacesAnchorPly?0:1)):prefixLen;
     let startState;
     if(_replaceLeft&&leftMove.preState)startState=_cloneStatsState(leftMove.preState);
@@ -7524,6 +7538,9 @@ function _exportStaticHTML(){
     //   button text. A localized or icon-font change must not make the
     //   buttons leak into the export, and the #statsBoardOuter block must stay.
     contentClone.querySelectorAll('[data-stats-nav]').forEach(function(el){el.remove();});
+    // round-197 (R197-06): remove the invalid-FEN fallback's interactive Import
+    // button from the static export (other buttons are left untouched).
+    contentClone.querySelectorAll('[data-fallback-import]').forEach(function(el){el.remove();});
     // R195-05: the perspective toggle is an interactive control, but the
     // static (FEN-only) export must still record which side the report uses.
     // Replace it with a non-interactive label of the current view instead of
