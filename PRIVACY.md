@@ -5,8 +5,8 @@
 ## v1.2.5 round-197 (2027-01-01)
 
 **No new app permissions, network endpoints, data collection or telemetry were added.** round-197 updates internal bundle hashes only. `chess.html` SHA-256
-`c91371d09978a7085bbefae683039431c1301e87cc301a6b53ee17c6c4077caa` (34,770 LF / 2,125,457 bytes);
-`stats.html` SHA-256 `658f708352de50a0aac425b55a89ac1653f6f31cf13f29b4d04d4f8f65d4e5d7` (8,325 LF / 431,964 bytes).
+`5db16de964a540d23bda1adc9d4f6bf9616cd0aa6d3e48544c5820841fa23178` (34,781 LF / 2,126,119 bytes);
+`stats.html` SHA-256 `d9ae1a9c9f28aa0daf0d0f56490bdd77780dce43e0ed1d57b8ef97e7ed361ea3` (8,329 LF / 432,166 bytes).
 
 ## v1.2.5 round-196 (2027-01-01)
 

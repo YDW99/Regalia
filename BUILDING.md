@@ -6,9 +6,9 @@
 
 ## v1.2.5 round-197（2027-01-01）— 表头恢复/后缀令牌/MultiPV/变例锚点修复与 pin 同步
 
-> 基线 `upload@82773ea0`（round-196）。R197-01 `_statsRecoverHeaderPos` 线性化并跳过注释间隙；R197-02 渲染器与注释评估扫描过滤纯后缀令牌；R197-03 MultiPV `scoreMate:0` 胜负方向；R197-04 变例锚点颜色错位；R197-05 时间统计辅助函数精简；R197-06 静态导出移除残留导入按钮；R197-07 测试抽取器跳过注释。
+> 基线 `upload@82773ea0`（round-196）。R197-01 `_statsRecoverHeaderPos` 线性化并跳过注释间隙；R197-02 渲染器与注释评估扫描过滤纯后缀令牌；R197-03 MultiPV `scoreMate:0` 胜负方向；R197-04 变例锚点颜色错位；R197-05 时间统计辅助函数精简；R197-06 静态导出移除残留导入按钮；R197-07 测试抽取器跳过注释；PR #119 follow-up 修复 NAG 边界、表头恢复 `]` 停止与 Mate0 断言独立性。
 >
-> 当前 `src/main/assets/chess.html`：**34770 LF / 2125457 B** / SHA-256 `c91371d09978a7085bbefae683039431c1301e87cc301a6b53ee17c6c4077caa`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**8325 LF / 431964 B** / SHA-256 `658f708352de50a0aac425b55a89ac1653f6f31cf13f29b4d04d4f8f65d4e5d7`。`round193-eval-player-report-test.js` 101 条；`draw-claim-scope-test.js` 25 条。已更新 v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`与 v13 `source-gate.py` helper pin。
+> 当前 `src/main/assets/chess.html`：**34781 LF / 2126119 B** / SHA-256 `5db16de964a540d23bda1adc9d4f6bf9616cd0aa6d3e48544c5820841fa23178`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**8329 LF / 432166 B** / SHA-256 `d9ae1a9c9f28aa0daf0d0f56490bdd77780dce43e0ed1d57b8ef97e7ed361ea3`。`round193-eval-player-report-test.js` 103 条；`draw-claim-scope-test.js` 25 条。已更新 v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`与 v13 `source-gate.py` helper pin。
 
 ## v1.2.5 round-196（2027-01-01）— CodeQL 清理、SonarCloud 可维护性回 A 与 pin 同步
 
