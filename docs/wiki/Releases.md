@@ -38,7 +38,7 @@ v1.0.0  2026-06-15
 
 每个 release 附带 `Regalia-<版本>-release.apk`（如最新一版的 `Regalia-v1.2.4-release.apk`）、`README.zip`、`LICENSE.NOTICE.zip` 与中英双语手册（`Regalia-v<版本>-manual-{zh,en}.html`）。
 
-> ⚠️ **注意版本号的差异**：仓库 `version.properties` 当前是分支开发版 **v1.2.5 / 10205**；GitHub Releases 已发布的最新正式版是 **v1.2.4 / 10204**（tag `v1.2.4` 指向 `main` `a41095b`）。v1.2.5 代码在 `upload` 分支开发中，**尚未发布为 Release**，外部下载链接请继续使用 v1.2.4 正式 Release 链接（`PATCH-NOTES.md` 的 round-96 条目里明确写了"1.2.4 APK 重签"属于"未做"事项）。**普通用户请下载 v1.2.4**。
+> ⚠️ **注意版本号的差异**：仓库 `version.properties` 当前是分支开发版 **v1.2.5 / 10205**；GitHub Releases 已发布的最新正式版是 **v1.2.4 / 10204**（tag `v1.2.4` 指向 `main` `a41095b`）。v1.2.5 代码已在 `main`/`upload` 分支，**尚未发布为 Release**，外部下载链接请继续使用 v1.2.4 正式 Release 链接（`PATCH-NOTES.md` 的 round-96 条目里明确写了"1.2.4 APK 重签"属于"未做"事项）。**普通用户请下载 v1.2.4**。
 
 查询命令：
 
@@ -52,10 +52,10 @@ curl -s https://api.github.com/repos/YDW99/Regalia/releases \
 | 项 | 值 |
 |---|---|
 | 开发分支 | `upload`（出包分支） |
-| `main` 分支 | 落后于 `upload` |
+| `main` 分支 | 与 `upload` 树一致（`main@9838e150` 与 `upload@82773ea0`；round-195/196 已合入 `main`） |
 | 开发版本 | v1.2.5 / versionCode 10205 |
 | 最新已发布 Release | v1.2.4 / versionCode 10204（tag `v1.2.4`） |
-| 最新内部轮次 | **round-196**（已合入 `upload`，待随 #103 合并到 `main`；round-195 基线为 `1e85eda`）；已合并基线为 round-194b |
+| 最新内部轮次 | **round-197**（round-195/196/197 已合入 `main` 与 `upload`；round-196 提交 `9838e150`，round-197 基线 `82773ea0`）；已合并基线为 round-194b |
 
 分支：
 

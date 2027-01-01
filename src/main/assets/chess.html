@@ -17244,21 +17244,27 @@ function _parsePGNText(pgnText){
       //   skipped, so _moveCount lagged by one and ALL subsequent annotations
       //   ([%eval]/[%csl]/[%cal]/comments) attached to the wrong move.
       // v1.2.3 round-38 (SonarCloud S5869): removed duplicate 'B' (see line ~213).
-      if(_depth===0&&/[a-hKQRBNOo0]/.test(_ch)){
+      // round-197 (R197-02): a candidate token must START at a token boundary
+      // (whitespace / bracket / ';' / '.' after a move number) so the inner '0' of
+      // '10...+' is never mistaken for a '0-0' move — O(1) per char, no back-scan.
+      if(_depth===0&&/[a-hKQRBNOo0]/.test(_ch)&&(_i===0||/[\s{}();.]/.test(_mt[_i-1]))){
         // Check if this looks like a SAN move (not a move number, result, etc.)
-        // Read the token
         let _j=_i;
         let _tok='';
         // v1.2.4 round-153 (O14): ';' starts a comment in PGN (no leading space needed),
         //   so it ENDS the token here — otherwise "e4; Nf3" becomes one "e4;" move plus a
         //   phantom Nf3, and every later [%eval] attaches one step too high.
         while(_j<_mt.length&&!/[\s{}();]/.test(_mt[_j])){_tok+=_mt[_j];_j++;}
-        // Skip move numbers (e.g., "1.", "2..."), results, NAGs
+        // Skip move numbers (e.g., "1.", "2..."), results, NAGs and standalone suffix
+        // tokens (same filter as main-line Phase 1: strip leading move number, then
+        // /^[+!#?]+$/). '0-0' / '1...0-0' keep their '0-0' core and still count as moves.
+        const _coreTok=_tok.replace(/^\d+\.+\s*/,'');
         const _isMoveNum=/^\d+\.+$/.test(_tok);
         const _isResult=/^(1-0|0-1|1\/2-1\/2|\*)$/.test(_tok);
         const _isNag=/^\$\d+$/.test(_tok);
         const _isEllipsis=/^\.+$/.test(_tok);
-        if(!_isMoveNum&&!_isResult&&!_isNag&&!_isEllipsis&&_tok.length>0){
+        const _isSuffixOnly=/^[+!#?]+$/.test(_coreTok);
+        if(!_isMoveNum&&!_isResult&&!_isNag&&!_isEllipsis&&!_isSuffixOnly&&_coreTok.length>0){
           // v1.0.5 Rev50: This is a NEW main-line move. First, flush the
           // per-move payload accumulated for the PREVIOUS move (comments
           // that appeared after the previous move but before this one).
@@ -30251,7 +30257,12 @@ function _multiPVPlayerReportFor(pv,isBTM){
   const pc=(typeof playerColor!=='undefined')?playerColor:'white';
   if(pv.scoreMate!=null){
     const m=Number.parseInt(pv.scoreMate,10);
-    if(!Number.isNaN(m))return evalPlayerMateReport(isBTM?-m:m,pc);
+    if(!Number.isNaN(m)){
+      // round-197 (R197-03): mate 0 means the side to move is already mated; sign
+      // must come from isBTM (matching _multiPVScoreText '#+0'/'#-0'), not 0 -> equal_pos.
+      if(m===0)return evalPlayerMateReport(isBTM?1:-1,pc);
+      return evalPlayerMateReport(isBTM?-m:m,pc);
+    }
     return null;
   }
   if(pv.scoreCp!=null&&Number.isFinite(Number(pv.scoreCp))){

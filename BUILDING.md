@@ -4,6 +4,12 @@
 > Round-by-round build notes are appended below (newest first).
 
 
+## v1.2.5 round-197（2027-01-01）— 表头恢复/后缀令牌/MultiPV/变例锚点修复与 pin 同步
+
+> 基线 `upload@82773ea0`（round-196）。R197-01 `_statsRecoverHeaderPos` 线性化并跳过注释间隙；R197-02 渲染器与注释评估扫描过滤纯后缀令牌；R197-03 MultiPV `scoreMate:0` 胜负方向；R197-04 变例锚点颜色错位；R197-05 时间统计辅助函数精简；R197-06 静态导出移除残留导入按钮；R197-07 测试抽取器跳过注释。
+>
+> 当前 `src/main/assets/chess.html`：**34770 LF / 2125457 B** / SHA-256 `c91371d09978a7085bbefae683039431c1301e87cc301a6b53ee17c6c4077caa`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**8325 LF / 431964 B** / SHA-256 `658f708352de50a0aac425b55a89ac1653f6f31cf13f29b4d04d4f8f65d4e5d7`。`round193-eval-player-report-test.js` 101 条；`draw-claim-scope-test.js` 25 条。已更新 v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`与 v13 `source-gate.py` helper pin。
+
 ## v1.2.5 round-196（2027-01-01）— CodeQL 清理、SonarCloud 可维护性回 A 与 pin 同步
 
 > 基线 `upload@1e85eda`（round-195）。CodeQL 2216/2300 正则加固、2301/2302 测试沙箱参数注入；SonarCloud 39 条异味清理至评级 A（含 `renderStats` 等函数拆分）；round-196 代码修复 R196-01～04 与文档同步。

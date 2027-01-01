@@ -166,10 +166,16 @@ function extractStatsSlice(src){
   if(!isTop)a=src.indexOf('  '+topMarker);
   if(a<0)return '';
   const open=src.indexOf('{',a);
-  let depth=0,quote=null,esc=false,endPos=-1;
+  // round-197 (R197-07): skip // line and /* */ block comments before testing quotes
+  // so an unmatched apostrophe/quote inside a comment cannot swallow later code.
+  let depth=0,quote=null,line=false,block=false,esc=false,endPos=-1;
   for(let p=open;p<src.length;p++){
-    const c=src[p];
+    const c=src[p],n=src[p+1];
+    if(line){if(c==='\n')line=false;continue;}
+    if(block){if(c==='*'&&n==='/'){block=false;p++;}continue;}
     if(quote){if(esc)esc=false;else if(c==='\\')esc=true;else if(c===quote)quote=null;continue;}
+    if(c==='/'&&n==='/'){line=true;p++;continue;}
+    if(c==='/'&&n==='*'){block=true;p++;continue;}
     if(c==='\''||c==='"'||c==='`'){quote=c;continue;}
     if(c==='{')depth++;
     else if(c==='}'){depth--;if(depth===0){endPos=p+1;break;}}
@@ -280,6 +286,16 @@ function loadSlice(code){const ctx={};vm.createContext(ctx);vm.runInContext(code
   const attached = parseNotes('1. e4+ e5 2. Nf3 *');
   check(Array.isArray(attached)&&attached.length===3&&attached[0]==='e4'&&attached[2]==='Nf3',
     'P28 attached check suffixes still parse normally (negative control)',attached);
+}
+// round-197 (R197-07): extractor stops at _slicePGNAtMove and ignores comment quotes
+{
+  const realSlice=extractStatsSlice(statsSrc);
+  check(realSlice.length>500&&realSlice.indexOf('function renderStats')<0&&realSlice.trim().endsWith('}')&&!realSlice.includes('function _rsOpening'),
+    'P29 R197-07 extractStatsSlice stops at _slicePGNAtMove without trailing functions',{len:realSlice.length});
+  const fakeSrc='\nfunction _slicePGNAtMove(pgnText, moveCount){\n  // has \' and " and /* unbalanced quote "\' */\n  if(pgnText){return pgnText;}\n}\nfunction afterTarget(){return 42;}\n';
+  const fakeSlice=extractStatsSlice(fakeSrc);
+  check(fakeSlice.includes('return pgnText;')&&fakeSlice.indexOf('afterTarget')<0&&fakeSlice.trim().endsWith('}')&&loadSlice(fakeSlice)('abc',1)==='abc',
+    'P30 R197-07 extractor ignores unpaired quotes inside line and block comments');
 }
 console.log('round186-pgn-linear: passed='+passed+' total='+(passed+failed));
 if(failed)process.exitCode=1;

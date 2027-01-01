@@ -678,6 +678,219 @@ group('R195', () => {
 });
 
 // =====================================================================
+// R197 — round-197 review fixes (R197-01..06)
+// =====================================================================
+group('R197', () => {
+  // R197-01a: malformed tag recovery is linear (no repeated rescan to EOF).
+  {
+    const measure = (n) => sr(`(function(){
+      const s='[FEN "bad"]\\n'+'[A '.repeat(${n});
+      const samples=[];
+      for(let k=0;k<5;k++){
+        const t0=performance.now();
+        _statsPgnHeaderMap(s);
+        samples.push(performance.now()-t0);
+      }
+      samples.sort((a,b)=>a-b);
+      return samples[2];
+    })()`);
+    measure(10000); // warm-up
+    const t1 = measure(20000), t2 = measure(40000), t4 = measure(80000);
+    const r1 = t2 / Math.max(t1, 1), r2 = t4 / Math.max(t2, 1);
+    check(r1 <= 3.5 && r2 <= 3.5,
+      'R197-01 header recovery on unclosed [A runs scales linearly (<=3.5x per doubling)', { t1, t2, t4, r1, r2 });
+  }
+
+  // R197-01b: comment gaps are skipped during recovery and recovery semantics match.
+  {
+    const res = plain(sr(`({
+      injected:_statsPgnHeaderMap('[Event "E"]\\n[FEN "unclosed\\n{[White "Injected"]}\\n[Site "RealSite"]\\n1. e4 *'),
+      semi:_statsPgnHeaderMap('[Event "E"]\\n[FEN "unclosed\\n; [White "SemiInj"]\\n[Site "SemiSite"]\\n1. e4 *'),
+      pct:_statsPgnHeaderMap('[Event "E"]\\n[FEN "unclosed\\n% [White "PctInj"]\\n[Site "PctSite"]\\n1. e4 *'),
+      unquoted:_statsPgnHeaderMap('[FEN invalid]\\n[Event "Club"]\\n\\n1. e4'),
+      unclosed:_statsPgnHeaderMap('[FEN invalid without close\\n[Event "Club"]\\n\\n1. e4'),
+      movetext:_statsPgnHeaderMap('1. e4 {[White "Injected"]} e5')
+    })`));
+    check(res.injected.Event === 'E' && res.injected.Site === 'RealSite' && res.injected.White === undefined &&
+      res.semi.Site === 'SemiSite' && res.semi.White === undefined &&
+      res.pct.Site === 'PctSite' && res.pct.White === undefined &&
+      res.unquoted.Event === 'Club' && res.unquoted.FEN === 'invalid' &&
+      res.unclosed.Event === 'Club' && res.movetext.White === undefined,
+      'R197-01 recovery skips {} / ; / % comment fake tags and preserves R196-04 recovery semantics', res);
+  }
+
+  // R197-02a: renderer skips pure suffix tokens (+!+, +!?, +) keeping main:0/1/2 clicks & colors.
+  {
+    const renderCase = (pgn) => plain(sr(`(function(){
+      _payload={pgn:${JSON.stringify(pgn)},moveRecords:null,evals:null,playerColor:'white'};
+      _parsedCacheKey=null;_parsedCacheResult=null;_variations=[];_selectedMoveIdx=-1;_variationMoves=null;
+      const p=parsePGN(_payload.pgn);
+      const html=renderPGNText(p,null,null);
+      const spans=[];
+      const chunks=html.split('<span');
+      for(let ci=1;ci<chunks.length;ci++){
+        const openTag='<span'+chunks[ci].slice(0,chunks[ci].indexOf('>'))+'>';
+        if(openTag.indexOf('class="move"')<0)continue;
+        const dm=/data-move-idx="main:([0-9]+)"/.exec(openTag);
+        const after=chunks[ci]+'__SPAN__'+(chunks[ci+1]||'');
+        const whitePiece=after.indexOf('piece-white')>=0, blackPiece=after.indexOf('piece-black')>=0;
+        spans.push({idx:dm?+dm[1]:null, disabled:openTag.indexOf('aria-disabled="true"')>=0, whitePiece, blackPiece});
+      }
+      return {moves:p.moves.map(m=>({n:m.notation,pc:m.piece.color})), spans:spans};
+    })()`));
+    const okAll = ['1. e4 +!+ e5 2. Nf3 *', '1. e4 +!? e5 2. Nf3 *', '1. e4 + e5 2. Nf3 *'].every((pgn) => {
+      const r = renderCase(pgn);
+      return r.moves.length === 3 && r.spans.length === 3 &&
+        r.spans[0].idx === 0 && r.spans[1].idx === 1 && r.spans[2].idx === 2 &&
+        r.spans.every(s => !s.disabled) &&
+        r.spans[0].whitePiece && r.spans[1].blackPiece && r.spans[2].whitePiece;
+    });
+    check(okAll, 'R197-02a renderPGNText skips +!+ / +!? / + pure suffix tokens so e5 and Nf3 map to main:1 / main:2 with correct colours');
+  }
+
+  // R197-02b: _parsePGNText comment scan ignores move-number-suffix tokens (10...+), keeps castling 0-0.
+  {
+    const r = plain(run(`({
+      suffix:_parsePGNText('1. e4 10...+ e5 {[%eval 0.25]} 2. Nf3 *').extractedEvals.map(e=>({reviewStep:e.reviewStep,eval:e.eval})),
+      plain:_parsePGNText('1. e4 e5 {[%eval 0.25]} 2. Nf3 *').extractedEvals.map(e=>({reviewStep:e.reviewStep,eval:e.eval})),
+      castle:_parsePGNText('1. O-O {[%eval 0.3]} e5 *').extractedEvals.map(e=>({reviewStep:e.reviewStep,eval:e.eval})),
+      castle0:_parsePGNText('1. 0-0 {[%eval 0.3]} e5 *').extractedEvals.map(e=>({reviewStep:e.reviewStep,eval:e.eval}))
+    })`));
+    check(r.suffix.length === 1 && r.suffix[0].reviewStep === 2 && r.suffix[0].eval === 25 &&
+      r.plain.length === 1 && r.plain[0].reviewStep === 2 &&
+      r.castle.length === 1 && r.castle[0].reviewStep === 1 &&
+      r.castle0.length === 1 && r.castle0[0].reviewStep === 1,
+      'R197-02b _parsePGNText attaches [%eval 0.25] after 10...+ to reviewStep 2 and keeps 0-0 castling counting', r);
+  }
+
+  // R197-03: MultiPV scoreMate:0 badge direction matches #+0/#-0 across all 4 (isBTM x playerColor) combinations.
+  {
+    const prevColor = run('playerColor');
+    const matrix = plain(run(`(function(){
+      const prevPc=playerColor;
+      const out=[];
+      try{
+        for(const btm of [true,false])for(const pc of ['white','black']){
+          playerColor=pc;
+          const m0={scoreMate:0};
+          const m3={scoreMate:3}, mn3={scoreMate:-3}, cp={scoreCp:120};
+          const r0=_multiPVPlayerReportFor(m0,btm), r3=_multiPVPlayerReportFor(m3,btm), rn3=_multiPVPlayerReportFor(mn3,btm), rcp=_multiPVPlayerReportFor(cp,btm);
+          out.push({btm:btm,pc:pc,scoreText:_multiPVScoreText(m0,btm),desc0:r0&&r0.descKey,rep0:r0&&r0.playerEvalCp,wv0:r0&&r0.whiteValue,
+            d3:r3&&r3.descKey,dn3:rn3&&rn3.descKey,dcp:rcp&&rcp.descKey,score3:_multiPVScoreText(m3,btm)});
+        }
+      }finally{playerColor=prevPc;}
+      return out;
+    })()`));
+    run('playerColor=' + JSON.stringify(prevColor));
+    const m0ok = matrix.every((c) => {
+      if (c.desc0 === 'equal_pos') return false;
+      const whiteWinning = c.desc0 === 'you_winning';
+      const whiteLosing = c.desc0 === 'you_losing';
+      if (c.scoreText === '#+0') {
+        // White delivered mate: pc white sees win, pc black sees loss
+        return c.wv0 > 0 && (c.pc === 'white' ? whiteWinning : whiteLosing);
+      }
+      if (c.scoreText === '#-0') {
+        // Black delivered mate: pc black sees win, pc white sees loss
+        return c.wv0 < 0 && (c.pc === 'black' ? whiteWinning : whiteLosing);
+      }
+      return false;
+    });
+    check(matrix.length === 4 && m0ok &&
+      matrix.every((c, i) => {
+        // scoreMate +3: isBTM=true -> wM=-3 (#-3); isBTM=false -> wM=+3 (#+3)
+        const expScore3 = c.btm ? '#-3' : '#+3';
+        return c.score3 === expScore3 && c.d3 !== 'equal_pos' && c.dn3 !== 'equal_pos' && c.dcp !== 'equal_pos';
+      }),
+      'R197-03 MultiPV mate 0 reports winning side matching #+0/#-0 for all 4 combinations; ±3 and cp unchanged', matrix);
+  }
+
+  // R197-04: anchor color mismatch ([e4,null,Nf3]) lets (d4) replay instead of being dropped.
+  {
+    const r = plain(sr(`(function(){
+      const recE4={from:'e2',to:'e4',notation:'e4',piece:{type:'pawn',color:'white'}};
+      const recNf3={from:'g1',to:'f3',notation:'Nf3',piece:{type:'knight',color:'white'}};
+      _payload={pgn:'1. e4 2. Nf3 (d4)',moveRecords:[recE4,null,recNf3],evals:null,playerColor:'white'};
+      _parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_variations=[];
+      renderPGNText('1. e4 2. Nf3 (d4)');
+      const gp=_getParsed();
+      selectVariationMove(0,0);
+      return {mainMoves:gp.moves.map(m=>m.notation), seq:(_variationMoves||[]).map(m=>m.notation),
+        playedCount:_variationMeta&&_variationMeta.playedVarCount, lastPly:_variationMoves.length?_variationMoves[_variationMoves.length-1].displayPly:null};
+    })()`));
+    check(r.seq[r.seq.length - 1] === 'd4' && r.seq.join(',') === 'e4,d4' &&
+      r.playedCount === 1 && r.lastPly === 1,
+      'R197-04 anchor color mismatch cuts mismatched Nf3 slot and replays (d4) with correct ply', r);
+  }
+
+  // R197-05: time summary helpers have no free `parsed` in PartA, <=8 formal params and byte-identical time HTML.
+  {
+    const goldenA = "<div class=\"stats-grid\"><div class=\"stat-item\"><div class=\"label\">\u603b\u7528\u65f6</div><div class=\"value\">1m 23s</div></div><div class=\"stat-item\"><div class=\"label\">\u767d\u65b9\u7528\u65f6</div><div class=\"value white\">1m 20s</div></div><div class=\"stat-item\"><div class=\"label\">\u9ed1\u65b9\u7528\u65f6</div><div class=\"value black\">3.0\u79d2</div></div><div class=\"stat-item\"><div class=\"label\">\u5e73\u5747\u6bcf\u6b65</div><div class=\"value\">16.7\u79d2</div></div><div class=\"stat-item\"><div class=\"label\">\u767d\u65b9\u5e73\u5747</div><div class=\"value white\">26.8\u79d2</div></div><div class=\"stat-item\"><div class=\"label\">\u9ed1\u65b9\u5e73\u5747</div><div class=\"value black\">1.5\u79d2</div></div></div>";
+    const goldenB = "<div class=\"time-coverage-hint\" data-time-coverage=\"5/5\" style=\"font-size:.75rem;color:var(--muted);margin-top:6px\">\u5df2\u8bc6\u522b 5/5 \u6b65\u7528\u65f6</div><div class=\"stats-grid\" style=\"margin-top:10px\"><div class=\"stat-item\"><div class=\"label\">\u6700\u957f\u7528\u65f6\u6b65</div><div class=\"value\">3.<br><span style=\"font-size:.85rem\">1m 5s</span></div></div><div class=\"stat-item\"><div class=\"label\">\u6700\u77ed\u7528\u65f6\u6b65</div><div class=\"value\">2...<br><span style=\"font-size:.85rem\">0.8\u79d2</span></div></div><div class=\"stat-item\"><div class=\"label\">\u7528\u65f6\u6ce2\u52a8</div><div class=\"value\">\u6807\u51c6\u5dee: 24.5\u79d2</div></div><div class=\"stat-item\"><div class=\"label\">\u957f\u8003\u6b65\u6570 (>10s)</div><div class=\"value\">2</div></div><div class=\"stat-item\"><div class=\"label\">\u79d2\u8d70\u6b65\u6570 (<1s)</div><div class=\"value\">1</div></div></div><div style=\"margin-top:14px\"><h3 style=\"font-size:.85rem;color:var(--accent);margin-bottom:6px\">\u5404\u9636\u6bb5\u7528\u65f6\u5360\u6bd4</h3><div class=\"stats-grid\"><div class=\"stat-item\"><div class=\"label\">\u5f00\u5c40 (5 \u6b65)</div><div class=\"value\">1m 23s<br><span style=\"font-size:.8rem\">100%</span></div></div></div></div>";
+    const r = plain(sr(`(function(){
+      const params=(fn)=>{const s=fn.toString();const sub=s.slice(s.indexOf('(')+1,s.indexOf(')'));return sub.trim()?sub.split(',').map(x=>x.trim()):[];};
+      const aP=params(_rsTimeSummaryPartA), bP=params(_rsTimeSummaryPartB), b1P=params(_rsTimePartB1);
+      const aSrc=_rsTimeSummaryPartA.toString();
+      const bodyOnly=aSrc.slice(aSrc.indexOf(')')+1);
+      _payload={pgn:'1. e4 {[%emt 0:00:03.5]} e5 {[%emt 0:00:02.2]} 2. Nf3 {[%emt 0:00:12]} Nc6 {[%emt 0:00:00.8]} 3. Bb5 {[%emt 0:01:05]} *',moveRecords:null,evals:null,playerColor:'white'};
+      _parsedCacheKey=null;_parsedCacheResult=null;
+      const p=parsePGN(_payload.pgn);
+      const times=_rsTimeAlignTimes(p.moves,_getMoveTimes(_statsFirstGameText(_payload.pgn)));
+      const agg=_rsTimeAggLoop(times,p.moves,p);
+      const stdDev=_rsTimeStdDev(agg.allVals,agg.total);
+      const pa=_rsTimeSummaryPartA(agg);
+      const pb=_rsTimeSummaryPartB(agg,p,p.moves,stdDev);
+      _payload=null;_parsedCacheKey=null;_parsedCacheResult=null;
+      return {aN:aP.length,bN:bP.length,b1N:b1P.length,aFreeParsed:bodyOnly.indexOf('parsed')>=0,pa:pa,pb:pb};
+    })()`));
+    check(r.aN <= 8 && r.bN <= 8 && r.b1N <= 8 && !r.aFreeParsed &&
+      r.pa === goldenA && r.pb === goldenB,
+      'R197-05 _rsTimeSummaryPartA/B have <=8 params, no free parsed, and byte-identical PartA/PartB HTML', { aN: r.aN, bN: r.bN, b1N: r.b1N, eqA: r.pa === goldenA, eqB: r.pb === goldenB });
+  }
+
+  // R197-06: static export removes the fallback Import button and preserves view-color static label.
+  {
+    const r = plain(sr(`(function(){
+      const fbHtml=_renderInvalidFenFallback(true);
+      // Minimal DOM-like clone model for querySelectorAll([data-...]) + replaceChild + innerHTML
+      const removed=[];
+      const replaced=[];
+      const mkList=(arr)=>({forEach:function(fn){arr.slice().forEach(fn);}});
+      const importBtn={removed:false,remove:function(){this.removed=true;removed.push('import');}};
+      const navEl={remove:function(){removed.push('nav');}};
+      const toggle={textContent:'白方视角',parentNode:{replaceChild:function(node,old){replaced.push(node.className);}}};
+      const clone={
+        querySelectorAll:function(sel){
+          if(sel==='[data-fallback-import]')return mkList([importBtn]);
+          if(sel==='[data-stats-nav]')return mkList([navEl]);
+          if(sel==='[data-view-color-toggle]')return mkList([toggle]);
+          return mkList([]);
+        },
+        get innerHTML(){
+          let h='';
+          if(!importBtn.removed)h+='<button data-fallback-import="1">Import</button>';
+          h+=(replaced.length?'<span class="'+replaced[0]+'">'+toggle.textContent+'</span>':'<button data-view-color-toggle="1">'+toggle.textContent+'</button>');
+          h+='<div class="stat-item">ok</div>';
+          return h;
+        }
+      };
+      const oldQS=document.querySelector,oldGID=document.getElementById,oldExp=AndroidBridge.exportStatsHTML;
+      globalThis.__expR197=null;
+      document.querySelector=function(sel){ if(sel==='style')return {textContent:''}; return null; };
+      document.getElementById=function(id){ return id==='content'?{cloneNode:function(){return clone;}}:null; };
+      AndroidBridge.exportStatsHTML=function(h){globalThis.__expR197=h;};
+      _exportStaticHTML();
+      document.querySelector=oldQS;document.getElementById=oldGID;AndroidBridge.exportStatsHTML=oldExp;
+      return {fbHasMarker:fbHtml.indexOf('data-fallback-import="1"')>=0, removed:removed, exported:globalThis.__expR197};
+    })()`));
+    check(r.fbHasMarker && r.removed.indexOf('import') >= 0 &&
+      r.exported.indexOf('data-fallback-import') < 0 && r.exported.indexOf('pov-static-label') >= 0 &&
+      r.exported.indexOf('白方视角') >= 0,
+      'R197-06 static export removes fallback Import button while keeping perspective static label', { removed: r.removed });
+  }
+});
+
+// =====================================================================
 // R196 — review fixes: SAN suffix tokens, rejected-anchor ply, progress, headers
 // =====================================================================
 group('R196', () => {

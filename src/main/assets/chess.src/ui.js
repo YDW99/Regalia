@@ -5340,7 +5340,12 @@ function _multiPVPlayerReportFor(pv,isBTM){
   const pc=(typeof playerColor!=='undefined')?playerColor:'white';
   if(pv.scoreMate!=null){
     const m=Number.parseInt(pv.scoreMate,10);
-    if(!Number.isNaN(m))return evalPlayerMateReport(isBTM?-m:m,pc);
+    if(!Number.isNaN(m)){
+      // round-197 (R197-03): mate 0 means the side to move is already mated; sign
+      // must come from isBTM (matching _multiPVScoreText '#+0'/'#-0'), not 0 -> equal_pos.
+      if(m===0)return evalPlayerMateReport(isBTM?1:-1,pc);
+      return evalPlayerMateReport(isBTM?-m:m,pc);
+    }
     return null;
   }
   if(pv.scoreCp!=null&&Number.isFinite(Number(pv.scoreCp))){
