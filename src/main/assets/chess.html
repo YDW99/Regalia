@@ -17107,7 +17107,6 @@ function _parsePGNText(pgnText){
     }
     const _cMoveNumRe=/^\d+\.+$/,_cMoveNumPrefixRe=/^\d+\.+\s*/,_cEllipsisRe=/^\.\.\.+$/;
     const _cSkipResults={'1-0':true,'0-1':true,'1/2-1/2':true,'*':true};
-    const _cAnnotRe=/[!?]+$/;
     while(_i<_mt.length){
       const _ch=_mt[_i];
       if(_ch==='{'){
@@ -17262,7 +17261,9 @@ function _parsePGNText(pgnText){
         const _isResult=_cSkipResults[_tok]===true;
         const _isEllipsis=_cEllipsisRe.test(_tok);
         const _isSuffixOnly=/^[+!#?]+$/.test(_coreTok);
-        const _cleanTok=_coreTok.replace(_cAnnotRe,'');
+        let _ae=_coreTok.length;
+        while(_ae>0){const _cc=_coreTok.charCodeAt(_ae-1);if(_cc===33||_cc===63)_ae--;else break;}
+        const _cleanTok=_coreTok.slice(0,_ae);
         if(!_isMoveNum&&!_isResult&&!_isEllipsis&&!_isSuffixOnly&&_cleanTok.length>0){
           // v1.0.5 Rev50: This is a NEW main-line move. First, flush the
           // per-move payload accumulated for the PREVIOUS move (comments
