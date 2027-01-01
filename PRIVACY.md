@@ -1,6 +1,20 @@
-> **交付轮次**：本文件已同步至 **round-192**（2026-12-22），最近新增披露条目为下方 round-192、round-189、round-188 与 round-186；2026-12-08 已实施 round-122 的文档口径收口；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
+> **交付轮次**：本文件已同步至 **round-195**（2026-12-31），最近新增披露条目为下方 round-195、round-192、round-189、round-188 与 round-186；2026-12-08 已实施 round-122 的文档口径收口；未新增 App 权限、网络端点、数据收集或遥测。恢复快照仍在既有本地存储；唯一网络出口仍是用户触发或等级 7 自动探测的 Lichess 残局库查询。
 
 # Privacy Policy — Regalia
+
+## v1.2.5 round-196 (2027-01-01)
+
+**No new app permissions, network endpoints, data collection or telemetry were added.** round-196 updates internal bundle hashes only. `chess.html` SHA-256
+`3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d` (34,759 LF / 2,124,618 bytes);
+`stats.html` SHA-256 `bc3bcc9ded5b6c33361a25a4f1ea82df78ce18656bf1ee92e592581ff50b2e93` (8,308 LF / 431,355 bytes).
+
+## v1.2.5 round-195 (2026-12-31)
+
+**No new app permissions, network endpoints, data collection or telemetry were
+added.** Round-195 is a review-fix release. `chess.html` SHA-256
+`3cc59fc0e84a30042fe8705e2a5277308ff383ce61e72433fd9851b4e8cd5384` (34,724 LF / 2,123,860 bytes);
+`stats.html` SHA-256 `e98fa3a5dbaca1a90bd8da432c6178456a5901b36fab4ef70b358cff60aed971` (8,217 LF / 437,602 bytes).
+
 
 ## v1.2.4 round-192 (2026-12-22)
 

@@ -204,12 +204,20 @@ if(mutant){
   const codePts=s=>Array.from(s.split(' ')[0]).map(c=>'U+'+c.codePointAt(0).toString(16).toUpperCase()).join(' ');
   check(codePts(runZh[0])==='U+1FAF2 U+1F3FB'&&codePts(runZh[1])==='U+1F91C U+1F3FB'&&codePts(runZh[2])==='U+1FAF1 U+1F3FB',
     'R194b emoji code points preserve skin-tone modifier U+1F3FB and exact hand directions');
-  const contBtn='onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_declineDrawClaim()"';
-  const accBtn='onclick="HapticManager.fire(&apos;BUTTON_PRESS&apos;);_acceptDrawClaim()"';
   const orderOk=html=>{
     const iCont=html.indexOf('>🤜🏻 继续对局</button>'),iAcc=html.indexOf('>🫱🏻 接受和棋</button>');
+    const byLabel={};
+    const btnRe=/<button\b[^>]*\bonclick="([^"]*)"[^>]*>([\s\S]*?)<\/button>/g;
+    let m=null;
+    while((m=btnRe.exec(html))!==null)byLabel[m[2].trim()]=m[1];
+    const contOnclick=byLabel['🤜🏻 继续对局']||'';
+    const accOnclick=byLabel['🫱🏻 接受和棋']||'';
+    // R195-10: the handler must be bound to its OWN button, not merely both
+    // handler strings appearing somewhere in the modal plus the label order.
+    const contOk=/(?:^|;)\s*_declineDrawClaim\(\)\s*$/.test(contOnclick);
+    const accOk=/(?:^|;)\s*_acceptDrawClaim\(\)\s*$/.test(accOnclick);
     return html.includes('<h2>🫲🏻 可以申领和棋</h2>')&&html.includes('aria-label="🫲🏻 可以申领和棋"')&&
-      html.includes(contBtn)&&html.includes(accBtn)&&iCont>0&&iAcc>iCont;
+      contOk&&accOk&&iCont>0&&iAcc>iCont;
   };
   check(orderOk(modal.zh50)&&orderOk(modal.zhRep)&&orderOk(modal.zhPre),
     'R194b 50-move, repetition and pre-move zh modals render exact emoji h2/aria-label and continue-before-accept button order');

@@ -1,8 +1,8 @@
 # 术语表
 
-> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `63ea27a`
 > **事实来源**：仓库 `UBIQUITOUS_LANGUAGE.md`（**394 行**，14 节，**零轮次噪音**）
-> **最后核对**：2026-12-05 · 核对方式：`grep -n "^## " UBIQUITOUS_LANGUAGE.md`
+> **最后核对**：2026-12-31 · 核对方式：`grep -n "^## " UBIQUITOUS_LANGUAGE.md`
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->

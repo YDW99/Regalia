@@ -2652,6 +2652,11 @@ function moveRookForCastling(state, kingFrom, kingTo) {
     <strong style="color:#e74c3c">⚠️ 版本号约定：</strong>曾在开发阶段使用版本号：<b>v18.x.x</b>，未来版本号超过<b>v17.x.x</b>以后，<span style="color:red; font-weight:bold;">应当跳过 v18.x.x</span>，从<b>v19.x.x</b>继续。
   </div>
 
+<h3>v1.2.5 round-196（2027-01-01）</h3>
+<p><strong>round-196（bundle 重建）</strong>：CodeQL 告警清理、SonarCloud 可维护性回 A、R196-01～04 修复。bundle SHA-256 <code>3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d</code>（34759 LF / 2124618 B）；<code>stats.html</code> 更新（<code>bc3bcc9ded5b6c33361a25a4f1ea82df78ce18656bf1ee92e592581ff50b2e93</code>，8,308 LF / 431,355 B）。</p>
+<h3>v1.2.5 round-195（2026-12-31）</h3>
+<p><strong>PR #107 审查修复（bundle 重建）</strong>：RAV 变例显示步数、复盘评估栏实时深度快照、非法 FEN 降级页提示与表头解析、视角切换按钮焦点与静态导出、测试加固。bundle SHA-256 <code>3cc59fc0e84a30042fe8705e2a5277308ff383ce61e72433fd9851b4e8cd5384</code>（34724 LF / 2123860 B）；<code>stats.html</code> 更新（<code>e98fa3a5dbaca1a90bd8da432c6178456a5901b36fab4ef70b358cff60aed971</code>，8,217 LF / 437,602 B）。</p>
+
 <h3>v1.2.5 round-194b（2026-12-23）</h3>
 <p><strong>申领和棋弹窗 emoji 与复盘趋势摘要精简（bundle 重建）</strong>：FIDE 9.2 / 9.3 申领和棋弹窗改用精确 emoji 文案——标题 <code>🫲🏻 可以申领和棋</code>（英文 <code>🫲🏻 Draw Claim Available</code>），按钮 <code>🤜🏻 继续对局</code> 与 <code>🫱🏻 接受和棋</code>（英文 <code>🤜🏻 Continue Playing</code> / <code>🫱🏻 Claim Draw</code>），覆盖三次重复、50 步与预走申领分支。按钮顺序（先继续对局、后接受和棋主按钮）、安卓返回键／点击遮罩等同继续对局、弹窗期间双钟冻结与拒绝去重逻辑完全不变。删除复盘趋势折线图下方 round193 新增的重复玩家摘要条（<code>#eval-trend-player-summary</code> 中的 emoji、优劣势描述与“玩家评估”字样）；评估栏上的玩家视角报告徽标及其余报告入口完整保留，趋势图白方视角数值、0 轴正负方向与 <code>#+</code>/<code>#-</code>/<code>#+1</code>/<code>#-1</code> 标记不变。文档一致性：恢复 round-192 与 round-193 历史段真实指纹与尺寸，补建独立 round-194 与 round-194b 小节，修复 PR #94 的 Kimi W1–W5 评审问题。回归电池保持 <strong>29 脚本 / 1498 断言</strong>（<code>round193-eval-player-report-test.js</code> 仍为 80 条；<code>draw-claim-scope-test.js</code> 守卫脚本扩展至 25 条）；bundle SHA-256 <code>4ea557f7797c7c2ac5df3b3dc4a3cc397e015b73d418db48baed9849c7b53d42</code>（34673 LF / 2121627 B）；<code>stats.html</code> 不变（<code>751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda</code>）。</p>
 <h3>v1.2.5 round-194（2026-12-23）</h3>

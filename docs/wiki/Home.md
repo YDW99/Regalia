@@ -1,8 +1,8 @@
 # Regalia
 
-> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `63ea27a`
 > **事实来源**：`https://github.com/YDW99/Regalia` · `upload` 分支 HEAD
-> **最后核对**：2026-12-05 · 核对方式：见各页「事实来源」
+> **最后核对**：2026-12-31 · 核对方式：见各页「事实来源」
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->

@@ -708,6 +708,10 @@ let _lastEngineCallbackTime=0; // Monotonic timestamp (performance.now()) of las
 //   - _reviewAnalyzeReturnStep: step to return to after the batch completes
 //     (captured at batch start; user nav during batch doesn't change it).
 let _reviewAnalyzeStep=-1;
+// R195-02b: live-search progress snapshot. Navigation through cached steps
+// overwrites _sfDepth/_sfSeldepth, so the review bar's live fallback must read
+// a snapshot owned by the search that produced it (kind + step + batch gen).
+let _reviewLiveDepth={batch:false,gen:-1,step:-1,depth:0,seldepth:0};
 
 // v1.2.4 round-101 (A方案, 「已分析数」不一致): 「本局已分析数」的单一真源。
 //
@@ -4281,6 +4285,10 @@ function onEngineProgress(depth,nodes,nps,scoreCp,scoreMate,wdlW,wdlD,wdlL,selde
       &&typeof reviewMode!=='undefined'&&reviewMode
       &&typeof reviewStep!=='undefined'&&typeof _reviewEvalRequestedStep!=='undefined'
       &&_reviewEvalRequestedStep===reviewStep);
+    // R195-02d: record the live snapshot whenever a manual search is in flight,
+    // even if the user is currently viewing another step; the UI refresh below
+    // stays gated on the viewed step.
+    _recordReviewLiveDepth(_batchLive,!_batchLive&&_evalLoading);
     if(_batchLive||_manualLive){try{_updateReviewEvalUI();}catch(e){console.warn('[AIBridge]',e?.message?e.message:e);}}
   }
   if(isAIThinking||isHintLoading)_updateAIThinkDisplay();
@@ -6890,6 +6898,9 @@ function requestEngineEval(){
           else{AndroidBridge.engineEval(fen);}
           // v1.2.3 round-44 (G1): record the gen actually dispatched.
           _evalLastDispatchedGen=_evalRequestGen;
+          // R195-02c: bind the manual live-depth snapshot at the real dispatch
+          // point (not at debounce schedule time).
+          _reviewLiveDepth={batch:false,gen:_evalRequestGen,step:_reviewEvalRequestedStep,depth:0,seldepth:0};
           // v1.2.3 round-52 (T5): record the dispatched position identity (fen)
           //   for onEngineEval's stale-callback check, and keep a small ring of
           //   recent review-mode dispatches so a superseded callback can still
@@ -7055,6 +7066,7 @@ function _requestBatchEval(step){
   _reviewAnalyzeStep=step;
   _reviewAnalyzeGen++; // increment generation
   _evalRequestBatchGen=_reviewAnalyzeGen; // captured by onEngineEval
+  _reviewLiveDepth={batch:true,gen:_evalRequestBatchGen,step:step,depth:0,seldepth:0};
   _evalRequestReviewMode=true; // we're in review mode
   _evalForBlackTurn=_rs.currentTurn==='black';
   _reviewEvalRequestedStep=step; // also set this so onEngineEval's stale-check doesn't discard before the batch check runs
@@ -7151,51 +7163,109 @@ function _setAriaLabel(el,text){
   if(el&&typeof el.setAttribute==='function'){try{el.setAttribute('aria-label',text);}catch(_e){}}
 }
 // Shared depth/seldepth/progress/WDL fragments for both main eval bar and review bar.
+function _fmtEvalCompact(v,unit){
+  if(v>=1000000)return (v/1000000).toFixed(1)+'M'+unit;
+  if(v>=1000)return Math.round(v/1000)+'K'+unit;
+  return String(v)+unit;
+}
+function _evalDepthHtml(dVal,sdVal){
+  if(dVal<=0)return '';
+  let sdHtml='';
+  if(sdVal>dVal)sdHtml='<span style="font-size:.65rem;color:var(--muted);margin-left:2px">SD'+sdVal+'</span>';
+  return '<span style="font-size:.65rem;color:var(--muted);margin-left:4px">D'+dVal+'</span>'+sdHtml;
+}
+function _evalProgressHtml(dVal,opts){
+  if(opts.omitProgress===true)return '';
+  if(!(_evalLoading||opts.progress) || dVal<=0)return '';
+  const parts=[];
+  if(_lastProgressNodes!=null)parts.push(_fmtEvalCompact(_lastProgressNodes,''));
+  if(_lastProgressNps!=null)parts.push(_fmtEvalCompact(_lastProgressNps,'/s'));
+  if(!parts.length)return '';
+  return '<span style="font-size:.6rem;color:var(--muted);margin-left:3px">'+parts.join(' ')+'</span>';
+}
+function _evalWdlNums(opts){
+  const wdlObj=(opts.wdl&&typeof opts.wdl==='object')?opts.wdl:null;
+  const wW=wdlObj?wdlObj.w:_sfWdlW, wD=wdlObj?wdlObj.d:_sfWdlD, wL=wdlObj?wdlObj.l:_sfWdlL;
+  if(!Number.isFinite(wW)||!Number.isFinite(wD)||!Number.isFinite(wL))return null;
+  if(wW<0||wD<0||wL<0)return null;
+  const total=wW+wD+wL;
+  if(total<=0)return null;
+  return {wW:wW,wD:wD,wL:wL,total:total};
+}
+function _evalWdlHtml(opts){
+  if(opts.omitWdl===true)return '';
+  const n=_evalWdlNums(opts);
+  if(!n)return '';
+  // WDL is player-perspective (win/draw/loss for the named player).
+  const _blackP=(typeof playerColor!=='undefined'&&playerColor==='black');
+  const wP=Math.round((_blackP?n.wL:n.wW)/n.total*100);
+  const dP=Math.round(n.wD/n.total*100);
+  const lP=Math.round((_blackP?n.wW:n.wL)/n.total*100);
+  return '<span style="font-size:.65rem;color:var(--muted);margin-left:4px" title="'+_esc(T('wdl_player_hint'))+'">'+T('wdl_win_short')+wP+'%/'+T('wdl_draw_short')+dP+'%/'+T('wdl_loss_short')+lP+'%</span>';
+}
 function _evalBarExtrasHTML(opts){
   opts=opts||{};
   const dVal=(typeof opts.depth==='number'&&Number.isFinite(opts.depth))?Math.trunc(opts.depth):_sfDepth;
   const sdVal=(typeof opts.seldepth==='number'&&Number.isFinite(opts.seldepth))?Math.trunc(opts.seldepth):0;
-  let depthStr=dVal>0?'<span style="font-size:.65rem;color:var(--muted);margin-left:4px">D'+dVal+'</span>'+(sdVal>dVal?'<span style="font-size:.65rem;color:var(--muted);margin-left:2px">SD'+sdVal+'</span>':''):'';
-  let progressStr='';
-  if(((_evalLoading&&opts.omitProgress!==true)||opts.progress)&&dVal>0){
-    let parts=[];
-    if(_lastProgressNodes!=null){const ns=_lastProgressNodes>=1000000?(_lastProgressNodes/1000000).toFixed(1)+'M':_lastProgressNodes>=1000?Math.round(_lastProgressNodes/1000)+'K':String(_lastProgressNodes);parts.push(ns);}
-    if(_lastProgressNps!=null){const ns=_lastProgressNps>=1000000?(_lastProgressNps/1000000).toFixed(1)+'M/s':_lastProgressNps>=1000?Math.round(_lastProgressNps/1000)+'K/s':String(_lastProgressNps);parts.push(ns);}
-    if(parts.length)progressStr='<span style="font-size:.6rem;color:var(--muted);margin-left:3px">'+parts.join(' ')+'</span>';
+  return {depthStr:_evalDepthHtml(dVal,sdVal),progressStr:_evalProgressHtml(dVal,opts),wdlStr:_evalWdlHtml(opts)};
+}
+function _reviewBatchLive(){
+  return _reviewAnalyzeAllActive&&_evalRequestBatchGen>0;
+}
+function _reviewLiveStepActive(batchLive){
+  if(batchLive)return _reviewAnalyzeStep===reviewStep;
+  return _evalLoading&&_reviewEvalRequestedStep===reviewStep;
+}
+function _reviewCachedEntry(){
+  return reviewMode&&_reviewEvalCache?_reviewEvalCache.peek(reviewStep):null;
+}
+function _reviewCachedWdl(ce){
+  if(ce.kind==='terminal')return null;
+  if(!Number.isFinite(ce.wdlW)||!Number.isFinite(ce.wdlD)||!Number.isFinite(ce.wdlL))return null;
+  if(ce.wdlW<0||ce.wdlD<0||ce.wdlL<0)return null;
+  return {w:ce.wdlW,d:ce.wdlD,l:ce.wdlL};
+}
+function _reviewFillCachedOpts(o,ce){
+  if(ce.kind!=='terminal'){
+    if(Number.isFinite(ce.depth)&&ce.depth>0)o.depth=Math.trunc(ce.depth);
+    if(Number.isFinite(ce.seldepth)&&ce.seldepth>0)o.seldepth=Math.trunc(ce.seldepth);
   }
-  let wdlStr='';
-  if(opts.omitWdl!==true){
-    const wdlObj=(opts.wdl&&typeof opts.wdl==='object')?opts.wdl:null;
-    const wW=wdlObj?wdlObj.w:_sfWdlW, wD=wdlObj?wdlObj.d:_sfWdlD, wL=wdlObj?wdlObj.l:_sfWdlL;
-    if(Number.isFinite(wW)&&Number.isFinite(wD)&&Number.isFinite(wL)&&wW>=0&&wD>=0&&wL>=0){
-      const total=wW+wD+wL;
-      if(total>0){
-        // WDL is player-perspective (win/draw/loss for the named player).
-        const _blackP=(typeof playerColor!=='undefined'&&playerColor==='black');
-        const wP=Math.round((_blackP?wL:wW)/total*100);
-        const dP=Math.round(wD/total*100);
-        const lP=Math.round((_blackP?wW:wL)/total*100);
-        wdlStr='<span style="font-size:.65rem;color:var(--muted);margin-left:4px" title="'+_esc(T('wdl_player_hint'))+'">'+T('wdl_win_short')+wP+'%/'+T('wdl_draw_short')+dP+'%/'+T('wdl_loss_short')+lP+'%</span>';
-      }
-    }
+  const wdl=_reviewCachedWdl(ce);
+  if(wdl){o.wdl=wdl;delete o.omitWdl;}
+}
+function _recordReviewLiveDepth(batchLive,manualInFlight){
+  if(batchLive){
+    _reviewLiveDepth={batch:true,gen:_evalRequestBatchGen,step:_reviewAnalyzeStep,depth:_sfDepth,seldepth:_sfSeldepth};
+    return;
   }
-  return {depthStr,progressStr,wdlStr};
+  if(!manualInFlight||!reviewMode)return;
+  // R195-02c: ignore progress from an older search while a new manual request
+  // is still waiting in the 300ms debounce (request gen != dispatched gen).
+  if(_evalRequestGen!==_evalLastDispatchedGen)return;
+  _reviewLiveDepth={batch:false,gen:_evalRequestGen,step:_reviewEvalRequestedStep,depth:_sfDepth,seldepth:_sfSeldepth};
+}
+function _reviewLiveDepthForViewed(batchLive){
+  const live=_reviewLiveDepth;
+  if(live.batch!==batchLive||live.step!==reviewStep)return {depth:0,seldepth:0};
+  if(batchLive&&live.gen!==_evalRequestBatchGen)return {depth:0,seldepth:0};
+  if(!batchLive&&live.gen!==_evalRequestGen)return {depth:0,seldepth:0};
+  return live;
 }
 function _reviewEvalBarExtraOpts(){
-  const _batchLive=(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive&&typeof _evalRequestBatchGen!=='undefined'&&_evalRequestBatchGen>0);
-  const _manualLive=(!_batchLive&&_evalLoading
-    &&typeof _reviewEvalRequestedStep!=='undefined'&&typeof reviewStep!=='undefined'
-    &&_reviewEvalRequestedStep===reviewStep);
-  const ce=(typeof reviewMode!=='undefined'&&reviewMode&&typeof reviewStep!=='undefined'&&_reviewEvalCache)?_reviewEvalCache.peek(reviewStep):null;
-  const o={progress:_batchLive||_manualLive,omitWdl:true,depth:0,seldepth:0};
-  if(ce){
-    o.depth=(ce.kind!=='terminal'&&Number.isFinite(ce.depth)&&ce.depth>0)?Math.trunc(ce.depth):0;
-    o.seldepth=(ce.kind!=='terminal'&&Number.isFinite(ce.seldepth)&&ce.seldepth>0)?Math.trunc(ce.seldepth):0;
-    if(ce.kind!=='terminal'&&Number.isFinite(ce.wdlW)&&Number.isFinite(ce.wdlD)&&Number.isFinite(ce.wdlL)&&ce.wdlW>=0&&ce.wdlD>=0&&ce.wdlL>=0){
-      o.wdl={w:ce.wdlW,d:ce.wdlD,l:ce.wdlL};delete o.omitWdl;
-    }
-  }else if(_manualLive){
-    o.depth=_sfDepth;
+  const batchLive=_reviewBatchLive();
+  const liveStep=_reviewLiveStepActive(batchLive);
+  // R196-03: progress (and omitProgress) must follow the VIEWED step's live search,
+  // never batchLive or a global _evalLoading from another step; cached steps keep
+  // their own depth/seldepth/WDL via _reviewFillCachedOpts.
+  const o={progress:liveStep,omitProgress:!liveStep,omitWdl:true,depth:0,seldepth:0};
+  const ce=_reviewCachedEntry();
+  if(ce)_reviewFillCachedOpts(o,ce);
+  else if(liveStep){
+    // R195-02: a live search for the viewed step contributes its own snapshot
+    // (not navigation's cached _sfDepth/_sfSeldepth) during analyze-all and manual eval.
+    const live=_reviewLiveDepthForViewed(batchLive);
+    o.depth=live.depth;
+    o.seldepth=live.seldepth;
   }
   return o;
 }

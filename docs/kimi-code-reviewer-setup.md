@@ -1,7 +1,7 @@
 # Kimi Code Reviewer 接入说明（YDW99/Regalia）
 
 > 目标 Action：`howardpen9/kimi-code-reviewer`（社区维护，MIT）；2026-12-19 起钉
-> Regalia fork `YDW99/kimi-code-reviewer@672cb314f7e943a18e37c3f2bde68bb721c90b1b`
+> Regalia fork `YDW99/kimi-code-reviewer@792a8cf48624053b8569d56c960286f729e7f9bc`
 > （请求超时 1500 s、node:https 绕过 undici 300 s 限额；默认 `reasoning_effort=high` + `max_completion_tokens=131072`，可用 action inputs / 仓库变量切换 low/high/max；其余与上游 `460ade8b` 相同，见 §5 第 9 条）
 > 当前落地：**round97 — 选项 A（合规更正）**：保留 **v2**（钉 commit
 > `460ade8bd46be58626af4e6242295742b27c86b9`），默认凭据改为
@@ -285,7 +285,7 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
    `KimiClient` 把 `fetch` 超时写死为 300 s（`config.timeout ?? 300_000`，已编进
    `action/dist/index.js`）；PR #84 的审查请求用了 47,996 输入 tokens，在 300 s
    整被该超时 abort。现钉 fork
-   `YDW99/kimi-code-reviewer@672cb314f7e943a18e37c3f2bde68bb721c90b1b`：
+   `YDW99/kimi-code-reviewer@792a8cf48624053b8569d56c960286f729e7f9bc`：
    新增 `action/dist/entry.js` 包装入口，对 `/chat/completions` 请求丢弃上游
    300 s signal，改用 `node:https` 绕过 undici 300 s headersTimeout，并把
    `max_tokens=16384` 改为可配置的 `max_completion_tokens`（默认 131072）与
@@ -297,6 +297,11 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
    `Failed to parse Kimi response as JSON`。**注意**：官方非流式请求服务端超时为
    900 s；fork 的 1500 s 只是客户端计时器，`max` 只建议用于关键且较小的 PR；
    跑 `max` 前先用 `high` 观察耗时，若接近 900 s 则先拆分 PR 或改流式实现。
+   fork 还处理 Moonshot 的瞬时失败：`408/425/429` 以及 `500/502/503/504/529` 响应与 socket/网络错误
+   最多重试 7 次，指数退避 + 抖动并尊重 `Retry-After`（单次等待封顶 120 s），
+   所有尝试共享 1500 s 总时限；401/403/400 等鉴权/输入错误不重试。这是为了
+   吸收 Tier-0「1 并发请求 / 3 RPM」偶发的 `429 Too Many Requests`，避免
+   advisory review 在没有人为介入时静默跳过。
    其余请求与上游 bundle 均未改动；升级上游前先确认其是否已提供可配置超时。
 
 ---
@@ -306,6 +311,7 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 | 现象 | 排查 |
 |---|---|
 | `401` | key 无效 / Secret 名写错 / 端点与 key 不匹配 |
+| `429 Too Many Requests` | fork 已自动退避重试（最多 7 次、120 s 间隔封顶）；仍失败时多为并发/配额持续超限，检查 `Retry-After`、账号限额或其他并行 Kimi 调用 |
 | `403 only available for Coding Agents` | `base_url` 又指到了 Kimi Code 端点 |
 | `404 model_not_found` | 用 `GET /v1/models` 核对 `MOONSHOT_MODEL_ID` |
 | 自定义规则/排除没生效 | `files`/`rules` 必须在顶层；确认 loader 读的是 `.kimi-review.yml` |
@@ -397,4 +403,4 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 
 2026-12-19 追加：必须保留 `Label AI-generated review output` 步骤（显式「AI 生成内容声明」）、`no-ai-review` 标签/`<!-- no-ai-review -->` 描述标记的跳过条件、`Guard — skip review if PR touches credential-bearing files` 的 fail-closed 守卫，以及 `MOONSHOT_API_KEY` 缺失时的 `Kimi Code Review skipped` warning 预检（不阻断合并）。
 
-2026-12-31 追加：`reasoning_effort` 与 `max_completion_tokens` 必须保留在 `with:` 中并分别默认 `high` 与 `131072`，允许由 `KIMI_REVIEW_REASONING_EFFORT` / `KIMI_REVIEW_MAX_COMPLETION_TOKENS` 仓库变量覆盖；fork pin 必须是完整 40 位 SHA，不得退回 `410fe32` 的 `low` / `65536` 配置。
+2026-12-31 追加（配置要求，当前未纳入自动静态断言，由人工审查核对，不作为门禁）：`reasoning_effort` 与 `max_completion_tokens` 应保留在 `with:` 中并分别默认 `high` 与 `131072`，允许由 `KIMI_REVIEW_REASONING_EFFORT` / `KIMI_REVIEW_MAX_COMPLETION_TOKENS` 仓库变量覆盖；fork pin 应为完整 40 位 SHA，不得退回 `410fe32` 的 `low` / `65536` 配置。

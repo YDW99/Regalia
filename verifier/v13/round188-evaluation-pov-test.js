@@ -96,7 +96,16 @@ check(model.mw.score === '#+1' && model.mb.score === '#+1' &&
 // Statistics-page summary uses the same shared model and the payload's colour.
 {
   const html = fs.readFileSync(path.join(ROOT, 'src/main/assets/stats.html'), 'utf8');
-  const fn = extractFunction(html, '_statsPlayerEvaluationHtml');
+  const helpers = [
+    '_statsPlayerEvalColor',
+    '_statsPlayerEvalToggleHtml',
+    '_statsPlayerEvalCardHtml',
+    '_statsPlayerEvalBodyHtml',
+    '_statsPlayerEvalReportOf',
+    '_statsPlayerEvalSelectionHtml',
+    '_statsPlayerEvalLatestHtml',
+    '_statsPlayerEvaluationHtml'
+  ].map(name => extractFunction(html, name)).join('\n');
   const context = vm.createContext({
     console,
     T: function (k) { return k; },
@@ -106,7 +115,7 @@ check(model.mw.score === '#+1' && model.mb.score === '#+1' &&
     _statsEvalLabel: function () { return '+1.50'; },
     evalPlayerReport: H.run(sandbox, 'evalPlayerReport')
   });
-  vm.runInContext('var _statsPlayerEvaluationHtml = (' + fn + ');', context);
+  vm.runInContext(helpers, context);
   const call = vm.runInContext(`(function(){
     const data=[{eval:151,mate:0,kind:'cp'}];
     _payload.playerColor='white';
