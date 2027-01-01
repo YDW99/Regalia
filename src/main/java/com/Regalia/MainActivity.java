@@ -53,7 +53,7 @@ import android.widget.TextView;
  * - AndroidX immersive mode uses reflection fallback if classes are missing
  * - All exception handlers log to logcat for debugging
  *
- * Version: v1.2.4
+ * Version: v1.2.5
  */
 public class MainActivity extends Activity {
 

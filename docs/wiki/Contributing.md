@@ -1,6 +1,6 @@
 # 贡献指南
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `8ef534eb`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `8ef534eb`
 > **事实来源**：仓库 `CONTRIBUTING-zh.md`（**497 行**）、`CONTRIBUTING-en.md`
 > **最后核对**：2026-12-19 · 核对方式：`grep -n "^## " CONTRIBUTING-zh.md`
 

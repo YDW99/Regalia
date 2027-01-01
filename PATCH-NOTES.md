@@ -2709,3 +2709,24 @@ v11/v13 `BUNDLE_SHA256` 随之二次前进（`0a85e3c3…` 保留为历史注释
 - **v13 pin**：`verifier/v13/source-gate.py` 的 `EXPECTED_LICENSE_SHA256` 跟随新字节；旧 round-87 pin `6deebe3a…` 仅保留在 provenance 注释中；未改 `source_archive.py`、helper pin、版本号、bundle pin 或 legacy 验证器。
 - **文档同步**：`LICENSES/README.md`、`BUILDING.md`、`docs/wiki/License.md`、`verifier/README.license`、`README.md` 与 `.github/README.md` 目录树注释、`PATCH-NOTES.md`、`worklog.md`；历史日志不改写，根 `NOTICE` 未动（与归档内 NOTICE 保持逐字节一致），许可分类不变。
 - **校验**：归档 CRC/成员/标志位、SHA-256 与 v13 pin 一致、旧 pin 仅存历史；无 Android 构建与 bundle 变更。
+
+
+## v1.2.5 round-193（2026-12-23）— 玩家优劣势评估报告统一与版本升级（bundle 重建）
+
+- round-193 (v1.2.5 / versionCode 10205): rebuilt chess.html bundle SHA-256 `a127a6942c8ccbef5ef0958f9a1d61d4470676f4cbc60b7f223213c1517c6073` (34672 LF / 2121699 B); stats.html SHA-256 `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda` (8099 LF / 432700 B).
+
+- 数值与趋势轴保持 White-POV 及 `#+/#-` 记号不变；所有评估展示面新增带 emoji 的玩家自身优劣势报告（无论执白执黑）；统计页补齐视角切换、精确位置评估卡、RAV 锚点/截断、非法 FEN 降级、`%emt` 优先级、热力图占位与导出 CSP/fail-loud 等修复。版本升 `1.2.5` / `10205`，外部 Release 链接在 v1.2.5 发布前继续指向 `v1.2.4`；回归电池 `29 scripts / 1495 assertions`。
+
+## v1.2.5 round-194（2026-12-23）— PGN 主解析器独立后缀令牌修复（bundle 重建）
+
+- **根因**：`_parsePGNText` 在 Phase 1/Phase 3 只剥离 `!`/`?` 注解，独立 `+`/`#`（如 `1. e4 e5 + 2. Nf3` 或 `+!?`）会进入主令牌流；`_applySANMove` 将其判为非法 SAN 并生成 skipped 占位、翻转行棋方，导致后续合法着法被丢弃（`importPGN` 报 invalid moveRecords）。`_pgnLooksParseable` 与 stats 解析器此前已把纯后缀令牌视为无步数注解。
+- **修复**：Phase 1/3 在 clean 前跳过 `^[+!#?]+$`（去移动号前缀后）令牌，不占用 ply；不改动 `build.gradle`、版本号、WebView 能力与 `on:` 触发面。
+- **测试**：`verifier/v13/round186-pgn-linear-test.js` 增补 P26–P28（独立 `+`、`+!?`、附着 `e4+` 负例），26→29；`round114-run-all.py` 29 scripts / 1498 assertions。
+- **Bundle / pin**：`python3 build-chess.py` 两次逐字节一致 — **34,681 LF / 2,122,309 B / SHA-256 `64dbb48c9bd29bf284a80841654d2c7f0a4d4179a2f3721e070136b50cf6d463`**；stats.html 未变（432,700 B / `751ff134...`）。v11/v13 `source_archive.py`、wiki facts、许可台账头、README/BUILDING/LIVE-MANIFEST 同步。
+
+## v1.2.5 round-194b（2026-12-23）— 申领和棋弹窗 emoji 与复盘趋势摘要精简（bundle 重建）
+
+- **申领和棋弹窗（50 步 / 三次重复 / pre-move）**：标题改为 `🫲🏻 可以申领和棋`（en `🫲🏻 Draw Claim Available`），按钮改为 `🤜🏻 继续对局`（en `🤜🏻 Continue Playing`）和 `🫱🏻 接受和棋`（en `🫱🏻 Claim Draw`）；按钮顺序、BACK/遮罩=继续对局、双钟冻结与去重逻辑不变。
+- **复盘趋势折线图**：删除 round193 新增的图下方重复玩家摘要条（emoji、优劣势描述、“玩家评估”文本），保留评估栏玩家报告徽标与 SVG 无障碍标签；趋势白方视角数值与 `#+`/`#-` 标记不变。
+- **文档与评审闭环**：修复 PR #94 Kimi Code Review 5 条 warning（W1–W5），恢复 round-192（`f022ddb1…` / 34,545 LF / 2,116,312 B）与 round-193（`a127a694…` / 34,672 LF / 2,121,699 B）历史真实值，补建独立 round-194 与 round-194b 小节并复算手册自身摘要。
+- **Bundle / pin**：`python3 build-chess.py` 重建 — **34673 LF / 2121627 B / SHA-256 `4ea557f7797c7c2ac5df3b3dc4a3cc397e015b73d418db48baed9849c7b53d42`**；stats.html 未变（8,099 LF / 432,700 B / `751ff134dc95d411c74c4e2cac7312aa827efda260c5ad444cfe29b785e51bda`）。v11/v13 `source_archive.py` `BUNDLE_SHA256` 与 v13 `source-gate.py` helper pin 同步更新；电池保持 **29 scripts / 1498 assertions**（`round193` 80 条；`draw-claim-scope-test.js` 守卫 25 条）。

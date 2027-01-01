@@ -1,6 +1,6 @@
 # 许可
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `0482ea3`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `0482ea3`
 > **事实来源**：`LICENSE`、`NOTICE`、`NOTICE-DroidFish`、`AUTHORS-stockfish`、`LICENSES/README.md`、`src/main/**/README.license`
 > **最后核对**：2026-12-22 · 核对方式：`ls LICENSES/ && cat LICENSES/README.md`
 
