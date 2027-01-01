@@ -83,12 +83,58 @@ function evalPlayerReport(whiteValue, playerColor) {
   };
 }
 
-export {
-  evalPlayerSign,
-  evalBucketForCp,
-  evalPlayerValue,
-  evalPlayerBucket,
-  evalPlayerEmoji,
-  evalPlayerDescKey,
-  evalPlayerReport
-};
+
+// Round 193: whole-entry and mate helpers for review rows, trend summary,
+// MultiPV badges and statistics cards. Numeric perspective stays White-POV;
+// emoji and wording always describe the named player's own position.
+function evalPlayerEntryWhiteValue(entry) {
+  if (!entry || typeof entry !== 'object' || !Number.isFinite(entry.eval)) return null;
+  if (entry.kind === 'terminal' || entry.result === '1-0' || entry.result === '0-1' || entry.result === '1/2-1/2') {
+    if (entry.result === '1-0') return 90000;
+    if (entry.result === '0-1') return -90000;
+    return 0;
+  }
+  const mate = Number.isFinite(entry.mate) ? Math.trunc(entry.mate) : 0;
+  if (entry.kind === 'mate' || mate !== 0) {
+    if (mate > 0) return 90000;
+    if (mate < 0) return -90000;
+  }
+  return Math.trunc(entry.eval);
+}
+
+function evalPlayerEntryReport(entry, playerColor) {
+  const whiteValue = evalPlayerEntryWhiteValue(entry);
+  if (whiteValue === null) return null;
+  const isTerminal = entry.kind === 'terminal' || entry.result === '1-0' || entry.result === '0-1' || entry.result === '1/2-1/2';
+  if (isTerminal) {
+    if (entry.result !== '1-0' && entry.result !== '0-1') {
+      return { emoji: '🤝', descKey: 'draw_game', kind: 'terminal', isTerminal: true, isDraw: true, whiteValue: 0, playerEvalCp: 0, bucket: 0 };
+    }
+    const whiteWins = entry.result === '1-0';
+    const playerWins = (playerColor === 'black' ? !whiteWins : whiteWins);
+    return {
+      emoji: playerWins ? '🏆' : '💀',
+      descKey: playerWins ? 'player_win' : 'player_loss',
+      kind: 'terminal',
+      isTerminal: true,
+      isDraw: false,
+      whiteValue,
+      playerEvalCp: evalPlayerValue(whiteValue, playerColor),
+      bucket: playerWins ? 4 : -4
+    };
+  }
+  const base = evalPlayerReport(whiteValue, playerColor);
+  if (!base) return null;
+  return Object.assign({}, base, { kind: entry.kind === 'mate' ? 'mate' : 'cp', isTerminal: false, isDraw: false, whiteValue });
+}
+
+function evalPlayerMateReport(mateDistanceOrSign, playerColor) {
+  if (!Number.isFinite(mateDistanceOrSign)) return null;
+  const m = Math.trunc(mateDistanceOrSign);
+  const whiteValue = m > 0 ? 90000 : (m < 0 ? -90000 : 0);
+  const base = evalPlayerReport(whiteValue, playerColor);
+  if (!base) return null;
+  return Object.assign({}, base, { kind: 'mate', isTerminal: false, isDraw: false, whiteValue });
+}
+
+export { evalPlayerSign, evalBucketForCp, evalPlayerValue, evalPlayerBucket, evalPlayerEmoji, evalPlayerDescKey, evalPlayerReport, evalPlayerEntryWhiteValue, evalPlayerEntryReport, evalPlayerMateReport };

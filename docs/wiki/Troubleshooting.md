@@ -1,6 +1,6 @@
 # 常见故障
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `7906f616`
 > **事实来源**：仓库 `README.md`、`Manual/Regalia-v1.2.4-manual-zh.html`
 > **最后核对**：2026-12-05 · 核对方式：见各条说明
 

@@ -7142,40 +7142,76 @@ let _lastProgressNodes=null;
 let _lastProgressNps=null;
 // P4: Build eval display innerHTML string — shared by main and review eval displays.
 // Avoids duplicating WDL/progress/depth formatting logic in two places.
-function _buildEvalHTML(e,opts){
+function _evalBarAriaLabel(e){
+  if(!e)return '';
+  const scorePart=(e.score&&e.score!=='--')?('; '+T('white_eval')+': '+e.score):'';
+  return T('player_eval')+': '+(e.emoji||'')+' '+(e.desc||'')+scorePart;
+}
+function _setAriaLabel(el,text){
+  if(el&&typeof el.setAttribute==='function'){try{el.setAttribute('aria-label',text);}catch(_e){}}
+}
+// Shared depth/seldepth/progress/WDL fragments for both main eval bar and review bar.
+function _evalBarExtrasHTML(opts){
   opts=opts||{};
-  let s='<span class="ev-e">'+e.emoji+'</span><span>'+e.desc+'</span><span style="color:var(--muted)">('+e.score+')</span>';
-  if(opts.sf19){s+='<span style="font-size:.55rem;color:var(--accent);margin-left:4px;border:1px solid rgba(212,160,23,.3);padding:1px 4px;border-radius:3px;background:rgba(212,160,23,.08)">SF19</span>';}
-  const depthStr=_sfDepth>0?'<span style="font-size:.65rem;color:var(--muted);margin-left:4px">D'+_sfDepth+'</span>':'';
-  s+=depthStr;
+  const dVal=(typeof opts.depth==='number'&&Number.isFinite(opts.depth))?Math.trunc(opts.depth):_sfDepth;
+  const sdVal=(typeof opts.seldepth==='number'&&Number.isFinite(opts.seldepth))?Math.trunc(opts.seldepth):0;
+  let depthStr=dVal>0?'<span style="font-size:.65rem;color:var(--muted);margin-left:4px">D'+dVal+'</span>'+(sdVal>dVal?'<span style="font-size:.65rem;color:var(--muted);margin-left:2px">SD'+sdVal+'</span>':''):'';
   let progressStr='';
-  // v1.2.3 round-57: opts.progress forces the nodes/nps ticker even when
-  //   _evalLoading is false — an analyze-all batch search never sets
-  //   _evalLoading (batch uses its own gen machinery), but the review eval
-  //   bar should still show the live search throughput while it runs.
-  if((_evalLoading||opts.progress)&&_sfDepth>0){
+  if(((_evalLoading&&opts.omitProgress!==true)||opts.progress)&&dVal>0){
     let parts=[];
     if(_lastProgressNodes!=null){const ns=_lastProgressNodes>=1000000?(_lastProgressNodes/1000000).toFixed(1)+'M':_lastProgressNodes>=1000?Math.round(_lastProgressNodes/1000)+'K':String(_lastProgressNodes);parts.push(ns);}
     if(_lastProgressNps!=null){const ns=_lastProgressNps>=1000000?(_lastProgressNps/1000000).toFixed(1)+'M/s':_lastProgressNps>=1000?Math.round(_lastProgressNps/1000)+'K/s':String(_lastProgressNps);parts.push(ns);}
     if(parts.length)progressStr='<span style="font-size:.6rem;color:var(--muted);margin-left:3px">'+parts.join(' ')+'</span>';
   }
-  s+=progressStr;
   let wdlStr='';
-  if(_sfWdlW>=0&&_sfWdlD>=0&&_sfWdlL>=0){const total=_sfWdlW+_sfWdlD+_sfWdlL;if(total>0){
-    // v1.2.3 round-22: WDL labels are player-perspective (W = the player's
-    //   win probability). _sfWdlW/_sfWdlL are White-POV; swap for a black
-    //   player so "W" reads as "my win" — matching the emoji/desc report.
-    const _blackP=(typeof playerColor!=='undefined'&&playerColor==='black');
-    const wP=Math.round((_blackP?_sfWdlL:_sfWdlW)/total*100);
-    const dP=Math.round(_sfWdlD/total*100);
-    const lP=Math.round((_blackP?_sfWdlW:_sfWdlL)/total*100);
-    wdlStr='<span style="font-size:.65rem;color:var(--muted);margin-left:4px">('+wP+'%W/'+dP+'%D/'+lP+'%L)</span>';}}
-  s+=wdlStr;
-  // v1.2.4 round-160 (N08/N17): the imported Result tag comes from the review view-model and
-  //   must render on BOTH paths — the lightweight refresh rebuilds this same bar.
-  // v1.2.4 round-179 (B-02 / #8): escape the imported Result before it enters
-  //   innerHTML; the whitelist at import leaves only PGN result spellings, this
-  //   is the output-side belt for any other producer.
+  if(opts.omitWdl!==true){
+    const wdlObj=(opts.wdl&&typeof opts.wdl==='object')?opts.wdl:null;
+    const wW=wdlObj?wdlObj.w:_sfWdlW, wD=wdlObj?wdlObj.d:_sfWdlD, wL=wdlObj?wdlObj.l:_sfWdlL;
+    if(Number.isFinite(wW)&&Number.isFinite(wD)&&Number.isFinite(wL)&&wW>=0&&wD>=0&&wL>=0){
+      const total=wW+wD+wL;
+      if(total>0){
+        // WDL is player-perspective (win/draw/loss for the named player).
+        const _blackP=(typeof playerColor!=='undefined'&&playerColor==='black');
+        const wP=Math.round((_blackP?wL:wW)/total*100);
+        const dP=Math.round(wD/total*100);
+        const lP=Math.round((_blackP?wW:wL)/total*100);
+        wdlStr='<span style="font-size:.65rem;color:var(--muted);margin-left:4px" title="'+_esc(T('wdl_player_hint'))+'">'+T('wdl_win_short')+wP+'%/'+T('wdl_draw_short')+dP+'%/'+T('wdl_loss_short')+lP+'%</span>';
+      }
+    }
+  }
+  return {depthStr,progressStr,wdlStr};
+}
+function _reviewEvalBarExtraOpts(){
+  const _batchLive=(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive&&typeof _evalRequestBatchGen!=='undefined'&&_evalRequestBatchGen>0);
+  const _manualLive=(!_batchLive&&_evalLoading
+    &&typeof _reviewEvalRequestedStep!=='undefined'&&typeof reviewStep!=='undefined'
+    &&_reviewEvalRequestedStep===reviewStep);
+  const ce=(typeof reviewMode!=='undefined'&&reviewMode&&typeof reviewStep!=='undefined'&&_reviewEvalCache)?_reviewEvalCache.peek(reviewStep):null;
+  const o={progress:_batchLive||_manualLive,omitWdl:true,depth:0,seldepth:0};
+  if(ce){
+    o.depth=(ce.kind!=='terminal'&&Number.isFinite(ce.depth)&&ce.depth>0)?Math.trunc(ce.depth):0;
+    o.seldepth=(ce.kind!=='terminal'&&Number.isFinite(ce.seldepth)&&ce.seldepth>0)?Math.trunc(ce.seldepth):0;
+    if(ce.kind!=='terminal'&&Number.isFinite(ce.wdlW)&&Number.isFinite(ce.wdlD)&&Number.isFinite(ce.wdlL)&&ce.wdlW>=0&&ce.wdlD>=0&&ce.wdlL>=0){
+      o.wdl={w:ce.wdlW,d:ce.wdlD,l:ce.wdlL};delete o.omitWdl;
+    }
+  }else if(_manualLive){
+    o.depth=_sfDepth;
+  }
+  return o;
+}
+function _reviewEvalBarParts(){
+  const o=_reviewEvalBarExtraOpts();
+  return _evalBarExtrasHTML(o);
+}
+function _buildEvalHTML(e,opts){
+  opts=opts||{};
+  let s='<span class="ev-e">'+e.emoji+'</span><span>'+e.desc+'</span><span style="color:var(--muted)">('+e.score+')</span>';
+  if(opts.sf19){s+='<span style="font-size:.55rem;color:var(--accent);margin-left:4px;border:1px solid rgba(212,160,23,.3);padding:1px 4px;border-radius:3px;background:rgba(212,160,23,.08)">SF19</span>';}
+  const parts=_evalBarExtrasHTML(opts);
+  s+=parts.depthStr;
+  s+=parts.progressStr;
+  s+=parts.wdlStr;
+  // v1.2.4 round-179 (B-02 / #8): escape gameResult on output.
   if(e.gameResult)s+='<span style="color:var(--muted)">'+_esc(e.gameResult)+'</span>';
   if(opts.delta)s+=opts.delta;
   return s;
@@ -7213,11 +7249,13 @@ function _updateEvalDisplay(){
   // (depth/nodes/speed) is displayed ONLY in the AI bar, not the eval bar
   if(isAIThinking){
     _setHtmlIfChanged(el,'<span class="ev-e">⏳</span><span>'+T('analyzing')+'</span>');
+    _setAriaLabel(el,T('player_eval')+': '+T('analyzing'));
     return;
   }
   const e=formatEval();
   // P4 SIMPLIFY: Use shared helper for consistent eval display formatting
   _setHtmlIfChanged(el,_buildEvalHTML(e,{sf19:true}));
+  _setAriaLabel(el,_evalBarAriaLabel(e));
 }
 
 // Update review mode eval display (lightweight DOM update, no full render)
@@ -7227,26 +7265,12 @@ function _updateReviewEvalUI(){
   const el=document.getElementById('review-eval-bar');
   if(!el)return;
   const e=formatEval();
-  // v1.2.4 round-113 (R-23): e.delta is derived from the current cache entry
-  // and its immediate predecessor. The batch-global _sfEval may belong to a
-  // different step and is deliberately absent from this calculation.
   let deltaStr='';
-  // v1.2.4 round-136: e.delta comes from the CACHED pair of this step and its predecessor, so
-  //   neither the batch-global _sfEvalReady nor another step's _evalLoading may hide it.
   if(reviewStep>0&&e.delta)deltaStr=' '+e.delta;
-  // P4 SIMPLIFY: Use shared helper for consistent eval display formatting
-  // v1.2.3 round-57: while an analyze-all batch search is in flight, ask
-  //   _buildEvalHTML for the live nodes/nps ticker (batch never sets
-  //   _evalLoading, so the default gate would hide it).
-  // v1.2.3 round-58b: same for a MANUAL single-step eval whose step is being
-  //   viewed — _buildEvalHTML's own _evalLoading gate already covers this,
-  //   but pass the flag explicitly so the ticker's visibility no longer
-  //   depends on which global happens to be set.
-  const _batchLive=(typeof _reviewAnalyzeAllActive!=='undefined'&&_reviewAnalyzeAllActive&&typeof _evalRequestBatchGen!=='undefined'&&_evalRequestBatchGen>0);
-  const _manualLive=(!_batchLive&&_evalLoading
-    &&typeof _reviewEvalRequestedStep!=='undefined'&&typeof reviewStep!=='undefined'
-    &&_reviewEvalRequestedStep===reviewStep);
-  _setHtmlIfChanged(el,_buildEvalHTML(e,{delta:deltaStr,progress:_batchLive||_manualLive}));
+  const opts=_reviewEvalBarExtraOpts();
+  opts.delta=deltaStr;
+  _setHtmlIfChanged(el,_buildEvalHTML(e,opts));
+  _setAriaLabel(el,_evalBarAriaLabel(e));
 }
 // v1.2.3 round-29 (PR52 S3358): extract the "mate-or-eval" selection so callers
 //   don't write nested ternaries. Returns a numeric eval score (centipawns,
@@ -7330,6 +7354,10 @@ function _buildReviewEvalViewModel(after,before,isMoverWhite){
     deltaCp:null,moverImprovement:null,classificationDeltaCp:null,
     deltaText:'',deltaKind:'',mateGood:null
   };
+  if(_reviewEvalKind(after)==='terminal'&&typeof evalPlayerEntryReport==='function'){
+    const _tr=evalPlayerEntryReport(after,typeof playerColor!=='undefined'?playerColor:'white');
+    if(_tr){vm.emoji=_tr.emoji;vm.desc=T(_tr.descKey);}
+  }
   if(!before||!Number.isFinite(before.eval))return vm;
   const beforeCp=Math.trunc(before.eval);
   const beforeMate=_reviewEvalMateLabel(before);

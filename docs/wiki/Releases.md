@@ -1,6 +1,6 @@
 # 发布索引
 
-> **适用范围**：v1.2.4 (versionCode 10204) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `7906f616`
 > **事实来源**：仓库 `PATCH-NOTES.md`、`worklog.md`、GitHub Releases
 > **最后核对**：2026-12-05 · 核对方式：`curl -s https://api.github.com/repos/YDW99/Regalia/releases`
 
@@ -37,7 +37,7 @@ v1.0.0  2026-06-15
 
 每个 release 附带 `Regalia-<版本>-release.apk`（如最新一版的 `Regalia-v1.2.3-release.apk`）、`README.zip`、`LICENSE.NOTICE.zip` 与中英双语手册（`Regalia-v<版本>-manual-{zh,en}.html`）。
 
-> ⚠️ **注意版本号的差异**：仓库 `version.properties` 当前是 **v1.2.4 / 10204**，但 GitHub Releases 的最新发布仍是 **v1.2.3**。v1.2.4 的代码在 `upload` 分支上，**尚未发布为 Release**（`PATCH-NOTES.md` 的 round-96 条目里明确写了"1.2.4 APK 重签"属于"未做"事项）。**普通用户请下载 v1.2.3**。
+> ⚠️ **注意版本号的差异**：仓库 `version.properties` 当前是分支开发版 **v1.2.5 / 10205**；GitHub Releases 已发布的最新正式版是 **v1.2.4 / 10204**（tag `v1.2.4` 指向 `main` `a41095b`）。v1.2.5 代码在 `upload` 分支开发中，**尚未发布为 Release**，外部下载链接请继续使用 v1.2.4 正式 Release 链接（`PATCH-NOTES.md` 的 round-96 条目里明确写了"1.2.4 APK 重签"属于"未做"事项）。**普通用户请下载 v1.2.3**。
 
 查询命令：
 
@@ -52,7 +52,8 @@ curl -s https://api.github.com/repos/YDW99/Regalia/releases \
 |---|---|
 | 开发分支 | `upload`（出包分支） |
 | `main` 分支 | 落后于 `upload` |
-| 开发版本 | v1.2.4 / versionCode 10204 |
+| 开发版本 | v1.2.5 / versionCode 10205 |
+| 最新已发布 Release | v1.2.4 / versionCode 10204（tag `v1.2.4`） |
 | 最新内部轮次 | **round-151 为固定审查基线**；**round-152 为本地修复工作树** —— 去误报后的全量审查修复，未执行远端写操作 |
 
 分支：
@@ -69,11 +70,11 @@ upload    # 实际开发与出包分支
 ```
 VERSION_MAJOR=1
 VERSION_MINOR=2
-VERSION_PATCH=4
-VERSION_BUILD=124
+VERSION_PATCH=5
+VERSION_BUILD=125
 ```
 
-`versionCode = max(VERSION_BUILD, MAJOR*10000 + MINOR*100 + PATCH)` = `max(124, 10204)` = **10204**，保证 versionCode 永不回退。
+`versionCode = max(VERSION_BUILD, MAJOR*10000 + MINOR*100 + PATCH)` = `max(125, 10205)` = **10205**，保证 versionCode 永不回退。
 
 ## 去哪看历史
 

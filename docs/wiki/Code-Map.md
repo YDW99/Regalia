@@ -1,6 +1,6 @@
 # 代码地图
 
-> **适用范围**：v1.2.4 (versionCode 10204) · 固定审查基线 `a04b7c0` + round-113 工作树
+> **适用范围**：v1.2.5 (versionCode 10205) · 固定审查基线 `a04b7c0` + round-113 工作树
 > **事实来源**：`src/main/java/com/Regalia/`、`src/main/assets/chess.src/`
 > **最后核对**：2026-12-20 · 核对方式：`wiki-facts.py`；逐文件只列职责，不钉易漂移行数
 
