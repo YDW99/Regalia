@@ -17262,7 +17262,7 @@ function _parsePGNText(pgnText){
         const _isEllipsis=_cEllipsisRe.test(_tok);
         const _isSuffixOnly=/^[+!#?]+$/.test(_coreTok);
         let _ae=_coreTok.length;
-        while(_ae>0){const _cc=_coreTok.charCodeAt(_ae-1);if(_cc===33||_cc===63)_ae--;else break;}
+        while(_ae>0){const _cc=_coreTok[_ae-1];if(_cc==='!'||_cc==='?')_ae--;else break;}
         const _cleanTok=_coreTok.slice(0,_ae);
         if(!_isMoveNum&&!_isResult&&!_isEllipsis&&!_isSuffixOnly&&_cleanTok.length>0){
           // v1.0.5 Rev50: This is a NEW main-line move. First, flush the
