@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-197**（2027-01-01，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：round-197 在 round-196 基础上完成 R197-01～07 代码修复（含 PR #119 follow-up 修复）、P0 文档热修与 pin/台账同步；本轮 `round193-eval-player-report-test.js` **109 条断言**（round-196 为 93 条）；完整 29 脚本 `round114-run-all` 电池 **1529 PASS assertions**（round-196 为 1511）。bundle：34,746 LF / 2,122,554 B / SHA-256 `27cbabac3f5c547410367ed1e7812f437b30579be076242c5a310bd2d9edf5fa`。
+> **交付轮次**：本树处于 **round-197**（2027-01-01，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：round-197 在 round-196 基础上完成 R197-01～07 代码修复（含 PR #119 follow-up 修复）、P0 文档热修与 pin/台账同步；本轮 `round193-eval-player-report-test.js` **109 条断言**（round-196 为 93 条）；完整 29 脚本 `round114-run-all` 电池 **1529 PASS assertions**（round-196 为 1511）。bundle：34,715 LF / 2,120,449 B / SHA-256 `9d81692004d964f1cc37ecdcbab207f599ceefeefadaa3f76e92d96f284d4a17`。
 
 # Regalia ♔
 

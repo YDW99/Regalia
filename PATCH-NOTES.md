@@ -1,5 +1,5 @@
 # Regalia v1.2.4 — round-90（PR#68 落库后复审收口）
-> **当前轮次（2027-01-01）**：**round-197** 落地——R197-01～07 修复（含 PR #119 follow-up）、P0 文档热修与 pin/台账同步。`chess.html` 重建为 **34746 LF / 2122554 B / SHA-256 `27cbabac3f5c547410367ed1e7812f437b30579be076242c5a310bd2d9edf5fa`**；`stats.html` **8329 LF / 432227 B / SHA-256 `fe0158ab2cef11ada84906b00de4d0656cbfc53d25d216de760167065ddd0415`**。
+> **当前轮次（2027-01-01）**：**round-197** 落地——R197-01～07 修复（含 PR #119 follow-up）、P0 文档热修与 pin/台账同步。`chess.html` 重建为 **34715 LF / 2120449 B / SHA-256 `9d81692004d964f1cc37ecdcbab207f599ceefeefadaa3f76e92d96f284d4a17`**；`stats.html` **8329 LF / 432227 B / SHA-256 `fe0158ab2cef11ada84906b00de4d0656cbfc53d25d216de760167065ddd0415`**。
 >
 > **上一轮次（2027-01-01）**：**round-196** 落地——CodeQL 4 条告警处理、SonarCloud 可维护性回 A、R196-01～04 修复与文档/pin 同步。`chess.html` 重建为 **34759 LF / 2124618 B / SHA-256 `3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d`**；`stats.html` **8308 LF / 431355 B / SHA-256 `bc3bcc9ded5b6c33361a25a4f1ea82df78ce18656bf1ee92e592581ff50b2e93`**。
 >
