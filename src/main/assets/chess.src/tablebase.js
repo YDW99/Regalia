@@ -1062,37 +1062,66 @@ function _parsePGNText(pgnText){
       _currentMoveComment=null;
       _currentMoveFlushed=true;
     }
-    const _cMoveNumRe=/^\d+\.+$/,_cMoveNumPrefixRe=/^\d+\.+\s*/,_cEllipsisRe=/^\.\.\.+$/;
-    const _cSkipResults={'1-0':true,'0-1':true,'1/2-1/2':true,'*':true};
-    while(_i<_mt.length){
-      const _ch=_mt[_i];
-      if(_ch==='{'){
-        // Read to the FIRST '}' — the same boundary the comment-removing scan
-        // below uses (round-145). Counting nested '{' here made this scan
-        // swallow the move tokens up to a later '}' that the remover had
-        // already taken as comment text, so [%eval]/[%csl]/[%cal] attached one
-        // or more moves too far.
-        // v1.0.4 Rev29: If we reach end-of-string without finding '}', this is
-        // an UNCLOSED comment. We treat the rest as the comment body (so any
-        // [%eval ...] inside is still extracted), then advance _i past the end
-        // of the string to terminate the outer loop.
-        let _j=_i+1,_body='';
-        while(_j<_mt.length&&_mt[_j]!=='}'){_body+=_mt[_j];_j++;}
-        // v1.0.9 PHASE 52 CRITICAL FIX: only extract position-specific
-        //   annotations ([%eval]/[%csl]/[%cal]) from comments at _depth===0
-        //   (main line). Comments inside variations (...) describe the
-        //   variation's positions, NOT the main-line position. Previously,
-        //   a comment inside a variation was parsed and its [%eval]/[%csl]/
-        //   [%cal] tags accumulated into the pending per-move payload, which
-        //   the NEXT main-line move would flush and attach to ITSELF —
-        //   corrupting that main-line move's annotations with variation-
-        //   internal data. This manifested as the review board showing wrong
-        //   squares/arrows/evals for main-line moves that happened to follow
-        //   a variation with annotations.
-        //   Fix: skip [%eval]/[%csl]/[%cal] extraction when _depth>0; still
-        //   extract free-text comments (with [var] prefix) so variation
-        //   commentary remains visible in the move-list comment display.
-        //   Still advance _i past the comment body either way.
+    // round-197d (PR#119 CR): build a comment-preserving token stream using the
+    // EXACT Phase 3 preprocessing and mainTokens filter so comment moveIdx / eval
+    // reviewStep can never diverge from mainTokens (bare move numbers, spaced
+    // results, NAGs, result suffixes, non-digit $). Nested helpers travel with
+    // _parsePGNText.toString() into the PGN Worker and are not top-level fns.
+    let _cmtPrefix='__PGNCMT__';
+    while(moveText.indexOf(_cmtPrefix)>=0)_cmtPrefix='X'+_cmtPrefix;
+    const _cmtBodies=[];
+    const _cmtBuildStream=function(){
+      const parts=[];
+      for(let k=0;k<moveText.length;){
+        const ch=moveText.charAt(k);
+        if(ch===';'){
+          const nl=moveText.indexOf('\n',k);
+          k=nl<0?moveText.length:nl;
+        }else if(ch==='{'){
+          const close=moveText.indexOf('}',k+1);
+          const end=close<0?moveText.length:close;
+          const id=_cmtBodies.length;
+          _cmtBodies.push(moveText.slice(k+1,end));
+          parts.push(' ',_cmtPrefix+id+'__',' ');
+          k=close<0?moveText.length:close+1;
+          if(close<0)break;
+        }else{
+          parts.push(ch);
+          k++;
+        }
+      }
+      let txt=parts.join('');
+      txt=txt.replace(/\$\d+/g,'')
+        .replace(/\b1-0\b/g,'').replace(/\b0-1\b/g,'').replace(/\b1\/2-1\/2\b/g,'').replace(/\*/g,'')
+        .replace(/\b1\s+-\s+0\b/g,'').replace(/\b0\s+-\s+1\b/g,'').replace(/\b1\/2\s+-\s+1\/2\b/g,'');
+      txt=txt.replace(/\s+/g,' ').trim();
+      txt=_spaceAfterMoveNumDots(txt);
+      txt=txt.replace(/(^|\s)(\d+)\s+(?=[a-hKQRBNOo])/g,'$1$2. ')
+        .replace(/\s[!?]{1,5}\s/g,' ').replace(/^[!?]{1,5}\s/g,'').replace(/\s[!?]{1,5}$/g,'');
+      return txt.replace(/\(/g,' ( ').replace(/\)/g,' ) ').match(/\(|\)|\S+/g)||[];
+    };
+    const _cmtConsumeMainToken=function(){
+      _flushCurrentMovePayload();
+      _moveCount++;
+      _lastMoveIdx=_moveCount-1;
+      _currentMoveCsl=[];
+      _currentMoveCal=[];
+      _currentMoveComment=null;
+      _currentMoveFlushed=true;
+      if(_pendingEval){
+        _extractedEvals.push({reviewStep:_moveCount-1,eval:_pendingEval.eval,mate:_pendingEval.mate,depth:_pendingEval.depth,wdlW:_pendingEval.wdlW,wdlD:_pendingEval.wdlD,wdlL:_pendingEval.wdlL});
+        _pendingEval=null;
+      }
+    };
+    const _cmtIsMainMove=function(tok){
+      if(/^\d+\.+$/.test(tok)||/^\.\.\.+$/.test(tok)||tok==='1-0'||tok==='0-1'||tok==='1/2-1/2'||tok==='*')return false;
+      const core=tok.replace(/^\d+\.+\s*/,'');
+      if(/^[+!#?]+$/.test(core))return false;
+      let ae=core.length;
+      while(ae>0){const cc=core[ae-1];if(cc==='!'||cc==='?')ae--;else break;}
+      return core.slice(0,ae).length>0;
+    };
+    const _cmtExtractComment=function(_body,_depth){
         if(_depth===0){
         // Extract [%eval ...] from body
         const _em=_body.match(/\[%eval\s+([^\]]+)\]/i);
@@ -1189,75 +1218,22 @@ function _parsePGNText(pgnText){
             _currentMoveFlushed=false;
           }
         }
-        _i=_j+1;
+    };
+    const _flowTokens=_cmtBuildStream();
+    const _cmtTokenRe=new RegExp('^'+_cmtPrefix+'(\\d+)__$');
+    let _varInFlow=0;
+    for(let _ti=0;_ti<_flowTokens.length;_ti++){
+      const _ft=_flowTokens[_ti];
+      if(_ft==='('){_varInFlow++;continue;}
+      if(_ft===')'){_varInFlow=Math.max(0,_varInFlow-1);continue;}
+      const _cmtM=_cmtTokenRe.exec(_ft);
+      if(_cmtM){
+        _cmtExtractComment(_cmtBodies[Number(_cmtM[1])]||'',_varInFlow);
         continue;
       }
-      if(_ch==='('){_depth++;_i++;continue;}
-      if(_ch===')'){_depth=Math.max(0,_depth-1);_i++;continue;}
-      // v1.2.4 round-152 (B06): semicolon comments run to end of line; skip them
-      //   here so characters inside are not counted as pseudo move tokens.
-      if(_ch===';'){const _nl=_mt.indexOf('\n',_i);_i=_nl<0?_mt.length:_nl;continue;}
-      // Outside parens (depth 0): walk WHOLE whitespace/punctuation-delimited tokens
-      // (not just tokens starting with SAN letters) and apply the exact Phase 3
-      // mainTokens skip rules (round-197c PR#119 CR 5115126830). This keeps comment
-      // moveIdx / eval reviewStep aligned with mainTokens for unknown tokens like
-      // "Xf3" as well as suffix tokens ("10...+") and digit castling ("0-0").
-      if(_depth===0&&_ch==='$'){
-        // NAG "$N": strip digits only so "$1e5" leaves "e5" as the next token
-        // (identical to Phase 3 preprocessing text.replace(/\$\d+/g,'')).
-        let _nk=_i+1;
-        while(_nk<_mt.length){const _nc=_mt.charCodeAt(_nk);if(_nc<48||_nc>57)break;_nk++;}
-        if(_nk>_i+1){_i=_nk;continue;}
-      }
-      if(_depth===0&&!/[\s{}();$]/.test(_ch)){
-        let _j=_i;
-        let _tok='';
-        while(_j<_mt.length&&!/[\s{}();$]/.test(_mt[_j])){_tok+=_mt[_j];_j++;}
-        const _coreTok=_tok.replace(_cMoveNumPrefixRe,'');
-        const _isMoveNum=_cMoveNumRe.test(_tok);
-        const _isResult=_cSkipResults[_tok]===true;
-        const _isEllipsis=_cEllipsisRe.test(_tok);
-        const _isSuffixOnly=/^[+!#?]+$/.test(_coreTok);
-        let _ae=_coreTok.length;
-        while(_ae>0){const _cc=_coreTok[_ae-1];if(_cc==='!'||_cc==='?')_ae--;else break;}
-        const _cleanTok=_coreTok.slice(0,_ae);
-        if(!_isMoveNum&&!_isResult&&!_isEllipsis&&!_isSuffixOnly&&_cleanTok.length>0){
-          // v1.0.5 Rev50: This is a NEW main-line move. First, flush the
-          // per-move payload accumulated for the PREVIOUS move (comments
-          // that appeared after the previous move but before this one).
-          _flushCurrentMovePayload();
-          // Now advance _lastMoveIdx to this new move.
-          _moveCount++;
-          _lastMoveIdx=_moveCount-1;
-          // Reset per-move accumulator for the new move (already done by
-          // _flushCurrentMovePayload, but be explicit for clarity).
-          _currentMoveCsl=[];
-          _currentMoveCal=[];
-          _currentMoveComment=null;
-          _currentMoveFlushed=true;
-          // Attach pending eval to the post-move position.
-          // v1.0.7 PHASE 16 BUG FIX: [%eval] in a comment AFTER move N
-          // describes the position AFTER move N (Lichess/PGN convention).
-          // At this point _moveCount has JUST been incremented for the NEW
-          // move we're about to process, so the PREVIOUS move's post-position
-          // is reviewStep = _moveCount - 1. The old code used _moveCount
-          // (off-by-one — attached to the wrong position, and in the trailing
-          // case wrote to a key beyond reviewStates.length).
-          // Trace for `1. e4 {[%eval 0.2]} e5`: e4 → _moveCount=1; {[%eval]}
-          // sets _pendingEval; e5 → _moveCount=2, then attach. The eval
-          // describes the post-e4 position = reviewStep 1 = _moveCount-1. ✓
-          // Trace for a leading `{[%eval 0.5]} 1. e4`: _pendingEval set before
-          // any move; e4 → _moveCount=1, attach at _moveCount-1=0 = initial
-          // position. ✓ (This is the Phase 15 "step 0 cacheable" goal.)
-          if(_pendingEval){
-            _extractedEvals.push({reviewStep:_moveCount-1,eval:_pendingEval.eval,mate:_pendingEval.mate,depth:_pendingEval.depth,wdlW:_pendingEval.wdlW,wdlD:_pendingEval.wdlD,wdlL:_pendingEval.wdlL});
-            _pendingEval=null;
-          }
-        }
-        _i=_j;
-        continue;
-      }
-      _i++;
+      if(_varInFlow>0)continue;
+      if(!_cmtIsMainMove(_ft))continue;
+      _cmtConsumeMainToken();
     }
     // v1.0.5 Rev50: End-of-loop — flush any trailing per-move payload
     // (comments that appeared after the LAST move). This attaches them to
