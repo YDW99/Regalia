@@ -125,16 +125,18 @@ function evalPlayerEntryReport(entry, playerColor) {
   }
   const base = evalPlayerReport(whiteValue, playerColor);
   if (!base) return null;
-  return Object.assign({}, base, { kind: entry.kind === 'mate' ? 'mate' : 'cp', isTerminal: false, isDraw: false, whiteValue });
+  return { ...base, kind: entry.kind === 'mate' ? 'mate' : 'cp', isTerminal: false, isDraw: false, whiteValue };
 }
 
 function evalPlayerMateReport(mateDistanceOrSign, playerColor) {
   if (!Number.isFinite(mateDistanceOrSign)) return null;
   const m = Math.trunc(mateDistanceOrSign);
-  const whiteValue = m > 0 ? 90000 : (m < 0 ? -90000 : 0);
+  let whiteValue = 0;
+  if (m > 0) whiteValue = 90000;
+  else if (m < 0) whiteValue = -90000;
   const base = evalPlayerReport(whiteValue, playerColor);
   if (!base) return null;
-  return Object.assign({}, base, { kind: 'mate', isTerminal: false, isDraw: false, whiteValue });
+  return { ...base, kind: 'mate', isTerminal: false, isDraw: false, whiteValue };
 }
 
 export { evalPlayerSign, evalBucketForCp, evalPlayerValue, evalPlayerBucket, evalPlayerEmoji, evalPlayerDescKey, evalPlayerReport, evalPlayerEntryWhiteValue, evalPlayerEntryReport, evalPlayerMateReport };

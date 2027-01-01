@@ -2,6 +2,12 @@
 
 # Privacy Policy — Regalia
 
+## v1.2.5 round-196 (2027-01-01)
+
+**No new app permissions, network endpoints, data collection or telemetry were added.** round-196 updates internal bundle hashes only. `chess.html` SHA-256
+`3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d` (34,759 LF / 2,124,618 bytes);
+`stats.html` SHA-256 `bc3bcc9ded5b6c33361a25a4f1ea82df78ce18656bf1ee92e592581ff50b2e93` (8,308 LF / 431,355 bytes).
+
 ## v1.2.5 round-195 (2026-12-31)
 
 **No new app permissions, network endpoints, data collection or telemetry were

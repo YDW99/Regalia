@@ -30,7 +30,7 @@ function check(ok, label, detail) {
   else { failed++; console.log('FAIL ' + label + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail))); }
 }
 const html = fs.readFileSync(path.join(ROOT, 'src/main/assets/stats.html'), 'utf8');
-const match = html.match(/<script>([\s\S]*?)<\/script>/);
+const match = html.match(/<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/i);
 if (!match) { console.log('FAIL stats inline script missing'); process.exit(1); }
 const sandbox = H.makeSandbox();
 sandbox.addEventListener = () => {};

@@ -148,7 +148,7 @@ _chess_bridge_decl=_bridge_declared('src/main/java/com/Regalia/StockfishNative.j
 check(bool(_chess_bridge_calls) and _chess_bridge_calls <= _chess_bridge_decl,
       'chess.src bridge calls are all declared on StockfishNative (%d calls, missing=%s)'
       % (len(_chess_bridge_calls), sorted(_chess_bridge_calls - _chess_bridge_decl)))
-_stats_match=re.search(r'<script\b[^>]*>([\s\S]*?)</script>', read('src/main/assets/stats.html'), re.I)
+_stats_match=re.search(r'<script\b[^>]*>([\s\S]*?)</script[^>]*>', read('src/main/assets/stats.html'), re.I)
 _stats_bridge_calls=_bridge_call_names(_stats_match.group(1) if _stats_match else '')
 _stats_bridge_decl=_bridge_declared('src/main/java/com/Regalia/StatsActivity.java')
 check(bool(_stats_bridge_calls) and _stats_bridge_calls <= _stats_bridge_decl,

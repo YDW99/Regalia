@@ -956,7 +956,7 @@ window.onerror=function(msg,url,line,col,error){
 window.addEventListener('unhandledrejection',function(e){
     try{
         console.error('=== Unhandled Promise Rejection ===',e.reason);
-        showToast(T('promise_error')+': '+(e.reason&&e.reason.message?String(e.reason.message).substring(0,80):String(e.reason).substring(0,80)), 6000);
+        showToast(T('promise_error')+': '+(e.reason&&e.reason.message!=null?String(e.reason.message).substring(0,80):String(e.reason).substring(0,80)), 6000);
     }catch(err){
         try{console.error('[GameLogic] unhandledrejection handler failed',err);}catch(_e){}
     }

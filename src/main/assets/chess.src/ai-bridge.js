@@ -7163,35 +7163,51 @@ function _setAriaLabel(el,text){
   if(el&&typeof el.setAttribute==='function'){try{el.setAttribute('aria-label',text);}catch(_e){}}
 }
 // Shared depth/seldepth/progress/WDL fragments for both main eval bar and review bar.
+function _fmtEvalCompact(v,unit){
+  if(v>=1000000)return (v/1000000).toFixed(1)+'M'+unit;
+  if(v>=1000)return Math.round(v/1000)+'K'+unit;
+  return String(v)+unit;
+}
+function _evalDepthHtml(dVal,sdVal){
+  if(dVal<=0)return '';
+  let sdHtml='';
+  if(sdVal>dVal)sdHtml='<span style="font-size:.65rem;color:var(--muted);margin-left:2px">SD'+sdVal+'</span>';
+  return '<span style="font-size:.65rem;color:var(--muted);margin-left:4px">D'+dVal+'</span>'+sdHtml;
+}
+function _evalProgressHtml(dVal,opts){
+  if(opts.omitProgress===true)return '';
+  if(!(_evalLoading||opts.progress) || dVal<=0)return '';
+  const parts=[];
+  if(_lastProgressNodes!=null)parts.push(_fmtEvalCompact(_lastProgressNodes,''));
+  if(_lastProgressNps!=null)parts.push(_fmtEvalCompact(_lastProgressNps,'/s'));
+  if(!parts.length)return '';
+  return '<span style="font-size:.6rem;color:var(--muted);margin-left:3px">'+parts.join(' ')+'</span>';
+}
+function _evalWdlNums(opts){
+  const wdlObj=(opts.wdl&&typeof opts.wdl==='object')?opts.wdl:null;
+  const wW=wdlObj?wdlObj.w:_sfWdlW, wD=wdlObj?wdlObj.d:_sfWdlD, wL=wdlObj?wdlObj.l:_sfWdlL;
+  if(!Number.isFinite(wW)||!Number.isFinite(wD)||!Number.isFinite(wL))return null;
+  if(wW<0||wD<0||wL<0)return null;
+  const total=wW+wD+wL;
+  if(total<=0)return null;
+  return {wW:wW,wD:wD,wL:wL,total:total};
+}
+function _evalWdlHtml(opts){
+  if(opts.omitWdl===true)return '';
+  const n=_evalWdlNums(opts);
+  if(!n)return '';
+  // WDL is player-perspective (win/draw/loss for the named player).
+  const _blackP=(typeof playerColor!=='undefined'&&playerColor==='black');
+  const wP=Math.round((_blackP?n.wL:n.wW)/n.total*100);
+  const dP=Math.round(n.wD/n.total*100);
+  const lP=Math.round((_blackP?n.wW:n.wL)/n.total*100);
+  return '<span style="font-size:.65rem;color:var(--muted);margin-left:4px" title="'+_esc(T('wdl_player_hint'))+'">'+T('wdl_win_short')+wP+'%/'+T('wdl_draw_short')+dP+'%/'+T('wdl_loss_short')+lP+'%</span>';
+}
 function _evalBarExtrasHTML(opts){
   opts=opts||{};
   const dVal=(typeof opts.depth==='number'&&Number.isFinite(opts.depth))?Math.trunc(opts.depth):_sfDepth;
   const sdVal=(typeof opts.seldepth==='number'&&Number.isFinite(opts.seldepth))?Math.trunc(opts.seldepth):0;
-  let depthStr=dVal>0?'<span style="font-size:.65rem;color:var(--muted);margin-left:4px">D'+dVal+'</span>'+(sdVal>dVal?'<span style="font-size:.65rem;color:var(--muted);margin-left:2px">SD'+sdVal+'</span>':''):'';
-  let progressStr='';
-  if(((_evalLoading&&opts.omitProgress!==true)||opts.progress)&&dVal>0){
-    let parts=[];
-    if(_lastProgressNodes!=null){const ns=_lastProgressNodes>=1000000?(_lastProgressNodes/1000000).toFixed(1)+'M':_lastProgressNodes>=1000?Math.round(_lastProgressNodes/1000)+'K':String(_lastProgressNodes);parts.push(ns);}
-    if(_lastProgressNps!=null){const ns=_lastProgressNps>=1000000?(_lastProgressNps/1000000).toFixed(1)+'M/s':_lastProgressNps>=1000?Math.round(_lastProgressNps/1000)+'K/s':String(_lastProgressNps);parts.push(ns);}
-    if(parts.length)progressStr='<span style="font-size:.6rem;color:var(--muted);margin-left:3px">'+parts.join(' ')+'</span>';
-  }
-  let wdlStr='';
-  if(opts.omitWdl!==true){
-    const wdlObj=(opts.wdl&&typeof opts.wdl==='object')?opts.wdl:null;
-    const wW=wdlObj?wdlObj.w:_sfWdlW, wD=wdlObj?wdlObj.d:_sfWdlD, wL=wdlObj?wdlObj.l:_sfWdlL;
-    if(Number.isFinite(wW)&&Number.isFinite(wD)&&Number.isFinite(wL)&&wW>=0&&wD>=0&&wL>=0){
-      const total=wW+wD+wL;
-      if(total>0){
-        // WDL is player-perspective (win/draw/loss for the named player).
-        const _blackP=(typeof playerColor!=='undefined'&&playerColor==='black');
-        const wP=Math.round((_blackP?wL:wW)/total*100);
-        const dP=Math.round(wD/total*100);
-        const lP=Math.round((_blackP?wW:wL)/total*100);
-        wdlStr='<span style="font-size:.65rem;color:var(--muted);margin-left:4px" title="'+_esc(T('wdl_player_hint'))+'">'+T('wdl_win_short')+wP+'%/'+T('wdl_draw_short')+dP+'%/'+T('wdl_loss_short')+lP+'%</span>';
-      }
-    }
-  }
-  return {depthStr,progressStr,wdlStr};
+  return {depthStr:_evalDepthHtml(dVal,sdVal),progressStr:_evalProgressHtml(dVal,opts),wdlStr:_evalWdlHtml(opts)};
 }
 function _reviewBatchLive(){
   return _reviewAnalyzeAllActive&&_evalRequestBatchGen>0;
@@ -7238,7 +7254,10 @@ function _reviewLiveDepthForViewed(batchLive){
 function _reviewEvalBarExtraOpts(){
   const batchLive=_reviewBatchLive();
   const liveStep=_reviewLiveStepActive(batchLive);
-  const o={progress:batchLive||liveStep,omitWdl:true,depth:0,seldepth:0};
+  // R196-03: progress (and omitProgress) must follow the VIEWED step's live search,
+  // never batchLive or a global _evalLoading from another step; cached steps keep
+  // their own depth/seldepth/WDL via _reviewFillCachedOpts.
+  const o={progress:liveStep,omitProgress:!liveStep,omitWdl:true,depth:0,seldepth:0};
   const ce=_reviewCachedEntry();
   if(ce)_reviewFillCachedOpts(o,ce);
   else if(liveStep){

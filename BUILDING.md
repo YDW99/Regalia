@@ -4,6 +4,12 @@
 > Round-by-round build notes are appended below (newest first).
 
 
+## v1.2.5 round-196（2027-01-01）— CodeQL 清理、SonarCloud 可维护性回 A 与 pin 同步
+
+> 基线 `upload@1e85eda`（round-195）。CodeQL 2216/2300 正则加固、2301/2302 测试沙箱参数注入；SonarCloud 39 条异味清理至评级 A（含 `renderStats` 等函数拆分）；round-196 代码修复 R196-01～04 与文档同步。
+>
+> 当前 `src/main/assets/chess.html`：**34759 LF / 2124618 B** / SHA-256 `3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**8308 LF / 431355 B** / SHA-256 `bc3bcc9ded5b6c33361a25a4f1ea82df78ce18656bf1ee92e592581ff50b2e93`。`round193-eval-player-report-test.js` 93 条；`draw-claim-scope-test.js` 25 条。已更新 v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`与 v13 `source-gate.py` helper pin。
+
 ## v1.2.5 round-195（2026-12-31）— 审查修复（RAV 步数、评估栏实时数据、非法 FEN 提示、视角焦点/导出、文档与测试）
 
 > 基线 `upload@391709b`。修复：R195-01 显式锚点变例的显示步数改用 `anchorTokenIdx`（`displayPly`/`mainIdxReplaced`）；R195-02 批处理/手动实时搜索在查看步回退 `_sfDepth`/`_sfSeldepth`；R195-03 非法 FEN 专项警告仅对带 `[FEN]` 头的 PGN 显示，头正则行首改为横向空白匹配；R195-04 视角切换按钮重渲染后保持键盘焦点；R195-05 静态 HTML 导出移除 `[data-view-color-toggle]`。文档：`BUILDING.md` 门禁说明、wiki 7 页适用范围提交与 `Releases.md` 发布状态。测试：B10 `omitWdl` 断言加固（新增 B10b 正向对照），`draw-claim-scope-test.js` 逐按钮校验 handler 配对，`round193-eval-player-report-test.js` 新增 R195-01～05 五条断言。

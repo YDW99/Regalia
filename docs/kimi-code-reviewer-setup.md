@@ -297,7 +297,7 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
    `Failed to parse Kimi response as JSON`。**注意**：官方非流式请求服务端超时为
    900 s；fork 的 1500 s 只是客户端计时器，`max` 只建议用于关键且较小的 PR；
    跑 `max` 前先用 `high` 观察耗时，若接近 900 s 则先拆分 PR 或改流式实现。
-   fork 还处理 Moonshot 的瞬时失败：`408/425/429/5xx` 响应与 socket/网络错误
+   fork 还处理 Moonshot 的瞬时失败：`408/425/429` 以及 `500/502/503/504/529` 响应与 socket/网络错误
    最多重试 7 次，指数退避 + 抖动并尊重 `Retry-After`（单次等待封顶 120 s），
    所有尝试共享 1500 s 总时限；401/403/400 等鉴权/输入错误不重试。这是为了
    吸收 Tier-0「1 并发请求 / 3 RPM」偶发的 `429 Too Many Requests`，避免
@@ -403,4 +403,4 @@ npm run dev                    # 生产：npm run build 后常驻 + HTTPS 反代
 
 2026-12-19 追加：必须保留 `Label AI-generated review output` 步骤（显式「AI 生成内容声明」）、`no-ai-review` 标签/`<!-- no-ai-review -->` 描述标记的跳过条件、`Guard — skip review if PR touches credential-bearing files` 的 fail-closed 守卫，以及 `MOONSHOT_API_KEY` 缺失时的 `Kimi Code Review skipped` warning 预检（不阻断合并）。
 
-2026-12-31 追加：`reasoning_effort` 与 `max_completion_tokens` 必须保留在 `with:` 中并分别默认 `high` 与 `131072`，允许由 `KIMI_REVIEW_REASONING_EFFORT` / `KIMI_REVIEW_MAX_COMPLETION_TOKENS` 仓库变量覆盖；fork pin 必须是完整 40 位 SHA，不得退回 `410fe32` 的 `low` / `65536` 配置。
+2026-12-31 追加（配置要求，当前未纳入自动静态断言，由人工审查核对，不作为门禁）：`reasoning_effort` 与 `max_completion_tokens` 应保留在 `with:` 中并分别默认 `high` 与 `131072`，允许由 `KIMI_REVIEW_REASONING_EFFORT` / `KIMI_REVIEW_MAX_COMPLETION_TOKENS` 仓库变量覆盖；fork pin 应为完整 40 位 SHA，不得退回 `410fe32` 的 `low` / `65536` 配置。

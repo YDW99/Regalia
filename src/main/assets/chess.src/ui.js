@@ -5335,30 +5335,44 @@ function _multiPVPreviewText(pv){
  *
  * @returns {string} the HTML ('' when there is no MultiPV line)
  */
+function _multiPVPlayerReportFor(pv,isBTM){
+  if(!pv)return null;
+  const pc=(typeof playerColor!=='undefined')?playerColor:'white';
+  if(pv.scoreMate!=null){
+    const m=Number.parseInt(pv.scoreMate,10);
+    if(!Number.isNaN(m))return evalPlayerMateReport(isBTM?-m:m,pc);
+    return null;
+  }
+  if(pv.scoreCp!=null&&Number.isFinite(Number(pv.scoreCp))){
+    const wc=isBTM?-Number(pv.scoreCp):Number(pv.scoreCp);
+    return evalPlayerReport(wc,pc);
+  }
+  return null;
+}
+function _multiPVBadgeHtml(pv,isBTM,scoreStr){
+  if(!scoreStr||typeof evalPlayerMateReport!=='function'||typeof evalPlayerReport!=='function')return '';
+  const pr=_multiPVPlayerReportFor(pv,isBTM);
+  if(!pr)return '';
+  const mpDesc=T(pr.descKey);
+  const mpA11y=T('player_eval')+': '+pr.emoji+' '+mpDesc+'; '+T('white_eval')+': '+scoreStr;
+  return ' <span class="multipv-player-report" data-player-report="1" title="'+_esc(mpA11y)+'" aria-label="'+_esc(mpA11y)+'" style="margin-left:3px">'+_esc(pr.emoji)+' '+_esc(mpDesc)+'</span>';
+}
+function _multiPVRowHtml(pv,isBTM){
+  const scoreStr=_multiPVScoreText(pv,isBTM);
+  const pvSAN=_multiPVPreviewText(pv);
+  const mpBadge=_multiPVBadgeHtml(pv,isBTM,scoreStr);
+  const isFirst=(pv.index===1);
+  const color=isFirst?'var(--accent2)':'var(--muted)';
+  const mark=isFirst?'⭐':'·';
+  const sanHtml=pvSAN?' <span style="font-family:monospace;font-size:.6rem">'+_esc(pvSAN)+'</span>':'';
+  return '<div style="font-size:.65rem;color:'+color+';margin-bottom:2px">'+mark+' '+scoreStr+mpBadge+sanHtml+'</div>';
+}
 function _multiPVInfoBarHtml(){
   if(!_multiPVLines||_multiPVLines.length<1)return '';
   const isBTM=gameState&&gameState.currentTurn==='black';
   let h='<div style="margin-top:6px;border-top:1px solid rgba(212,160,23,.15);padding-top:6px"><div style="font-size:.65rem;color:var(--muted);margin-bottom:4px">'+T('multi_analysis')+'</div>';
   for(const pv of _multiPVLines){
-    const scoreStr=_multiPVScoreText(pv,isBTM);
-    const pvSAN=_multiPVPreviewText(pv);
-    let mpBadge='';
-    if(pv&&scoreStr&&typeof evalPlayerMateReport==='function'&&typeof evalPlayerReport==='function'){
-      let pr=null;
-      if(pv.scoreMate!=null){
-        const m=Number.parseInt(pv.scoreMate,10);
-        if(!Number.isNaN(m))pr=evalPlayerMateReport(isBTM?-m:m,typeof playerColor!=='undefined'?playerColor:'white');
-      }else if(pv.scoreCp!=null&&Number.isFinite(Number(pv.scoreCp))){
-        const wc=isBTM?-Number(pv.scoreCp):Number(pv.scoreCp);
-        pr=evalPlayerReport(wc,typeof playerColor!=='undefined'?playerColor:'white');
-      }
-      if(pr){
-        const mpDesc=T(pr.descKey);
-        const mpA11y=T('player_eval')+': '+pr.emoji+' '+mpDesc+'; '+T('white_eval')+': '+scoreStr;
-        mpBadge=' <span class="multipv-player-report" data-player-report="1" title="'+_esc(mpA11y)+'" aria-label="'+_esc(mpA11y)+'" style="margin-left:3px">'+_esc(pr.emoji)+' '+_esc(mpDesc)+'</span>';
-      }
-    }
-    h+='<div style="font-size:.65rem;color:'+(pv.index===1?'var(--accent2)':'var(--muted)')+';margin-bottom:2px">'+(pv.index===1?'⭐':'·')+' '+scoreStr+mpBadge+(pvSAN?' <span style="font-family:monospace;font-size:.6rem">'+_esc(pvSAN)+'</span>':'')+'</div>';
+    h+=_multiPVRowHtml(pv,isBTM);
   }
   h+='</div>';
   return h;
