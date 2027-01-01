@@ -2021,6 +2021,6 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 ## round-196（2027-01-01，基线 upload@1e85eda）
 
 - CodeQL 2216/2300 正则加固、2301/2302 测试沙箱参数注入；SonarCloud 可维护性回 A；R196-01～04 修复与文档同步。
-- Bundle：`chess.html` **34,759 LF / 2,124,618 B / SHA-256 `3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d`**；`stats.html` **8,401 LF / 435,821 B / SHA-256 `5e3be3c1a4125a976bb16b5dbb8b96191fc20df4d11331ac55c079edeb479d8f`**。
+- Bundle：`chess.html` **34,759 LF / 2,124,618 B / SHA-256 `3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d`**；`stats.html` **8,308 LF / 431,355 B / SHA-256 `bc3bcc9ded5b6c33361a25a4f1ea82df78ce18656bf1ee92e592581ff50b2e93`**。
 - 验证器增量：`round193-eval-player-report-test.js` 断言 89→93；完整电池 29 scripts / 1511 PASS assertions；v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`与 v13 `source-gate.py` helper pin 同步。
 - 未改版本号与 Android 构建；未执行 git push。

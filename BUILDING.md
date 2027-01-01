@@ -8,7 +8,7 @@
 
 > 基线 `upload@1e85eda`（round-195）。CodeQL 2216/2300 正则加固、2301/2302 测试沙箱参数注入；SonarCloud 39 条异味清理至评级 A（含 `renderStats` 等函数拆分）；round-196 代码修复 R196-01～04 与文档同步。
 >
-> 当前 `src/main/assets/chess.html`：**34759 LF / 2124618 B** / SHA-256 `3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**8401 LF / 435821 B** / SHA-256 `5e3be3c1a4125a976bb16b5dbb8b96191fc20df4d11331ac55c079edeb479d8f`。`round193-eval-player-report-test.js` 93 条；`draw-claim-scope-test.js` 25 条。已更新 v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`与 v13 `source-gate.py` helper pin。
+> 当前 `src/main/assets/chess.html`：**34759 LF / 2124618 B** / SHA-256 `3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**8308 LF / 431355 B** / SHA-256 `bc3bcc9ded5b6c33361a25a4f1ea82df78ce18656bf1ee92e592581ff50b2e93`。`round193-eval-player-report-test.js` 93 条；`draw-claim-scope-test.js` 25 条。已更新 v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`与 v13 `source-gate.py` helper pin。
 
 ## v1.2.5 round-195（2026-12-31）— 审查修复（RAV 步数、评估栏实时数据、非法 FEN 提示、视角焦点/导出、文档与测试）
 

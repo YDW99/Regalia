@@ -3307,180 +3307,86 @@ function _statsPlayerCardShell(inner,playerColor,extraAttrs,ariaLabel,withToggle
     +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><h2 style="margin:0">'+T('player_eval')+'</h2>'+(withToggle!==false?_statsViewToggleBtnHtml(playerColor):'')+'</div>'
     +inner+'</div>';
 }
-function _statsPlayerEvalColor(){
-  if(typeof _statsPlayerViewColor==='function')return _statsPlayerViewColor();
-  if(typeof _statsViewColor!=='undefined'&&(_statsViewColor==='white'||_statsViewColor==='black'))return _statsViewColor;
-  return ((_payload&&_payload.playerColor)==='black')?'black':'white';
-}
-function _statsPlayerEvalToggleHtml(pc,esc){
-  const pressed=(pc==='black')?'false':'true';
-  const viewLbl=(pc==='black')?T('view_black'):T('view_white');
-  return '<button type="button" class="btn" data-view-color-toggle="1" aria-pressed="'+pressed+'" title="'+esc(T('toggle_pov_hint'))+'" style="font-size:.7rem;padding:3px 8px;margin-left:auto" onclick="_statsToggleViewColor()">'+esc(viewLbl)+'</button>';
-}
-function _statsPlayerEvalCardHtml(lbl,tog,esc,inner,extra,aria){
-  return '<div class="section" data-player-eval="1" role="status" '+(extra||'')+' aria-label="'+esc(aria)+'">'
-    +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><h2 style="margin:0">'+esc(lbl)+'</h2>'+tog+'</div>'
-    +inner+'</div>';
-}
-function _statsPlayerEvalBodyHtml(esc,em,tx,wl,wlOuter){
-  const wlStr=wlOuter?('('+esc(T('white_eval'))+': '+esc(wl)+')'):('('+esc(wl)+')');
-  return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:1.45rem" aria-hidden="true">'+em+'</span><span style="font-size:1.02rem;font-weight:600">'+esc(tx)+'</span><span style="color:var(--muted)">'+wlStr+'</span></div>';
-}
-function _statsPlayerEvalReportOf(e,pc){
-  if(!e||!Number.isFinite(e.eval))return null;
-  if(typeof evalPlayerEntryReport==='function')return evalPlayerEntryReport(e,pc);
-  if(e.kind==='terminal'||e.result==='1-0'||e.result==='0-1'||e.result==='1/2-1/2'){
-    if(e.result!=='1-0'&&e.result!=='0-1')return {emoji:'🤝',descKey:'draw_game'};
-    const pw=(pc==='white')===(e.result==='1-0');
-    return {emoji:pw?'🏆':'💀',descKey:pw?'player_win':'player_loss'};
-  }
-  const r=evalPlayerReport(_statsEvalWhiteValue(e),pc);
-  return r?{emoji:r.emoji,descKey:r.descKey}:null;
-}
-function _statsPlayerEvalSelectionHtml(selection,ctx){
-  const lbl=ctx.lbl,esc=ctx.esc;
-  if(selection.mode==='initial'){
-    const m=T('no_eval_for_position');
-    return ctx.card(lbl,'<div class="loading">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="initial"',lbl+': '+m,esc);
-  }
-  if(selection.mode==='variation'){
-    const m=T('no_eval_for_variation');
-    return ctx.card(lbl,'<div class="loading" data-no-var-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="variation-none"',lbl+': '+m,esc);
-  }
-  if(selection.mode==='main'){
-    const e=selection.entry,r=_statsPlayerEvalReportOf(e,ctx.pc);
-    if(r){
-      const d=T(r.descKey),wl=_statsEvalLabel(e);
-      return ctx.card(lbl,ctx.body(r.emoji,d,wl,false),'data-eval-source="main"',lbl+': '+r.emoji+' '+d+'; '+T('white_eval')+': '+wl,esc);
-    }
-    const m=T('no_eval_for_position');
-    return ctx.card(lbl,'<div class="loading" data-no-pos-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="main-none"',lbl+': '+m,esc);
-  }
-  return null;
-}
-function _statsPlayerEvalLatestHtml(e,ctx){
-  const pc=ctx.pc,lbl=ctx.lbl,esc=ctx.esc;
-  let emoji='🔬',desc='',whiteLabel='—';
-  if(e.kind==='terminal'){
-    if(e.result==='1/2-1/2'){emoji='🤝';desc=T('draw_game');}
-    else if(e.result==='1-0'||e.result==='0-1'){
-      const playerWins=(pc==='white')===(e.result==='1-0');
-      emoji=playerWins?'🏆':'💀';
-      desc=T(playerWins?'player_win':'player_loss');
-    }else return '';
-    whiteLabel=_statsEvalLabel(e);
-  }else{
-    const report=evalPlayerReport(_statsEvalWhiteValue(e),pc);
-    if(!report)return '';
-    emoji=report.emoji;
-    desc=T(report.descKey);
-    whiteLabel=_statsEvalLabel(e);
-  }
-  return ctx.card(lbl,ctx.body(emoji,desc,whiteLabel,true),'data-eval-source="latest"',lbl+': '+emoji+' '+desc+'; '+T('white_eval')+': '+whiteLabel,esc);
-}
-function _statsPlayerEvaluationHtml(parsed,evalData,selection){
-  // round188 E09-E11 injects _statsPlayerEval* helpers into its minimal VM alongside this function.
-  const pc=_statsPlayerEvalColor();
-  const esc=typeof _escFEN==='function'?_escFEN:function(s){return String(s==null?'':s);};
-  const lbl=String(T('player_eval'));
-  const tog=_statsPlayerEvalToggleHtml(pc,esc);
-  const ctx={
-    pc:pc,lbl:lbl,esc:esc,
-    card:function(label,inner,extra,aria,_e){return _statsPlayerEvalCardHtml(label,tog,esc,inner,extra,aria);},
-    body:function(em,tx,wl,wlOuter){return _statsPlayerEvalBodyHtml(esc,em,tx,wl,wlOuter);}
-  };
-  if(selection&&typeof selection==='object'){
-    const selHtml=_statsPlayerEvalSelectionHtml(selection,ctx);
-    if(selHtml!==null)return selHtml;
-  }
-  if(!Array.isArray(evalData)||evalData.length===0)return '';
-  let e=null;
-  for(let i=evalData.length-1;i>=0;i--){if(evalData[i]){e=evalData[i];break;}}
-  if(!e)return '';
-  return _statsPlayerEvalLatestHtml(e,ctx);
-}
-
 // Render statistics
-// round-196-hoist-start
-function _statsPlayerEvalColor(){
-  if(typeof _statsPlayerViewColor==='function')return _statsPlayerViewColor();
-  if(typeof _statsViewColor!=='undefined'&&(_statsViewColor==='white'||_statsViewColor==='black'))return _statsViewColor;
-  return ((_payload&&_payload.playerColor)==='black')?'black':'white';
-}
-
-function _statsPlayerEvalToggleHtml(pc,esc){
-  const pressed=(pc==='black')?'false':'true';
-  const viewLbl=(pc==='black')?T('view_black'):T('view_white');
-  return '<button type="button" class="btn" data-view-color-toggle="1" aria-pressed="'+pressed+'" title="'+esc(T('toggle_pov_hint'))+'" style="font-size:.7rem;padding:3px 8px;margin-left:auto" onclick="_statsToggleViewColor()">'+esc(viewLbl)+'</button>';
-}
-
-function _statsPlayerEvalCardHtml(lbl,tog,esc,inner,extra,aria){
-  return '<div class="section" data-player-eval="1" role="status" '+(extra||'')+' aria-label="'+esc(aria)+'">'
-    +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><h2 style="margin:0">'+esc(lbl)+'</h2>'+tog+'</div>'
-    +inner+'</div>';
-}
-
-function _statsPlayerEvalBodyHtml(esc,em,tx,wl,wlOuter){
-  const wlStr=wlOuter?('('+esc(T('white_eval'))+': '+esc(wl)+')'):('('+esc(wl)+')');
-  return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:1.45rem" aria-hidden="true">'+em+'</span><span style="font-size:1.02rem;font-weight:600">'+esc(tx)+'</span><span style="color:var(--muted)">'+wlStr+'</span></div>';
-}
-
-function _statsPlayerEvalReportOf(e,pc){
-  if(!e||!Number.isFinite(e.eval))return null;
-  if(typeof evalPlayerEntryReport==='function')return evalPlayerEntryReport(e,pc);
-  if(e.kind==='terminal'||e.result==='1-0'||e.result==='0-1'||e.result==='1/2-1/2'){
-    if(e.result!=='1-0'&&e.result!=='0-1')return {emoji:'🤝',descKey:'draw_game'};
-    const pw=(pc==='white')===(e.result==='1-0');
-    return {emoji:pw?'🏆':'💀',descKey:pw?'player_win':'player_loss'};
-  }
-  const r=evalPlayerReport(_statsEvalWhiteValue(e),pc);
-  return r?{emoji:r.emoji,descKey:r.descKey}:null;
-}
-
-function _statsPlayerEvalSelectionHtml(selection,ctx){
-  const lbl=ctx.lbl,esc=ctx.esc;
-  if(selection.mode==='initial'){
-    const m=T('no_eval_for_position');
-    return ctx.card(lbl,'<div class="loading">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="initial"',lbl+': '+m,esc);
-  }
-  if(selection.mode==='variation'){
-    const m=T('no_eval_for_variation');
-    return ctx.card(lbl,'<div class="loading" data-no-var-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="variation-none"',lbl+': '+m,esc);
-  }
-  if(selection.mode==='main'){
-    const e=selection.entry,r=_statsPlayerEvalReportOf(e,ctx.pc);
-    if(r){
-      const d=T(r.descKey),wl=_statsEvalLabel(e);
-      return ctx.card(lbl,ctx.body(r.emoji,d,wl,false),'data-eval-source="main"',lbl+': '+r.emoji+' '+d+'; '+T('white_eval')+': '+wl,esc);
-    }
-    const m=T('no_eval_for_position');
-    return ctx.card(lbl,'<div class="loading" data-no-pos-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="main-none"',lbl+': '+m,esc);
-  }
-  return null;
-}
-
-function _statsPlayerEvalLatestHtml(e,ctx){
-  const pc=ctx.pc,lbl=ctx.lbl,esc=ctx.esc;
-  let emoji='🔬',desc='',whiteLabel='—';
-  if(e.kind==='terminal'){
-    if(e.result==='1/2-1/2'){emoji='🤝';desc=T('draw_game');}
-    else if(e.result==='1-0'||e.result==='0-1'){
-      const playerWins=(pc==='white')===(e.result==='1-0');
-      emoji=playerWins?'🏆':'💀';
-      desc=T(playerWins?'player_win':'player_loss');
-    }else return '';
-    whiteLabel=_statsEvalLabel(e);
-  }else{
-    const report=evalPlayerReport(_statsEvalWhiteValue(e),pc);
-    if(!report)return '';
-    emoji=report.emoji;
-    desc=T(report.descKey);
-    whiteLabel=_statsEvalLabel(e);
-  }
-  return ctx.card(lbl,ctx.body(emoji,desc,whiteLabel,true),'data-eval-source="latest"',lbl+': '+emoji+' '+desc+'; '+T('white_eval')+': '+whiteLabel,esc);
-}
-
 function _statsPlayerEvaluationHtml(parsed,evalData,selection){
+  function _statsPlayerEvalColor(){
+    if(typeof _statsPlayerViewColor==='function')return _statsPlayerViewColor();
+    if(typeof _statsViewColor!=='undefined'&&(_statsViewColor==='white'||_statsViewColor==='black'))return _statsViewColor;
+    return ((_payload&&_payload.playerColor)==='black')?'black':'white';
+  }
+
+  function _statsPlayerEvalToggleHtml(pc,esc){
+    const pressed=(pc==='black')?'false':'true';
+    const viewLbl=(pc==='black')?T('view_black'):T('view_white');
+    return '<button type="button" class="btn" data-view-color-toggle="1" aria-pressed="'+pressed+'" title="'+esc(T('toggle_pov_hint'))+'" style="font-size:.7rem;padding:3px 8px;margin-left:auto" onclick="_statsToggleViewColor()">'+esc(viewLbl)+'</button>';
+  }
+
+  function _statsPlayerEvalCardHtml(lbl,tog,esc,inner,extra,aria){
+    return '<div class="section" data-player-eval="1" role="status" '+(extra||'')+' aria-label="'+esc(aria)+'">'
+      +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><h2 style="margin:0">'+esc(lbl)+'</h2>'+tog+'</div>'
+      +inner+'</div>';
+  }
+
+  function _statsPlayerEvalBodyHtml(esc,em,tx,wl,wlOuter){
+    const wlStr=wlOuter?('('+esc(T('white_eval'))+': '+esc(wl)+')'):('('+esc(wl)+')');
+    return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:1.45rem" aria-hidden="true">'+em+'</span><span style="font-size:1.02rem;font-weight:600">'+esc(tx)+'</span><span style="color:var(--muted)">'+wlStr+'</span></div>';
+  }
+
+  function _statsPlayerEvalReportOf(e,pc){
+    if(!e||!Number.isFinite(e.eval))return null;
+    if(typeof evalPlayerEntryReport==='function')return evalPlayerEntryReport(e,pc);
+    if(e.kind==='terminal'||e.result==='1-0'||e.result==='0-1'||e.result==='1/2-1/2'){
+      if(e.result!=='1-0'&&e.result!=='0-1')return {emoji:'🤝',descKey:'draw_game'};
+      const pw=(pc==='white')===(e.result==='1-0');
+      return {emoji:pw?'🏆':'💀',descKey:pw?'player_win':'player_loss'};
+    }
+    const r=evalPlayerReport(_statsEvalWhiteValue(e),pc);
+    return r?{emoji:r.emoji,descKey:r.descKey}:null;
+  }
+
+  function _statsPlayerEvalSelectionHtml(selection,ctx){
+    const lbl=ctx.lbl,esc=ctx.esc;
+    if(selection.mode==='initial'){
+      const m=T('no_eval_for_position');
+      return ctx.card(lbl,'<div class="loading">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="initial"',lbl+': '+m,esc);
+    }
+    if(selection.mode==='variation'){
+      const m=T('no_eval_for_variation');
+      return ctx.card(lbl,'<div class="loading" data-no-var-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="variation-none"',lbl+': '+m,esc);
+    }
+    if(selection.mode==='main'){
+      const e=selection.entry,r=_statsPlayerEvalReportOf(e,ctx.pc);
+      if(r){
+        const d=T(r.descKey),wl=_statsEvalLabel(e);
+        return ctx.card(lbl,ctx.body(r.emoji,d,wl,false),'data-eval-source="main"',lbl+': '+r.emoji+' '+d+'; '+T('white_eval')+': '+wl,esc);
+      }
+      const m=T('no_eval_for_position');
+      return ctx.card(lbl,'<div class="loading" data-no-pos-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="main-none"',lbl+': '+m,esc);
+    }
+    return null;
+  }
+
+  function _statsPlayerEvalLatestHtml(e,ctx){
+    const pc=ctx.pc,lbl=ctx.lbl,esc=ctx.esc;
+    let emoji='🔬',desc='',whiteLabel='—';
+    if(e.kind==='terminal'){
+      if(e.result==='1/2-1/2'){emoji='🤝';desc=T('draw_game');}
+      else if(e.result==='1-0'||e.result==='0-1'){
+        const playerWins=(pc==='white')===(e.result==='1-0');
+        emoji=playerWins?'🏆':'💀';
+        desc=T(playerWins?'player_win':'player_loss');
+      }else return '';
+      whiteLabel=_statsEvalLabel(e);
+    }else{
+      const report=evalPlayerReport(_statsEvalWhiteValue(e),pc);
+      if(!report)return '';
+      emoji=report.emoji;
+      desc=T(report.descKey);
+      whiteLabel=_statsEvalLabel(e);
+    }
+    return ctx.card(lbl,ctx.body(emoji,desc,whiteLabel,true),'data-eval-source="latest"',lbl+': '+emoji+' '+desc+'; '+T('white_eval')+': '+whiteLabel,esc);
+  }
+
   // round188 E09-E11 injects _statsPlayerEval* helpers into its minimal VM alongside this function.
   const pc=_statsPlayerEvalColor();
   const esc=typeof _escFEN==='function'?_escFEN:function(s){return String(s==null?'':s);};
@@ -4544,171 +4450,172 @@ function _rsVisualAnnotations(parsed,moves){
   return h;
 }
 
-function _slicePGNAtMove(pgnText, moveCount){
-    if(moveCount<=0||!pgnText)return pgnText;
-    const len=pgnText.length;
-    let i=0;
-    let mainCount=0;
-    let varDepth=0;
-    let braceDepth=0;
-    let lastMoveEnd=-1;
-    // v1.2.4 round-186 (M-1): once a '[' tag scan proves there is no closing ']'
-    //   in the remainder, later '[' characters take the token path directly. This
-    //   keeps malformed '[A ' input linear instead of re-scanning to EOF each time.
-    // v1.2.4 round-186b (M-1): a tag scan that DOES see a quote and still reaches
-    //   EOF must preserve the old per-start quote parity, so it cannot set
-    //   noTagClose. Build a lazy prefix-parity + ']' position index on the first
-    //   such failure; each later tag then resolves its first unquoted ']' in
-    //   amortized O(1) as starts advance, keeping '[A " ' and '[A "\\ ' linear
-    //   while matching the old scanner byte-for-byte on every quote-state case.
-    let noTagClose=false;
-    let _tagIdx=null,_tagPtr0=0,_tagPtr1=0;
-    const _buildTagIdx=()=>{
-      const q=new Uint8Array(len+1);
-      let par=0,n0=0,n1=0;
-      for(let p=0;p<len;p++){
-        q[p]=par;
-        const c=pgnText.charCodeAt(p);
-        if(c===34)par^=1;
-        else if(c===93){if(par)n1++;else n0++;}
-      }
-      q[len]=par;
-      const c0=new Int32Array(n0),c1=new Int32Array(n1);
-      let k0=0,k1=0;
-      for(let p=0;p<len;p++){
-        if(pgnText.charCodeAt(p)===93){if(q[p])c1[k1++]=p;else c0[k0++]=p;}
-      }
-      _tagIdx={q,c0,c1};
-    };
-    const _findTagClose=(from)=>{
-      const q=_tagIdx.q[from],arr=q?_tagIdx.c1:_tagIdx.c0;
-      let ptr=q?_tagPtr1:_tagPtr0;
-      while(ptr<arr.length&&arr[ptr]<from)ptr++;
-      if(q)_tagPtr1=ptr;else _tagPtr0=ptr;
-      return ptr<arr.length?arr[ptr]:-1;
-    };
-    // v1.2.3 round-48 (PERF-1): sticky ('y') regexes anchored via lastIndex
-    //   replace pgnText.slice(i).match(/^.../) — identical matches without an
-    //   O(n) slice per token. _nagSticky is shared by both NAG sites (lastIndex
-    //   is set before every exec, so reuse is safe).
-    const _tagSticky=/\[([A-Za-z]\w*)\s+/y;
-    const _nagSticky=/\$\d+/y;
-    const _numSticky=/\d+\.+/y;
-    const _resSticky=/(1-0|0-1|1\/2-1\/2|\*)/y;
-    const _tokSticky=/[^\s(){};\]]+/y;
-    while(i<len){
-      const ch=pgnText[i];
-      // Skip tag pairs [TagName "value"] when not inside a comment or variation
-      if(ch==='['&&braceDepth===0&&varDepth===0&&!noTagClose){
-        _tagSticky.lastIndex=i;
-        const tagM=_tagSticky.exec(pgnText);
-        if(tagM){
-          // v1.2.3 round-49 (F5): find the closing ']' honoring quoted tag
-          //   values — a ']' inside "..." (e.g. [Event "a]b"]) does NOT close
-          //   the tag. Previously indexOf(']',i) closed early and the residue
-          //   (b"]) fell into the token branch below, where its letters were
-          //   mis-counted as a mainline move (annotation cut-off one ply early).
-          let j=len;
-          if(_tagIdx){
-            const close=_findTagClose(i+1);
-            if(close>=0)j=close;
-          }else{
-            let k=i+1,inQ=false,sawQuote=false;
-            while(k<len){const cj=pgnText[k];if(cj==='"'){inQ=!inQ;sawQuote=true;}else if(cj===']'&&!inQ){break;}k++;}
-            j=k;
-            if(j>=len){
-              // Only a tag scan that saw no quote at all and reached EOF proves no later
-              // '[' can find a closing ']' under a fresh quote state; quoted failures
-              // stay on the indexed path to preserve old per-start semantics.
-              if(sawQuote)_buildTagIdx();else noTagClose=true;
+  function _slicePGNAtMove(pgnText, moveCount){
+      if(moveCount<=0||!pgnText)return pgnText;
+      const len=pgnText.length;
+      let i=0;
+      let mainCount=0;
+      let varDepth=0;
+      let braceDepth=0;
+      let lastMoveEnd=-1;
+      // v1.2.4 round-186 (M-1): once a '[' tag scan proves there is no closing ']'
+      //   in the remainder, later '[' characters take the token path directly. This
+      //   keeps malformed '[A ' input linear instead of re-scanning to EOF each time.
+      // v1.2.4 round-186b (M-1): a tag scan that DOES see a quote and still reaches
+      //   EOF must preserve the old per-start quote parity, so it cannot set
+      //   noTagClose. Build a lazy prefix-parity + ']' position index on the first
+      //   such failure; each later tag then resolves its first unquoted ']' in
+      //   amortized O(1) as starts advance, keeping '[A " ' and '[A "\\ ' linear
+      //   while matching the old scanner byte-for-byte on every quote-state case.
+      let noTagClose=false;
+      let _tagIdx=null,_tagPtr0=0,_tagPtr1=0;
+      const _buildTagIdx=()=>{
+        const q=new Uint8Array(len+1);
+        let par=0,n0=0,n1=0;
+        for(let p=0;p<len;p++){
+          q[p]=par;
+          const c=pgnText.charCodeAt(p);
+          if(c===34)par^=1;
+          else if(c===93){if(par)n1++;else n0++;}
+        }
+        q[len]=par;
+        const c0=new Int32Array(n0),c1=new Int32Array(n1);
+        let k0=0,k1=0;
+        for(let p=0;p<len;p++){
+          if(pgnText.charCodeAt(p)===93){if(q[p])c1[k1++]=p;else c0[k0++]=p;}
+        }
+        _tagIdx={q,c0,c1};
+      };
+      const _findTagClose=(from)=>{
+        const q=_tagIdx.q[from],arr=q?_tagIdx.c1:_tagIdx.c0;
+        let ptr=q?_tagPtr1:_tagPtr0;
+        while(ptr<arr.length&&arr[ptr]<from)ptr++;
+        if(q)_tagPtr1=ptr;else _tagPtr0=ptr;
+        return ptr<arr.length?arr[ptr]:-1;
+      };
+      // v1.2.3 round-48 (PERF-1): sticky ('y') regexes anchored via lastIndex
+      //   replace pgnText.slice(i).match(/^.../) — identical matches without an
+      //   O(n) slice per token. _nagSticky is shared by both NAG sites (lastIndex
+      //   is set before every exec, so reuse is safe).
+      const _tagSticky=/\[([A-Za-z]\w*)\s+/y;
+      const _nagSticky=/\$\d+/y;
+      const _numSticky=/\d+\.+/y;
+      const _resSticky=/(1-0|0-1|1\/2-1\/2|\*)/y;
+      const _tokSticky=/[^\s(){};\]]+/y;
+      while(i<len){
+        const ch=pgnText[i];
+        // Skip tag pairs [TagName "value"] when not inside a comment or variation
+        if(ch==='['&&braceDepth===0&&varDepth===0&&!noTagClose){
+          _tagSticky.lastIndex=i;
+          const tagM=_tagSticky.exec(pgnText);
+          if(tagM){
+            // v1.2.3 round-49 (F5): find the closing ']' honoring quoted tag
+            //   values — a ']' inside "..." (e.g. [Event "a]b"]) does NOT close
+            //   the tag. Previously indexOf(']',i) closed early and the residue
+            //   (b"]) fell into the token branch below, where its letters were
+            //   mis-counted as a mainline move (annotation cut-off one ply early).
+            let j=len;
+            if(_tagIdx){
+              const close=_findTagClose(i+1);
+              if(close>=0)j=close;
+            }else{
+              let k=i+1,inQ=false,sawQuote=false;
+              while(k<len){const cj=pgnText[k];if(cj==='"'){inQ=!inQ;sawQuote=true;}else if(cj===']'&&!inQ){break;}k++;}
+              j=k;
+              if(j>=len){
+                // Only a tag scan that saw no quote at all and reached EOF proves no later
+                // '[' can find a closing ']' under a fresh quote state; quoted failures
+                // stay on the indexed path to preserve old per-start semantics.
+                if(sawQuote)_buildTagIdx();else noTagClose=true;
+              }
             }
+            if(j<len){i=j+1;continue;}
+          }else{
+            // v1.2.3 round-49 (F5): malformed '[' that is not a "[Tag<space>"
+            //   pair (bare [%csl ...]/[%eval ...] outside a comment, "[Tag]"
+            //   with no space) — skip to the closing ']' instead of letting the
+            //   construct fall into the token branch (same off-by-one miscount).
+            const close=pgnText.indexOf(']',i);
+            if(close>=0){i=close+1;continue;}
+            noTagClose=true;
           }
-          if(j<len){i=j+1;continue;}
-        }else{
-          // v1.2.3 round-49 (F5): malformed '[' that is not a "[Tag<space>"
-          //   pair (bare [%csl ...]/[%eval ...] outside a comment, "[Tag]"
-          //   with no space) — skip to the closing ']' instead of letting the
-          //   construct fall into the token branch (same off-by-one miscount).
-          const close=pgnText.indexOf(']',i);
-          if(close>=0){i=close+1;continue;}
-          noTagClose=true;
         }
-      }
-      // round-100 (T-33): PGN escape line (PGN standard 8.2.5) — a '%' in the
-      //   FIRST COLUMN starts a line that carries NO moves. The parse layer
-      //   (parsePGN) ignores escape lines, so this slice boundary must do the
-      //   same; otherwise the annotation count is cut at the wrong move.
-      // v1.2.4 round-171 (#1): skip the whole % line BEFORE the brace-depth
-      //   bookkeeping — the parse layer deletes such lines first, so a '{'/'}'
-      //   inside an escape line must never move the annotation brace depth.
-      if(ch==='%'&&(i===0||pgnText.charAt(i-1)==='\n')){
-        const nl=pgnText.indexOf('\n',i);
-        if(nl>=0){i=nl+1;continue;}else{break;}
-      }
-      // Track brace comment depth
-      if(ch==='{'){braceDepth++;i++;continue;}
-      if(ch==='}'){braceDepth=Math.max(0,braceDepth-1);i++;continue;}
-      if(braceDepth>0){i++;continue;}
-      // Track variation depth
-      if(ch==='('){varDepth++;i++;continue;}
-      if(ch===')'){varDepth=Math.max(0,varDepth-1);i++;continue;}
-      if(varDepth>0){i++;continue;}
-      // Semicolon comments (rest of line)
-      if(ch===';'){
-        const nl=pgnText.indexOf('\n',i);
-        if(nl>=0){i=nl+1;continue;}else{break;}
-      }
-      // NAGs
-      if(ch==='$'){
-        _nagSticky.lastIndex=i;
-        const nagM=_nagSticky.exec(pgnText);
-        if(nagM){i+=nagM[0].length;continue;}
-      }
-      // Move numbers (e.g., 1., 2..., 12.)
-      _numSticky.lastIndex=i;
-      const numM=_numSticky.exec(pgnText);
-      if(numM){i+=numM[0].length;continue;}
-      // Whitespace
-      if(/\s/.test(ch)){i++;continue;}
-      // Result tokens
-      _resSticky.lastIndex=i;
-      const resM=_resSticky.exec(pgnText);
-      if(resM){i+=resM[0].length;continue;}
-      // SAN move token: read non-whitespace, non-delimiter chars
-      _tokSticky.lastIndex=i;
-      const tokM=_tokSticky.exec(pgnText);
-      if(!tokM){i++;continue;}
-      const tok=tokM[0];
-      const tokEnd=i+tok.length;
-      // Validate as SAN: must contain at least one letter (e4, Nf3, O-O, etc.)
-      const cleanTok=tok.replace(/[!?+#]+$/g,'');
-      if(!/[A-Za-z]/.test(cleanTok)){i=tokEnd;continue;}
-      // Count this as a mainline move
-      mainCount++;
-      // Find the end of this move's "block" — include any immediately following
-      // {...} comment and/or $N NAG (skipping whitespace between them).
-      let blockEnd=tokEnd;
-      let j=blockEnd;
-      while(j<len){
-        while(j<len&&/\s/.test(pgnText[j]))j++;
-        if(j>=len)break;
-        if(pgnText[j]==='{'){
-          const close=pgnText.indexOf('}',j);
-          if(close>=0){blockEnd=close+1;j=blockEnd;continue;}else{blockEnd=len;break;}
+        // round-100 (T-33): PGN escape line (PGN standard 8.2.5) — a '%' in the
+        //   FIRST COLUMN starts a line that carries NO moves. The parse layer
+        //   (parsePGN) ignores escape lines, so this slice boundary must do the
+        //   same; otherwise the annotation count is cut at the wrong move.
+        // v1.2.4 round-171 (#1): skip the whole % line BEFORE the brace-depth
+        //   bookkeeping — the parse layer deletes such lines first, so a '{'/'}'
+        //   inside an escape line must never move the annotation brace depth.
+        if(ch==='%'&&(i===0||pgnText.charAt(i-1)==='\n')){
+          const nl=pgnText.indexOf('\n',i);
+          if(nl>=0){i=nl+1;continue;}else{break;}
         }
-        _nagSticky.lastIndex=j;
-        const nagM2=_nagSticky.exec(pgnText);
-        if(nagM2){blockEnd=j+nagM2[0].length;j=blockEnd;continue;}
-        break;
+        // Track brace comment depth
+        if(ch==='{'){braceDepth++;i++;continue;}
+        if(ch==='}'){braceDepth=Math.max(0,braceDepth-1);i++;continue;}
+        if(braceDepth>0){i++;continue;}
+        // Track variation depth
+        if(ch==='('){varDepth++;i++;continue;}
+        if(ch===')'){varDepth=Math.max(0,varDepth-1);i++;continue;}
+        if(varDepth>0){i++;continue;}
+        // Semicolon comments (rest of line)
+        if(ch===';'){
+          const nl=pgnText.indexOf('\n',i);
+          if(nl>=0){i=nl+1;continue;}else{break;}
+        }
+        // NAGs
+        if(ch==='$'){
+          _nagSticky.lastIndex=i;
+          const nagM=_nagSticky.exec(pgnText);
+          if(nagM){i+=nagM[0].length;continue;}
+        }
+        // Move numbers (e.g., 1., 2..., 12.)
+        _numSticky.lastIndex=i;
+        const numM=_numSticky.exec(pgnText);
+        if(numM){i+=numM[0].length;continue;}
+        // Whitespace
+        if(/\s/.test(ch)){i++;continue;}
+        // Result tokens
+        _resSticky.lastIndex=i;
+        const resM=_resSticky.exec(pgnText);
+        if(resM){i+=resM[0].length;continue;}
+        // SAN move token: read non-whitespace, non-delimiter chars
+        _tokSticky.lastIndex=i;
+        const tokM=_tokSticky.exec(pgnText);
+        if(!tokM){i++;continue;}
+        const tok=tokM[0];
+        const tokEnd=i+tok.length;
+        // Validate as SAN: must contain at least one letter (e4, Nf3, O-O, etc.)
+        const cleanTok=tok.replace(/[!?+#]+$/g,'');
+        if(!/[A-Za-z]/.test(cleanTok)){i=tokEnd;continue;}
+        // Count this as a mainline move
+        mainCount++;
+        // Find the end of this move's "block" — include any immediately following
+        // {...} comment and/or $N NAG (skipping whitespace between them).
+        let blockEnd=tokEnd;
+        let j=blockEnd;
+        while(j<len){
+          while(j<len&&/\s/.test(pgnText[j]))j++;
+          if(j>=len)break;
+          if(pgnText[j]==='{'){
+            const close=pgnText.indexOf('}',j);
+            if(close>=0){blockEnd=close+1;j=blockEnd;continue;}else{blockEnd=len;break;}
+          }
+          _nagSticky.lastIndex=j;
+          const nagM2=_nagSticky.exec(pgnText);
+          if(nagM2){blockEnd=j+nagM2[0].length;j=blockEnd;continue;}
+          break;
+        }
+        lastMoveEnd=blockEnd;
+        if(mainCount>=moveCount){
+          return pgnText.slice(0,lastMoveEnd);
+        }
+        i=blockEnd;
       }
-      lastMoveEnd=blockEnd;
-      if(mainCount>=moveCount){
-        return pgnText.slice(0,lastMoveEnd);
-      }
-      i=blockEnd;
+      return pgnText;
     }
-    return pgnText;
-  }
+  // v1.0.4 EXPANSION
 
 function renderStats(parsed,evalData,selection){
   if(!parsed)return '';
