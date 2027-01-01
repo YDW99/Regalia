@@ -3935,49 +3935,57 @@ function _rsMaterialBalance(moves){
 }
 
 function _rsPieceActivityCalc(parsed,moves){
-  const pieceMoves={white:{pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0},
-                        black:{pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0}};
-  let captures={white:0,black:0};
-  let checks=0,checkmates=0,castles={white:0,black:0},promotions=0;
+  const c={pieceMoves:{white:{pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0},
+                        black:{pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0}},
+    captures:{white:0,black:0},checks:0,checkmates:0,castles:{white:0,black:0},promotions:0};
   for(let i=0;i<moves.length;i++){
-        const m=moves[i];
-        if(m.piece&&pieceMoves[m.piece.color]){
-          pieceMoves[m.piece.color][m.piece.type]++;
-        }
-        if(m.captured){
-          if(moverIsWhite(i,parsed))captures.white++;else captures.black++;
-        }
-        // R-24: SAN '#' is also a check. Count it in the overall check total
-        // while retaining a separate checkmate total for the visible breakdown.
-        if(m.notation&&(m.notation.includes('+')||m.notation.includes('#')))checks++;
-        if(m.notation&&m.notation.includes('#'))checkmates++;
-        if(m.notation&&(m.notation.includes('O-O')||m.notation.includes('0-0'))){
-          if(moverIsWhite(i,parsed))castles.white++;else castles.black++;
-        }
-        if(m.notation&&m.notation.includes('='))promotions++;
-      }
-  return {pieceMoves:pieceMoves,captures:captures,checks:checks,checkmates:checkmates,castles:castles,promotions:promotions};
+    _rsPieceActivityCountOne(c,moves[i],i,parsed);
+  }
+  return c;
+}
+function _rsPieceActivityCountOne(c,m,i,parsed){
+  if(m.piece&&c.pieceMoves[m.piece.color])c.pieceMoves[m.piece.color][m.piece.type]++;
+  _rsPieceMoveCaptureCastle(c,m,i,parsed);
+  if(m.notation){
+    if(m.notation.includes('+')||m.notation.includes('#'))c.checks++;
+    if(m.notation.includes('#'))c.checkmates++;
+    if(m.notation.includes('='))c.promotions++;
+  }
+}
+function _rsPieceMoveCaptureCastle(c,m,i,parsed){
+  const w=moverIsWhite(i,parsed);
+  if(m.captured){if(w)c.captures.white++;else c.captures.black++;}
+  if(m.notation&&(m.notation.includes('O-O')||m.notation.includes('0-0'))){if(w)c.castles.white++;else c.castles.black++;}
 }
 
+function _tOrKey(k,fallback){
+  const v=T(k);
+  return v||fallback;
+}
 function _rsPieceActivityHtml(pieceMoves,captures,checks,checkmates,castles,promotions){
   let h='';
-  h+='<div class="section"><h2>'+(T('piece_activity')||'Piece Activity')+'</h2>';
+  h+='<div class="section"><h2>'+_tOrKey('piece_activity','Piece Activity')+'</h2>';
   h+='<div class="stats-grid">';
-  h+='<div class="stat-item"><div class="label">'+(T('captures')||'Captures')+'</div><div class="value">'+(captures.white+captures.black)+'</div></div>';
-  h+='<div class="stat-item"><div class="label">'+(T('checks')||'Checks')+'</div><div class="value">'+checks+'</div></div>';
-  h+='<div class="stat-item"><div class="label">'+(T('checkmates')||'Checkmates')+'</div><div class="value">'+checkmates+'</div></div>';
-  h+='<div class="stat-item"><div class="label">'+(T('castles')||'Castles')+'</div><div class="value">'+(castles.white+castles.black)+'</div></div>';
-  h+='<div class="stat-item"><div class="label">'+(T('promotions')||'Promotions')+'</div><div class="value">'+promotions+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+_tOrKey('captures','Captures')+'</div><div class="value">'+(captures.white+captures.black)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+_tOrKey('checks','Checks')+'</div><div class="value">'+checks+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+_tOrKey('checkmates','Checkmates')+'</div><div class="value">'+checkmates+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+_tOrKey('castles','Castles')+'</div><div class="value">'+(castles.white+castles.black)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+_tOrKey('promotions','Promotions')+'</div><div class="value">'+promotions+'</div></div>';
   h+='</div>';
-  h+='<table style="margin-top:10px"><tr><th>'+(T('piece_type')||'Piece')+'</th><th>'+(T('white')||'White')+'</th><th>'+(T('black')||'Black')+'</th><th>'+(T('total')||'Total')+'</th></tr>';
-  const pieceNames={pawn:(T('pawn')||'Pawn'),knight:(T('knight')||'Knight'),bishop:(T('bishop')||'Bishop'),rook:(T('rook')||'Rook'),queen:(T('queen')||'Queen'),king:(T('king')||'King')};
-  for(const pt of ['pawn','knight','bishop','rook','queen','king']){
-        const w=pieceMoves.white[pt],b=pieceMoves.black[pt];
-        h+='<tr><td>'+pieceNames[pt]+'</td><td>'+w+'</td><td>'+b+'</td><td>'+(w+b)+'</td></tr>';
-      }
+  h+='<table style="margin-top:10px"><tr><th>'+_tOrKey('piece_type','Piece')+'</th><th>'+_tOrKey('white','White')+'</th><th>'+_tOrKey('black','Black')+'</th><th>'+_tOrKey('total','Total')+'</th></tr>';
+  h+=_rsPieceTableRows(pieceMoves);
   h+='</table>';
   h+='</div>';
   return h;
+}
+function _rsPieceTableRows(pieceMoves){
+  const pieceNames={pawn:_tOrKey('pawn','Pawn'),knight:_tOrKey('knight','Knight'),bishop:_tOrKey('bishop','Bishop'),rook:_tOrKey('rook','Rook'),queen:_tOrKey('queen','Queen'),king:_tOrKey('king','King')};
+  let rows='';
+  for(const pt of ['pawn','knight','bishop','rook','queen','king']){
+    const w=pieceMoves.white[pt],b=pieceMoves.black[pt];
+    rows+='<tr><td>'+pieceNames[pt]+'</td><td>'+w+'</td><td>'+b+'</td><td>'+(w+b)+'</td></tr>';
+  }
+  return rows;
 }
 
 function _rsPieceActivity(parsed,moves){
@@ -3987,40 +3995,36 @@ function _rsPieceActivity(parsed,moves){
 }
 
 function _rsPhaseBoardScan(board){
-  let nonPawnNonKing=0;
-  let queensOnBoard=0;
-  let wKingPos=null, bKingPos=null;
-  const _startSquares=[
-          {r:7,c:1,type:'knight',color:'white'}, // b1
-          {r:7,c:6,type:'knight',color:'white'}, // g1
-          {r:7,c:2,type:'bishop',color:'white'}, // c1
-          {r:7,c:5,type:'bishop',color:'white'}, // f1
-          {r:0,c:1,type:'knight',color:'black'}, // b8
-          {r:0,c:6,type:'knight',color:'black'}, // g8
-          {r:0,c:2,type:'bishop',color:'black'}, // c8
-          {r:0,c:5,type:'bishop',color:'black'}, // f8
+  const s={nonPawnNonKing:0,queensOnBoard:0,wKingPos:null,bKingPos:null,undevelopedMinors:0};
+  const startSquares=[
+          {r:7,c:1,type:'knight',color:'white'},
+          {r:7,c:6,type:'knight',color:'white'},
+          {r:7,c:2,type:'bishop',color:'white'},
+          {r:7,c:5,type:'bishop',color:'white'},
+          {r:0,c:1,type:'knight',color:'black'},
+          {r:0,c:6,type:'knight',color:'black'},
+          {r:0,c:2,type:'bishop',color:'black'},
+          {r:0,c:5,type:'bishop',color:'black'}
         ];
-  let undevelopedMinors=0;
-  for(const ss of _startSquares){
-          const p=board[ss.r][ss.c];
-          if(p&&p.type===ss.type&&p.color===ss.color){
-            undevelopedMinors++;
-          }
-        }
-  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-          const p=board[r][c];
-          if(!p)continue;
-          if(p.type==='king'){
-            if(p.color==='white')wKingPos={r,c};
-            else bKingPos={r,c};
-          }else if(p.type==='queen'){
-            queensOnBoard++;
-            nonPawnNonKing++;
-          }else if(p.type==='rook'||p.type==='bishop'||p.type==='knight'){
-            nonPawnNonKing++;
-          }
-        }
-  return {nonPawnNonKing:nonPawnNonKing,queensOnBoard:queensOnBoard,wKingPos:wKingPos,bKingPos:bKingPos,undevelopedMinors:undevelopedMinors};
+  s.undevelopedMinors=startSquares.filter(ss=>_rsIsUndevPiece(board[ss.r][ss.c],ss)).length;
+  _rsWalkBoardPieces(board,s);
+  return s;
+}
+function _rsIsUndevPiece(p,ss){
+  return !!(p&&p.type===ss.type&&p.color===ss.color);
+}
+function _rsWalkBoardPieces(board,s){
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++)_rsBoardCellInfo(board[r][c],r,c,s);
+}
+function _rsBoardCellInfo(p,r,c,s){
+  if(!p)return;
+  if(p.type==='king'){
+    if(p.color==='white')s.wKingPos={r,c};
+    else s.bKingPos={r,c};
+    return;
+  }
+  if(p.type==='queen')s.queensOnBoard++;
+  if(p.type==='queen'||p.type==='rook'||p.type==='bishop'||p.type==='knight')s.nonPawnNonKing++;
 }
 
 function _detectPhase(state){
@@ -4039,22 +4043,22 @@ function _detectPhase(state){
 }
 
 function _rsPhaseCountsCalc(moves){
-  let openingPly=0,midgamePly=0,endgamePly=0;
-  let openingEndPly=-1, midgameEndPly=-1;
-  let lastPhase='opening';
+  const s={openingPly:0,midgamePly:0,endgamePly:0,openingEndPly:-1,midgameEndPly:-1,lastPhase:'opening'};
   for(let i=0;i<moves.length;i++){
-        const ph=_detectPhase(moves[i].state);
-        if(ph==='opening')openingPly++;
-        else if(ph==='midgame')midgamePly++;
-        else endgamePly++;
-        // Track phase transitions
-        if(ph!==lastPhase){
-          if(lastPhase==='opening'&&ph==='midgame')openingEndPly=i;
-          if(lastPhase==='midgame'&&ph==='endgame')midgameEndPly=i;
-          lastPhase=ph;
-        }
-      }
-  return {openingPly:openingPly,midgamePly:midgamePly,endgamePly:endgamePly,openingEndPly:openingEndPly,midgameEndPly:midgameEndPly};
+    _rsPhaseCountStep(s,moves[i],i);
+  }
+  return {openingPly:s.openingPly,midgamePly:s.midgamePly,endgamePly:s.endgamePly,openingEndPly:s.openingEndPly,midgameEndPly:s.midgameEndPly};
+}
+function _rsPhaseCountStep(s,move,i){
+  const ph=_detectPhase(move.state);
+  if(ph==='opening')s.openingPly++;
+  else if(ph==='midgame')s.midgamePly++;
+  else s.endgamePly++;
+  if(ph!==s.lastPhase){
+    if(s.lastPhase==='opening'&&ph==='midgame')s.openingEndPly=i;
+    if(s.lastPhase==='midgame'&&ph==='endgame')s.midgameEndPly=i;
+    s.lastPhase=ph;
+  }
 }
 
 function _rsPhaseGrid1Html(openingPly,midgamePly,endgamePly){
@@ -4074,33 +4078,34 @@ function _rsPhaseGrid1Html(openingPly,midgamePly,endgamePly){
 }
 
 function _rsPhaseRestHtml(moves,openingEndPly,midgameEndPly){
-  let h='';
-  if(openingEndPly>=0||midgameEndPly>=0){
-        h+='<div class="stats-grid" style="margin-top:8px">';
-        if(openingEndPly>=0){
-          const moveNum=Math.floor(openingEndPly/2)+1;
-          h+='<div class="stat-item"><div class="label">'+(T('opening_to_midgame')||'Opening→Midgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
-        }
-        if(midgameEndPly>=0){
-          const moveNum=Math.floor(midgameEndPly/2)+1;
-          h+='<div class="stat-item"><div class="label">'+(T('midgame_to_endgame')||'Midgame→Endgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
-        }
-        h+='</div>';
-      }
-  if(moves.length>0){
-        const finalBoard=moves[moves.length-1].state.board;
-        let wPieces=0,bPieces=0;
-        for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-          const p=finalBoard[r][c];
-          if(p){if(p.color==='white')wPieces++;else bPieces++;}
-        }
-        h+='<div class="stats-grid" style="margin-top:10px">';
-        h+='<div class="stat-item"><div class="label">'+(T('final_material')||'Final Material')+'</div><div class="value">W:'+wPieces+' B:'+bPieces+'</div></div>';
-        const finalMat=calcMaterial(finalBoard);
-        h+='<div class="stat-item"><div class="label">'+(T('material_diff')||'Material Diff')+'</div><div class="value">'+(finalMat>0?'+':'')+finalMat+'</div></div>';
-        h+='</div>';
-      }
-  return h;
+  return _rsPhaseTransHtml(openingEndPly,midgameEndPly)+_rsPhaseFinalMatHtml(moves);
+}
+function _rsPhaseTransHtml(openingEndPly,midgameEndPly){
+  if(openingEndPly<0&&midgameEndPly<0)return '';
+  let h='<div class="stats-grid" style="margin-top:8px">';
+  if(openingEndPly>=0){
+    const moveNum=Math.floor(openingEndPly/2)+1;
+    h+='<div class="stat-item"><div class="label">'+_tOrKey('opening_to_midgame','Opening→Midgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
+  }
+  if(midgameEndPly>=0){
+    const moveNum=Math.floor(midgameEndPly/2)+1;
+    h+='<div class="stat-item"><div class="label">'+_tOrKey('midgame_to_endgame','Midgame→Endgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
+  }
+  return h+'</div>';
+}
+function _rsPhaseFinalMatHtml(moves){
+  if(moves.length<=0)return '';
+  const finalBoard=moves[moves.length-1].state.board;
+  let wPieces=0,bPieces=0;
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p=finalBoard[r][c];
+    if(p){if(p.color==='white')wPieces++;else bPieces++;}
+  }
+  const finalMat=calcMaterial(finalBoard);
+  return '<div class="stats-grid" style="margin-top:10px">'
+    +'<div class="stat-item"><div class="label">'+_tOrKey('final_material','Final Material')+'</div><div class="value">W:'+wPieces+' B:'+bPieces+'</div></div>'
+    +'<div class="stat-item"><div class="label">'+_tOrKey('material_diff','Material Diff')+'</div><div class="value">'+(finalMat>0?'+':'')+finalMat+'</div></div>'
+    +'</div>';
 }
 
 function _rsPhaseHtml(moves){
@@ -4133,34 +4138,34 @@ function _rsKeyMomentsCalc(parsed,moves,evalData){
 }
 
 function _rsKeyMomentsHtml(swings,parsed,moves){
-  let h='';
-  if(swings.length>0){
-        h+='<table><tr><th>#</th><th>'+(T('move')||'Move')+'</th><th>'+(T('eval_change')||'Eval Change')+'</th><th>'+(T('classification')||'Classification')+'</th><th>'+_escFEN(T('player_eval'))+'</th></tr>';
-        for(let i=0;i<Math.min(10,swings.length);i++){
-          const s=swings[i];
-          // s.move is the REAL moves[] index; pair.tokenIdx is its original
-          // moveRecords/evalData index. They differ after a Black-start placeholder.
-          const moveIdx=s.move;
-          const isWhite=moverIsWhite(moveIdx,parsed);
-          const cls=classifyMove(s.curr-s.prev,isWhite);
-          const cpDelta=_statsEvalOrdinaryDelta(s.pair);
-          let changeText;
-          if(cpDelta===null){
-            // A mate transition is shown as mate labels, never as ±90000 cp.
-            changeText=_statsEvalLabel(s.pair.before)+' → '+_statsEvalLabel(s.pair.after);
-          }else{
-            changeText=(cpDelta>0?'+':cpDelta<0?'−':'')+(Math.abs(cpDelta)/100).toFixed(2);
-          }
-          const _kmPc=(typeof _statsPlayerViewColor==='function')?_statsPlayerViewColor():((_payload&&_payload.playerColor)==='black'?'black':'white');
-          const _kmRep=_statsPlayerEntryRep(s.pair.after,_kmPc);
-          const _kmTxt=_kmRep?(_kmRep.emoji+' '+T(_kmRep.descKey)):'—';
-          h+='<tr><td>'+(i+1)+'</td><td>'+moveNumDisplay(moveIdx,parsed)+'</td><td>'+changeText+'</td><td><span class="classification '+cls.cls+'">'+cls.label+'</span></td><td data-player-report="1" title="'+_escFEN(T('player_eval'))+'">'+_escFEN(_kmTxt)+'</td></tr>';
-        }
-        h+='</table>';
-      }else{
-        h+='<div class="loading">'+T('no_data')+'</div>';
-      }
-  return h;
+  if(swings.length<=0)return '<div class="loading">'+T('no_data')+'</div>';
+  let h='<table><tr><th>#</th><th>'+_tOrKey('move','Move')+'</th><th>'+_tOrKey('eval_change','Eval Change')+'</th><th>'+_tOrKey('classification','Classification')+'</th><th>'+_escFEN(T('player_eval'))+'</th></tr>';
+  const limit=Math.min(10,swings.length);
+  for(let i=0;i<limit;i++){
+    h+=_rsKeyMomentRowHtml(swings[i],i,parsed);
+  }
+  return h+'</table>';
+}
+function _rsKeyMomentRowHtml(s,i,parsed){
+  const moveIdx=s.move;
+  const cls=classifyMove(s.curr-s.prev,moverIsWhite(moveIdx,parsed));
+  const cpDelta=_statsEvalOrdinaryDelta(s.pair);
+  const changeText=_rsKeyChangeText(cpDelta,s.pair);
+  const _kmPc=_rsPlayerColorForReport();
+  const _kmRep=_statsPlayerEntryRep(s.pair.after,_kmPc);
+  const _kmTxt=_kmRep?(_kmRep.emoji+' '+T(_kmRep.descKey)):'—';
+  return '<tr><td>'+(i+1)+'</td><td>'+moveNumDisplay(moveIdx,parsed)+'</td><td>'+changeText+'</td><td><span class="classification '+cls.cls+'">'+cls.label+'</span></td><td data-player-report="1" title="'+_escFEN(T('player_eval'))+'">'+_escFEN(_kmTxt)+'</td></tr>';
+}
+function _rsKeyChangeText(cpDelta,pair){
+  if(cpDelta===null){
+    return _statsEvalLabel(pair.before)+' → '+_statsEvalLabel(pair.after);
+  }
+  const sign=cpDelta>0?'+':(cpDelta<0?'−':'');
+  return sign+(Math.abs(cpDelta)/100).toFixed(2);
+}
+function _rsPlayerColorForReport(){
+  if(typeof _statsPlayerViewColor==='function')return _statsPlayerViewColor();
+  return (_payload&&_payload.playerColor)==='black'?'black':'white';
 }
 
 function _rsKeyMoments(parsed,moves,evalData){
@@ -4225,37 +4230,36 @@ function _rsOpeningRepertoire(parsed,moves){
 
 function _rsPawnStructureCalc(moves){
   const finalBoard=moves[moves.length-1].state.board;
-  let wDoubled=0,bDoubled=0,wIsolated=0,bIsolated=0,wPassed=0,bPassed=0;
   const wPawns=[],bPawns=[];
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-        const p=finalBoard[r][c];
-        if(p&&p.type==='pawn'){
-          if(p.color==='white')wPawns.push({r,c});else bPawns.push({r,c});
-        }
-      }
-  for(let c=0;c<8;c++){
-        const wInFile=wPawns.filter(p=>p.c===c);
-        const bInFile=bPawns.filter(p=>p.c===c);
-        if(wInFile.length>1)wDoubled+=wInFile.length-1;
-        if(bInFile.length>1)bDoubled+=bInFile.length-1;
-      }
-  for(const p of wPawns){
-        const hasAdjacent=wPawns.some(p2=>p2.c!==p.c&&Math.abs(p2.c-p.c)===1);
-        if(!hasAdjacent)wIsolated++;
-      }
-  for(const p of bPawns){
-        const hasAdjacent=bPawns.some(p2=>p2.c!==p.c&&Math.abs(p2.c-p.c)===1);
-        if(!hasAdjacent)bIsolated++;
-      }
-  for(const p of wPawns){
-        const isPassed=!bPawns.some(bp=>bp.c>=p.c-1&&bp.c<=p.c+1&&bp.r<p.r);
-        if(isPassed)wPassed++;
-      }
-  for(const p of bPawns){
-        const isPassed=!wPawns.some(wp=>wp.c>=p.c-1&&wp.c<=p.c+1&&wp.r>p.r);
-        if(isPassed)bPassed++;
-      }
+    const p=finalBoard[r][c];
+    if(p&&p.type==='pawn'){
+      if(p.color==='white')wPawns.push({r,c});else bPawns.push({r,c});
+    }
+  }
+  const wDoubled=_rsPawnDoubledCount(wPawns),bDoubled=_rsPawnDoubledCount(bPawns);
+  const wIsolated=wPawns.filter(p=>!_rsHasAdjPawn(wPawns,p)).length;
+  const bIsolated=bPawns.filter(p=>!_rsHasAdjPawn(bPawns,p)).length;
+  const wPassed=wPawns.filter(p=>!_rsHasBlockingEnemyPawn(bPawns,p,true)).length;
+  const bPassed=bPawns.filter(p=>!_rsHasBlockingEnemyPawn(wPawns,p,false)).length;
   return {wDoubled:wDoubled,bDoubled:bDoubled,wIsolated:wIsolated,bIsolated:bIsolated,wPassed:wPassed,bPassed:bPassed};
+}
+function _rsPawnDoubledCount(pawns){
+  let extra=0;
+  for(let c=0;c<8;c++){
+    const n=pawns.filter(p=>p.c===c).length;
+    if(n>1)extra+=n-1;
+  }
+  return extra;
+}
+function _rsHasAdjPawn(pawns,p){
+  return pawns.some(p2=>p2.c!==p.c&&Math.abs(p2.c-p.c)===1);
+}
+function _rsHasBlockingEnemyPawn(enemyPawns,p,whitePawn){
+  if(whitePawn){
+    return enemyPawns.some(bp=>bp.c>=p.c-1&&bp.c<=p.c+1&&bp.r<p.r);
+  }
+  return enemyPawns.some(wp=>wp.c>=p.c-1&&wp.c<=p.c+1&&wp.r>p.r);
 }
 
 function _rsPawnStructureHtml(wDoubled,bDoubled,wIsolated,bIsolated,wPassed,bPassed){
@@ -4281,16 +4285,15 @@ function _rsPawnStructure(parsed,moves){
 function _rsCenterControlCalc(parsed,moves){
   let wCenter=0,bCenter=0;
   for(let i=0;i<moves.length;i++){
-        const m=moves[i];
-        if(m.to){
-          // m.to is {row, col} — center squares: d4(4,3), e4(4,4), d5(3,3), e5(3,4)
-          const r=m.to.row,c=m.to.col;
-          if((r===4&&c===3)||(r===4&&c===4)||(r===3&&c===3)||(r===3&&c===4)){
-            if(moverIsWhite(i,parsed))wCenter++;else bCenter++;
-          }
-        }
-      }
+    const m=moves[i];
+    if(m.to&&_rsIsCenterSquare(m.to.row,m.to.col)){
+      if(moverIsWhite(i,parsed))wCenter++;else bCenter++;
+    }
+  }
   return {wCenter:wCenter,bCenter:bCenter};
+}
+function _rsIsCenterSquare(r,c){
+  return (r===4&&c===3)||(r===4&&c===4)||(r===3&&c===3)||(r===3&&c===4);
 }
 
 function _rsCenterControlHtml(wCenter,bCenter){
@@ -4432,37 +4435,31 @@ function _rsTimeAlignTimes(moves,tm){
 }
 
 function _rsTimeAggLoop(times,moves,parsed){
-  const _timeIsWhite=moverIsWhite;
-  let total=0,whiteTotal=0,blackTotal=0;
-  let whiteCount=0,blackCount=0;
-  let maxT=-1,maxIdx=-1,minT=Number.MAX_SAFE_INTEGER,minIdx=-1;
-  let openT=0,midT=0,endT=0,openN=0,midN=0,endN=0;
-  let longMoves=0,fastMoves=0;
-  const allVals=[];
+  const s={total:0,whiteTotal:0,blackTotal:0,whiteCount:0,blackCount:0,maxT:-1,maxIdx:-1,minT:Number.MAX_SAFE_INTEGER,minIdx:-1,openT:0,midT:0,endT:0,openN:0,midN:0,endN:0,longMoves:0,fastMoves:0,allVals:[]};
   for(let i=0;i<times.length;i++){
-          const t=times[i];
-          if(t==null)continue;
-          total+=t;allVals.push(t);
-          if(_timeIsWhite(i,parsed)){whiteTotal+=t;whiteCount++;}
-          else{blackTotal+=t;blackCount++;}
-          if(t>maxT){maxT=t;maxIdx=i;}
-          if(t<minT){minT=t;minIdx=i;}
-          // v1.0.5 Rev49: use position-based phase detection
-          if(moves&&moves[i]&&moves[i].state&&typeof _detectPhase==='function'){
-            const ph=_detectPhase(moves[i].state);
-            if(ph==='opening'){openT+=t;openN++;}
-            else if(ph==='midgame'){midT+=t;midN++;}
-            else{endT+=t;endN++;}
-          }else{
-            // Fallback (no moves/state available): use old fixed-ply heuristic
-            if(i<20){openT+=t;openN++;}
-            else if(i<60){midT+=t;midN++;}
-            else{endT+=t;endN++;}
-          }
-          if(t>10)longMoves++;
-          if(t<1)fastMoves++;
-        }
-  return {total:total,whiteTotal:whiteTotal,blackTotal:blackTotal,whiteCount:whiteCount,blackCount:blackCount,maxT:maxT,maxIdx:maxIdx,minT:minT,minIdx:minIdx,openT:openT,midT:midT,endT:endT,openN:openN,midN:midN,endN:endN,longMoves:longMoves,fastMoves:fastMoves,allVals:allVals};
+    const t=times[i];
+    if(t==null)continue;
+    s.total+=t;s.allVals.push(t);
+    if(moverIsWhite(i,parsed)){s.whiteTotal+=t;s.whiteCount++;}else{s.blackTotal+=t;s.blackCount++;}
+    if(t>s.maxT){s.maxT=t;s.maxIdx=i;}
+    if(t<s.minT){s.minT=t;s.minIdx=i;}
+    _rsTimeAddPhase(s,t,moves,i);
+    if(t>10)s.longMoves++;
+    if(t<1)s.fastMoves++;
+  }
+  return s;
+}
+function _rsTimeAddPhase(s,t,moves,i){
+  if(moves&&moves[i]&&moves[i].state&&typeof _detectPhase==='function'){
+    const ph=_detectPhase(moves[i].state);
+    if(ph==='opening'){s.openT+=t;s.openN++;return;}
+    if(ph==='midgame'){s.midT+=t;s.midN++;return;}
+    s.endT+=t;s.endN++;
+    return;
+  }
+  if(i<20){s.openT+=t;s.openN++;}
+  else if(i<60){s.midT+=t;s.midN++;}
+  else{s.endT+=t;s.endN++;}
 }
 
 function _rsTimeControlHeaderHtml(tm){
@@ -4511,9 +4508,11 @@ function _rsTimeSummaryPartA(total,whiteTotal,blackTotal,whiteCount,blackCount,m
 }
 
 function _rsTimeSummaryPartB(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals,stdDev,parsed,moves,tm,times){
+  return _rsTimePartB1(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,longMoves,fastMoves,allVals,stdDev,parsed,moves)+_rsTimePartB2(total,openT,openN,midT,midN,endT,endN);
+}
+function _rsTimePartB1(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,longMoves,fastMoves,allVals,stdDev,parsed,moves){
   const _timeIsWhite=moverIsWhite;
   const _timeMoveNum=(i)=>_statsMoveNumber(parsed,i);
-
   let h='';
   h+='<div class="time-coverage-hint" data-time-coverage="'+allVals.length+'/'+moves.length+'" style="font-size:.75rem;color:var(--muted);margin-top:6px">'+_escFEN(_lang==='zh'?('已识别 '+allVals.length+'/'+moves.length+' 步用时'):('Time recorded for '+allVals.length+'/'+moves.length+' moves'))+'</div>';
   h+='<div class="stats-grid" style="margin-top:10px">';
@@ -4531,6 +4530,10 @@ function _rsTimeSummaryPartB(total,whiteTotal,blackTotal,whiteCount,blackCount,m
   h+='<div class="stat-item"><div class="label">'+T('time_long_moves')+'</div><div class="value">'+longMoves+'</div></div>';
   h+='<div class="stat-item"><div class="label">'+T('time_fast_moves')+'</div><div class="value">'+fastMoves+'</div></div>';
   h+='</div>';
+  return h;
+}
+function _rsTimePartB2(total,openT,openN,midT,midN,endT,endN){
+  let h='';
   h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+T('time_phase_dist')+'</h3>';
   h+='<div class="stats-grid">';
   if(openN>0){
@@ -4545,7 +4548,7 @@ function _rsTimeSummaryPartB(total,whiteTotal,blackTotal,whiteCount,blackCount,m
           const pct=total>0?Math.round(endT/total*100):0;
           h+='<div class="stat-item"><div class="label">'+T('endgame')+' ('+endN+' '+T('ply')+')</div><div class="value">'+formatTime(endT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
         }
-  return h;
+  return h+'</div></div>';
 }
 
 function _rsTimeSummaryPartC(tm,times,parsed,moves){
@@ -4580,220 +4583,225 @@ function _rsTimeManagement(parsed,moves){
 }
 
 function _rsHeatmapResultHtml(_ctrlW,_ctrlB,_posCount){
-  let h='';
-  h+='<div class="section"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2>';
-  h+='<div style="font-size:.78rem;color:var(--muted);margin-bottom:10px">'+(T('heatmap_stats_desc')||'Aggregated per-square control across all positions in the game. Each square shows (White avg, Black avg) attackers.')+'</div>';
+  const ext=_rsHeatmapExtremes(_ctrlW,_ctrlB,_posCount);
+  return '<div class="section"><h2>'+_tOrKey('heatmap_stats','Heatmap Control Statistics')+'</h2>'
+    +'<div style="font-size:.78rem;color:var(--muted);margin-bottom:10px">'+_tOrKey('heatmap_stats_desc','Aggregated per-square control across all positions in the game. Each square shows (White avg, Black avg) attackers.')+'</div>'
+    +_rsHeatmapGridHtml(_ctrlW,_ctrlB,_posCount)
+    +_rsHeatmapSummaryHtml(ext,_posCount)
+    +_rsHeatmapCenterHtml(_ctrlW,_ctrlB,_posCount)
+    +'</div>';
+}
+function _rsHeatmapExtremes(_ctrlW,_ctrlB,_posCount){
   let wBest={r:-1,c:-1,v:-1},wWorst={r:-1,c:-1,v:Infinity};
   let bBest={r:-1,c:-1,v:-1},bWorst={r:-1,c:-1,v:Infinity};
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-          const wv=_ctrlW[r][c]/_posCount;
-          const bv=_ctrlB[r][c]/_posCount;
-          if(wv>wBest.v)wBest={r,c,v:wv};
-          if(wv<wWorst.v)wWorst={r,c,v:wv};
-          if(bv>bBest.v)bBest={r,c,v:bv};
-          if(bv<bWorst.v)bWorst={r,c,v:bv};
-        }
-  const sqName=(r,c)=>String.fromCharCode(97+c)+(8-r);
-  h+='<div style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:8px;margin-bottom:10px">';
-  h+='<div style="font-size:.7rem;color:var(--muted);margin-bottom:6px">'+(T('avg_control_heatmap')||'Average Control Heatmap (W vs B)')+'</div>';
-  h+='<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:1px;background:#3a2a1a;padding:2px;border-radius:4px;font-size:.55rem;text-align:center">';
+    const wv=_ctrlW[r][c]/_posCount;
+    const bv=_ctrlB[r][c]/_posCount;
+    if(wv>wBest.v)wBest={r,c,v:wv};
+    if(wv<wWorst.v)wWorst={r,c,v:wv};
+    if(bv>bBest.v)bBest={r,c,v:bv};
+    if(bv<bWorst.v)bWorst={r,c,v:bv};
+  }
+  return {wBest:wBest,wWorst:wWorst,bBest:bBest,bWorst:bWorst};
+}
+function _rsHeatmapCellBg(wv,bv){
+  const total=wv+bv;
+  if(total<0.05)return '#f5e6c8';
+  const net=wv-bv;
+  const intensity=Math.min(1,total/4);
+  const hue=net>=0?(200-30*net):(360+30*net);
+  const sat=45+intensity*40;
+  const lit=86-intensity*10;
+  return 'hsl('+Math.round(hue)+','+Math.round(sat)+'%,'+Math.round(lit)+'%)';
+}
+function _rsHeatmapCellHtml(_ctrlW,_ctrlB,_posCount,r,c){
+  const wv=_ctrlW[r][c]/_posCount;
+  const bv=_ctrlB[r][c]/_posCount;
+  const bg=_rsHeatmapCellBg(wv,bv);
+  const coord=String.fromCharCode(97+c)+(8-r);
+  return '<div class="heat-cell" style="background:'+bg+';padding:2px 1px;font-weight:600;min-height:32px;display:flex;flex-direction:column;justify-content:center;align-items:center;position:relative">'
+    +'<span class="heat-coord" style="font-size:.45rem;font-weight:700;line-height:1;margin-bottom:1px">'+coord+'</span>'
+    +'<span>'+wv.toFixed(1)+'<span style="opacity:.5">/</span>'+bv.toFixed(1)+'</span>'
+    +'</div>';
+}
+function _rsHeatmapGridHtml(_ctrlW,_ctrlB,_posCount){
+  let h='<div style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:8px;margin-bottom:10px">'
+    +'<div style="font-size:.7rem;color:var(--muted);margin-bottom:6px">'+_tOrKey('avg_control_heatmap','Average Control Heatmap (W vs B)')+'</div>'
+    +'<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:1px;background:#3a2a1a;padding:2px;border-radius:4px;font-size:.55rem;text-align:center">';
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-          const wv=_ctrlW[r][c]/_posCount;
-          const bv=_ctrlB[r][c]/_posCount;
-          const total=wv+bv;
-          const net=wv-bv; // positive = white-leaning
-          // Color: HSL with hue 280 (purple) at neutral, blue-ish for white-leaning, red-ish for black-leaning
-          let bg;
-          if(total<0.05){bg='#f5e6c8';}
-          else{
-            const intensity=Math.min(1,total/4); // up to 4 attackers avg → full saturation
-            // Hue: 200 (blue) for strong white, 0 (red) for strong black, 280 (purple) at neutral
-            // v1.2.4 round-180 (D09): bright tiles with dark text (>=4.5:1 on every cell).
-            const hue=net>=0?(200-30*net):(360+30*net);
-            const sat=45+intensity*40;
-            const lit=86-intensity*10;
-            bg='hsl('+Math.round(hue)+','+Math.round(sat)+'%,'+Math.round(lit)+'%)';
-          }
-          // v1.0.4 Rev34: Add coordinate label (e.g. "a8", "e4") at top of each cell, centered.
-          const coord=String.fromCharCode(97+c)+(8-r);
-          h+='<div class="heat-cell" style="background:'+bg+';padding:2px 1px;font-weight:600;min-height:32px;display:flex;flex-direction:column;justify-content:center;align-items:center;position:relative">'+
-            '<span class="heat-coord" style="font-size:.45rem;font-weight:700;line-height:1;margin-bottom:1px">'+coord+'</span>'+
-            '<span>'+wv.toFixed(1)+'<span style="opacity:.5">/</span>'+bv.toFixed(1)+'</span>'+
-            '</div>';
-        }
-  h+='</div></div>';
-  h+='<div class="stats-grid">';
-  h+='<div class="stat-item"><div class="label">'+(T('positions_analyzed')||'Positions Analyzed')+'</div><div class="value">'+_posCount+'</div></div>';
-  h+='<div class="stat-item"><div class="label">'+(T('white_strongest_sq')||'W Strongest Sq')+'</div><div class="value white">'+sqName(wBest.r,wBest.c)+' ('+wBest.v.toFixed(2)+')</div></div>';
-  h+='<div class="stat-item"><div class="label">'+(T('black_strongest_sq')||'B Strongest Sq')+'</div><div class="value black">'+sqName(bBest.r,bBest.c)+' ('+bBest.v.toFixed(2)+')</div></div>';
-  h+='<div class="stat-item"><div class="label">'+(T('white_weakest_sq')||'W Weakest Sq')+'</div><div class="value">'+sqName(wWorst.r,wWorst.c)+' ('+wWorst.v.toFixed(2)+')</div></div>';
-  h+='<div class="stat-item"><div class="label">'+(T('black_weakest_sq')||'B Weakest Sq')+'</div><div class="value">'+sqName(bWorst.r,bWorst.c)+' ('+bWorst.v.toFixed(2)+')</div></div>';
-  h+='</div>';
+    h+=_rsHeatmapCellHtml(_ctrlW,_ctrlB,_posCount,r,c);
+  }
+  return h+'</div></div>';
+}
+function _rsHeatmapSummaryHtml(ext,_posCount){
+  const sqName=(r,c)=>String.fromCharCode(97+c)+(8-r);
+  return '<div class="stats-grid">'
+    +'<div class="stat-item"><div class="label">'+_tOrKey('positions_analyzed','Positions Analyzed')+'</div><div class="value">'+_posCount+'</div></div>'
+    +'<div class="stat-item"><div class="label">'+_tOrKey('white_strongest_sq','W Strongest Sq')+'</div><div class="value white">'+sqName(ext.wBest.r,ext.wBest.c)+' ('+ext.wBest.v.toFixed(2)+')</div></div>'
+    +'<div class="stat-item"><div class="label">'+_tOrKey('black_strongest_sq','B Strongest Sq')+'</div><div class="value black">'+sqName(ext.bBest.r,ext.bBest.c)+' ('+ext.bBest.v.toFixed(2)+')</div></div>'
+    +'<div class="stat-item"><div class="label">'+_tOrKey('white_weakest_sq','W Weakest Sq')+'</div><div class="value">'+sqName(ext.wWorst.r,ext.wWorst.c)+' ('+ext.wWorst.v.toFixed(2)+')</div></div>'
+    +'<div class="stat-item"><div class="label">'+_tOrKey('black_weakest_sq','B Weakest Sq')+'</div><div class="value">'+sqName(ext.bWorst.r,ext.bWorst.c)+' ('+ext.bWorst.v.toFixed(2)+')</div></div>'
+    +'</div>';
+}
+function _rsHeatmapCenterHtml(_ctrlW,_ctrlB,_posCount){
   const centerSqs=[[4,3],[4,4],[3,3],[3,4]];
   let wCenterAvg=0,bCenterAvg=0;
   for(const[r,c] of centerSqs){wCenterAvg+=_ctrlW[r][c]/_posCount;bCenterAvg+=_ctrlB[r][c]/_posCount;}
   wCenterAvg/=4;
   bCenterAvg/=4;
-  h+='<div class="stats-grid" style="margin-top:8px">';
-  h+='<div class="stat-item"><div class="label">'+(T('center_w_avg')||'Center W Avg')+'</div><div class="value white">'+wCenterAvg.toFixed(2)+'</div></div>';
-  h+='<div class="stat-item"><div class="label">'+(T('center_b_avg')||'Center B Avg')+'</div><div class="value black">'+bCenterAvg.toFixed(2)+'</div></div>';
-  h+='<div class="stat-item"><div class="label">'+(T('center_net')||'Center Net (W-B)')+'</div><div class="value">'+(wCenterAvg-bCenterAvg>=0?'+':'')+(wCenterAvg-bCenterAvg).toFixed(2)+'</div></div>';
-  h+='</div>';
-  h+='</div>';
-  return h;
+  return '<div class="stats-grid" style="margin-top:8px">'
+    +'<div class="stat-item"><div class="label">'+_tOrKey('center_w_avg','Center W Avg')+'</div><div class="value white">'+wCenterAvg.toFixed(2)+'</div></div>'
+    +'<div class="stat-item"><div class="label">'+_tOrKey('center_b_avg','Center B Avg')+'</div><div class="value black">'+bCenterAvg.toFixed(2)+'</div></div>'
+    +'<div class="stat-item"><div class="label">'+_tOrKey('center_net','Center Net (W-B)')+'</div><div class="value">'+(wCenterAvg-bCenterAvg>=0?'+':'')+(wCenterAvg-bCenterAvg).toFixed(2)+'</div></div>'
+    +'</div>';
 }
 
 function _rsHeatmapSection(parsed,moves){
-  if(moves.length>0){
-  let h='';
+  if(!(moves.length>0)){
+    _heatmapRequestedKey=null;
+    _heatmapLatestRequest=null;
+    return '';
+  }
+  const _boards=_rsHeatmapCollectBoards(parsed,moves);
+  const _hmKey=_rsHeatmapKeyForBoards(_boards);
+  const _hmRequestedGeneration=_heatmapGeneration;
+  _heatmapRequestedKey=_hmKey;
+  const res=_rsHeatmapResolveState(_boards,_hmKey,_hmRequestedGeneration);
+  let h=res.html;
+  if(res._posCount>0)h+=_rsHeatmapResultHtml(res._ctrlW,res._ctrlB,res._posCount);
+  return h;
+}
+function _rsHeatmapCollectBoards(parsed,moves){
   const _boards=[];
-  let _st0=parsed.startFEN?fenToState(parsed.startFEN):initState();
+  const _st0=parsed.startFEN?fenToState(parsed.startFEN):initState();
   if(_st0)_boards.push(_st0.board);
   for(let i=0;i<moves.length;i++){
-        const m=moves[i];
-        if(m&&m.state&&m.state.board)_boards.push(m.state.board);
-      }
-  var _hmHash=_boards.length|0;
-  for(var _bi=0;_bi<_boards.length;_bi++){
-        var _bd=_boards[_bi];
-        for(var _hr=0;_hr<8;_hr++)for(var _hc=0;_hc<8;_hc++){
-          var _hp=(_bd&&_bd[_hr])?_bd[_hr][_hc]:null;
-          var _code=_hp?(_hp.type.charCodeAt(0)*2+(_hp.color==='white'?0:1)):0;
-          _hmHash=((_hmHash*31)+_code)|0;
-        }
-      }
-  var _hmKey=_boards.length+':'+_hmHash+':'+
-        (_boards[0]?JSON.stringify(_boards[0]):'')+':'+
-        (_boards[_boards.length-1]?JSON.stringify(_boards[_boards.length-1]):'');
-  var _hmRequestedGeneration=_heatmapGeneration;
-  _heatmapRequestedKey=_hmKey;
-  var _hmCached=(_heatmapCacheKey===_hmKey&&_heatmapCacheResult);
-  var _ctrlW,_ctrlB,_posCount;
-  if(_hmCached){
-        _heatmapLatestRequest=null;
-        _ctrlW=_heatmapCacheResult.ctrlW;
-        _ctrlB=_heatmapCacheResult.ctrlB;
-        _posCount=_heatmapCacheResult.posCount;
-      }else if(_heatmapFailedKey===_hmKey){
-        _heatmapLatestRequest=null;
-        // v1.2.3 round-48 (ROB-3): the computation for THIS exact key already
-        // failed (worker crash/timeout). Show a user-visible notice instead of
-        // silently omitting the whole heatmap section, and do NOT retrigger
-        // the failing computation on every render.
-        h+='<div class="section"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2>';
-        h+='<div class="loading">'+T('heatmap_failed')+'</div>';
-        h+='</div>';
-        _posCount=0;
-      }else{
-        // A re-render while this exact request is pending must not enqueue a
-        // duplicate worker task. A different key gets a new identity; older
-        // completions then become harmless no-ops, including A→B→A ordering.
-        var _hmRequest=_heatmapLatestRequest;
-        if(!_hmRequest||_hmRequest.key!==_hmKey||_hmRequest.generation!==_hmRequestedGeneration){
-          _hmRequest={key:_hmKey,generation:_hmRequestedGeneration};
-          _heatmapLatestRequest=_hmRequest;
-          _computeHeatmapStatsAsync(_boards).then(function(res){
-            if(_heatmapLatestRequest!==_hmRequest)return;
-            _heatmapLatestRequest=null;
-            if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
-            _heatmapCacheKey=_hmRequest.key;
-            _heatmapCacheResult=res.result;
-            _heatmapFailedKey=null;
-            // Re-render only the selection that owns this completion.
-            try{render();}catch(e){console.warn('Heatmap re-render failed:',e);}
-          }).catch(function(e){
-            if(_heatmapLatestRequest!==_hmRequest)return;
-            _heatmapLatestRequest=null;
-            if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
-            console.warn('Heatmap worker failed:',e);
-            _heatmapFailedKey=_hmRequest.key;
-            try{render();}catch(_e){console.warn('Heatmap failure re-render failed:',_e);}
-          });
-        }
-        // Show placeholder for this render
-        h+='<div class="section" data-heatmap-pending="1" role="status"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2><div class="loading">'+_escFEN(T('computing_heatmap'))+'</div></div>';
-        _posCount=0;
-      }
-    if(_posCount>0)h+=_rsHeatmapResultHtml(_ctrlW,_ctrlB,_posCount);
-    return h;
+    const m=moves[i];
+    if(m&&m.state&&m.state.board)_boards.push(m.state.board);
   }
-  _heatmapRequestedKey=null;
+  return _boards;
+}
+function _rsHeatmapKeyForBoards(_boards){
+  let _hmHash=_boards.length|0;
+  for(let _bi=0;_bi<_boards.length;_bi++){
+    _hmHash=_rsFoldBoardHash(_boards[_bi],_hmHash);
+  }
+  return _boards.length+':'+_hmHash+':'+
+    (_boards[0]?JSON.stringify(_boards[0]):'')+':'+
+    (_boards[_boards.length-1]?JSON.stringify(_boards[_boards.length-1]):'');
+}
+function _rsFoldBoardHash(_bd,_hmHash){
+  let h=_hmHash;
+  for(let _hr=0;_hr<8;_hr++)for(let _hc=0;_hc<8;_hc++){
+    const _hp=(_bd&&_bd[_hr])?_bd[_hr][_hc]:null;
+    const _code=_hp?(_hp.type.charCodeAt(0)*2+(_hp.color==='white'?0:1)):0;
+    h=((h*31)+_code)|0;
+  }
+  return h;
+}
+function _rsHeatmapResolveState(_boards,_hmKey,_hmRequestedGeneration){
+  if(_heatmapCacheKey===_hmKey&&_heatmapCacheResult){
+    _heatmapLatestRequest=null;
+    return {html:'',_ctrlW:_heatmapCacheResult.ctrlW,_ctrlB:_heatmapCacheResult.ctrlB,_posCount:_heatmapCacheResult.posCount};
+  }
+  if(_heatmapFailedKey===_hmKey){
+    _heatmapLatestRequest=null;
+    return {html:'<div class="section"><h2>'+_tOrKey('heatmap_stats','Heatmap Control Statistics')+'</h2><div class="loading">'+T('heatmap_failed')+'</div></div>',_posCount:0};
+  }
+  _rsHeatmapEnsureWorker(_boards,_hmKey,_hmRequestedGeneration);
+  return {html:'<div class="section" data-heatmap-pending="1" role="status"><h2>'+_tOrKey('heatmap_stats','Heatmap Control Statistics')+'</h2><div class="loading">'+_escFEN(T('computing_heatmap'))+'</div></div>',_posCount:0};
+}
+function _rsHeatmapEnsureWorker(_boards,_hmKey,_hmRequestedGeneration){
+  var _hmRequest=_heatmapLatestRequest;
+  if(_hmRequest&&_hmRequest.key===_hmKey&&_hmRequest.generation===_hmRequestedGeneration)return;
+  _hmRequest={key:_hmKey,generation:_hmRequestedGeneration};
+  _heatmapLatestRequest=_hmRequest;
+  _computeHeatmapStatsAsync(_boards).then(function(res){_rsHeatmapOnResolve(_hmRequest,res);}).catch(function(e){_rsHeatmapOnReject(_hmRequest,e);});
+}
+function _rsHeatmapOnResolve(_hmRequest,res){
+  if(_heatmapLatestRequest!==_hmRequest)return;
   _heatmapLatestRequest=null;
-  return '';
+  if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
+  _heatmapCacheKey=_hmRequest.key;
+  _heatmapCacheResult=res.result;
+  _heatmapFailedKey=null;
+  try{render();}catch(e){console.warn('Heatmap re-render failed:',e);}
+}
+function _rsHeatmapOnReject(_hmRequest,e){
+  if(_heatmapLatestRequest!==_hmRequest)return;
+  _heatmapLatestRequest=null;
+  if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
+  console.warn('Heatmap worker failed:',e);
+  _heatmapFailedKey=_hmRequest.key;
+  try{render();}catch(_e){console.warn('Heatmap failure re-render failed:',_e);}
 }
 
+function _rsVaNewCounts(){
+  return {blueSquares:0,redSquares:0,yellowSquares:0,greenSquaresNeutral:0,blueArrowsThreats:0,redArrowsCheck:0,yellowArrowsQueen:0,greenArrowsEscape:0,nagCount:0,nagDist:{1:0,2:0,3:0,4:0,5:0,6:0}};
+}
+function _rsAddColorCount(t,color,isArrow){
+  if(isArrow){
+    if(color==='B')t.blueArrowsThreats++;
+    else if(color==='R')t.redArrowsCheck++;
+    else if(color==='Y')t.yellowArrowsQueen++;
+    else if(color==='G')t.greenArrowsEscape++;
+    return;
+  }
+  if(color==='B')t.blueSquares++;
+  else if(color==='R')t.redSquares++;
+  else if(color==='Y')t.yellowSquares++;
+  else if(color==='G')t.greenSquaresNeutral++;
+}
+function _rsVaTallyFromPayload(t,_vaPayload,_cutoffIdx){
+  for(const k in _vaPayload){
+    const idx=Number.parseInt(k,10);
+    if(Number.isNaN(idx))continue;
+    if(_cutoffIdx>=0&&idx>_cutoffIdx)continue;
+    _rsVaTallyEntry(t,_vaPayload[k]);
+  }
+}
+function _rsVaTallyEntry(t,e){
+  if(!e)return;
+  if(e.csl){
+    for(const c of e.csl){
+      if(c&&c.color&&c.square)_rsAddColorCount(t,c.color,false);
+    }
+  }
+  if(e.cal){
+    for(const a of e.cal){
+      if(a&&a.color&&a.from&&a.to)_rsAddColorCount(t,a.color,true);
+    }
+  }
+}
+function _rsVaTallyFromText(t,_effectivePgnText,isArrow){
+  const re=isArrow?/\[%cal\s+([^\]]+)\]/g:/\[%csl\s+([^\]]+)\]/g;
+  const pat=isArrow?/^([GRBY])([a-h][1-8])([a-h][1-8])$/:/^([GRBY])([a-h][1-8])$/;
+  let cm;
+  while((cm=re.exec(_effectivePgnText))!==null){
+    const parts=cm[1].split(',');
+    for(const p of parts){
+      const pm=p.trim().match(pat);
+      if(pm)_rsAddColorCount(t,pm[1],isArrow);
+    }
+  }
+}
+function _rsVaTallyNags(t,_effectivePgnText){
+  const nagRe=/\$(\d+)/g;
+  let cm;
+  while((cm=nagRe.exec(_effectivePgnText))!==null){
+    const n=Number.parseInt(cm[1],10);
+    if(n>=1&&n<=6){t.nagDist[n]++;t.nagCount++;}
+  }
+}
 function _rsVaTally(_vaPayload,_effectivePgnText,_cutoffIdx){
-  let blueSquares=0,redSquares=0,yellowSquares=0,greenSquaresNeutral=0;
-  let blueArrowsThreats=0,redArrowsCheck=0,yellowArrowsQueen=0,greenArrowsEscape=0;
-  let nagCount=0;
-  const nagDist={1:0,2:0,3:0,4:0,5:0,6:0};
-  if(_vaPayload){
-        for(const k in _vaPayload){
-          const idx=Number.parseInt(k,10);
-          if(Number.isNaN(idx))continue;
-          if(_cutoffIdx>=0&&idx>_cutoffIdx)continue;
-          const e=_vaPayload[k];
-          if(!e)continue;
-          if(e.csl){
-            for(const c of e.csl){
-              if(!c||!c.color||!c.square)continue;
-              if(c.color==='B')blueSquares++;
-              else if(c.color==='R')redSquares++;
-              else if(c.color==='Y')yellowSquares++;
-              else if(c.color==='G')greenSquaresNeutral++;
-            }
-          }
-          if(e.cal){
-            for(const a of e.cal){
-              if(!a||!a.color||!a.from||!a.to)continue;
-              if(a.color==='B')blueArrowsThreats++;
-              else if(a.color==='R')redArrowsCheck++;
-              else if(a.color==='Y')yellowArrowsQueen++;
-              else if(a.color==='G')greenArrowsEscape++;
-            }
-          }
-        }
-      }
+  const t=_rsVaNewCounts();
+  if(_vaPayload)_rsVaTallyFromPayload(t,_vaPayload,_cutoffIdx);
   if(!_vaPayload&&_effectivePgnText){
-        // Match all [%csl ...] tags (square highlights)
-        const cslRe=/\[%csl\s+([^\]]+)\]/g;
-        let cm;
-        while((cm=cslRe.exec(_effectivePgnText))!==null){
-          const parts=cm[1].split(',');
-          for(const p of parts){
-            const pm=p.trim().match(/^([GRBY])([a-h][1-8])$/);
-            if(pm){
-              if(pm[1]==='B')blueSquares++;
-              else if(pm[1]==='R')redSquares++;
-              else if(pm[1]==='Y')yellowSquares++;
-              else if(pm[1]==='G')greenSquaresNeutral++;
-            }
-          }
-        }
-        // Match all [%cal ...] tags (arrows)
-        const calRe=/\[%cal\s+([^\]]+)\]/g;
-        while((cm=calRe.exec(_effectivePgnText))!==null){
-          const parts=cm[1].split(',');
-          for(const p of parts){
-            const pm=p.trim().match(/^([GRBY])([a-h][1-8])([a-h][1-8])$/);
-            if(pm){
-              if(pm[1]==='B')blueArrowsThreats++;
-              else if(pm[1]==='R')redArrowsCheck++;
-              else if(pm[1]==='Y')yellowArrowsQueen++;
-              else if(pm[1]==='G')greenArrowsEscape++;
-            }
-          }
-        }
-      }
-  if(_effectivePgnText){
-        const nagRe=/\$(\d+)/g;
-        let cm;
-        while((cm=nagRe.exec(_effectivePgnText))!==null){
-          const n=Number.parseInt(cm[1],10);
-          if(n>=1&&n<=6){nagDist[n]++;nagCount++;}
-        }
-      }
-  return {blueSquares:blueSquares, redSquares:redSquares, yellowSquares:yellowSquares, greenSquaresNeutral:greenSquaresNeutral, blueArrowsThreats:blueArrowsThreats, redArrowsCheck:redArrowsCheck, yellowArrowsQueen:yellowArrowsQueen, greenArrowsEscape:greenArrowsEscape, nagCount:nagCount, nagDist:nagDist};
+    _rsVaTallyFromText(t,_effectivePgnText,false);
+    _rsVaTallyFromText(t,_effectivePgnText,true);
+  }
+  if(_effectivePgnText)_rsVaTallyNags(t,_effectivePgnText);
+  return t;
 }
 
 function _rsVaHtmlPartA(blueSquares,redSquares,yellowSquares,greenSquaresNeutral,blueArrowsThreats,redArrowsCheck,yellowArrowsQueen,greenArrowsEscape,nagCount,nagDist){
@@ -4831,34 +4839,46 @@ function _rsVaHtmlPartB(blueSquares,redSquares,yellowSquares,greenSquaresNeutral
 }
 
 function _rsVaComputeInputs(){
+  const pgnText=_rsVaRawPgnText();
+  const _effectivePgnText=_rsVaEffectivePgnText(pgnText);
+  const _vaPayload=(typeof _payload!=='undefined'&&_payload&&_payload.visualAnnotations)?_payload.visualAnnotations:null;
+  const _cutoffIdx=_rsVaCutoffIdx();
+  const _hasVaFromPayload=_rsVaHasFromPayload(_vaPayload,_cutoffIdx);
+  const hasVisualAnnotations=_hasVaFromPayload
+    ||(/\[%csl\s+/i.test(_effectivePgnText)||/\[%cal\s+/i.test(_effectivePgnText));
+  return {_vaPayload:_vaPayload,_cutoffIdx:_cutoffIdx,_effectivePgnText:_effectivePgnText,hasVisualAnnotations:hasVisualAnnotations};
+}
+function _rsVaRawPgnText(){
   let pgnText='';
   if(typeof _payload!=='undefined'&&_payload&&_payload.pgn){pgnText+=_payload.pgn;}
   if(typeof window!=='undefined'&&window._statsPGNText){pgnText+='\n'+window._statsPGNText;}
-  let _effectivePgnText=pgnText;
+  return pgnText;
+}
+function _rsVaMainSelectionActive(){
+  if(typeof _selectedMoveIdx==='undefined'||_selectedMoveIdx<0)return false;
+  if(typeof _variationMoves!=='undefined'&&_variationMoves)return false;
+  if(typeof _fenSelected!=='undefined'&&_fenSelected)return false;
+  return true;
+}
+function _rsVaCutoffIdx(){
+  return _rsVaMainSelectionActive()?_selectedMoveIdx:-1;
+}
+function _rsVaEffectivePgnText(pgnText){
   try{
-        if(typeof _selectedMoveIdx!=='undefined'&&_selectedMoveIdx>=0
-           &&!(typeof _variationMoves!=='undefined'&&_variationMoves)
-           &&!(typeof _fenSelected!=='undefined'&&_fenSelected)){
-          _effectivePgnText=_slicePGNAtMove(pgnText,_selectedMoveIdx+1);
-        }
-      }catch(e){_effectivePgnText=pgnText;}
-  const _vaPayload=(typeof _payload!=='undefined'&&_payload&&_payload.visualAnnotations)?_payload.visualAnnotations:null;
-  const _cutoffIdx=(typeof _selectedMoveIdx!=='undefined'&&_selectedMoveIdx>=0
-           &&!(typeof _variationMoves!=='undefined'&&_variationMoves)
-           &&!(typeof _fenSelected!=='undefined'&&_fenSelected))?_selectedMoveIdx:-1;
-  let _hasVaFromPayload=false;
-  if(_vaPayload){
-        for(const k in _vaPayload){
-          const idx=Number.parseInt(k,10);
-          if(Number.isNaN(idx))continue;
-          if(_cutoffIdx>=0&&idx>_cutoffIdx)continue;
-          const e=_vaPayload[k];
-          if(e&&((e.csl&&e.csl.length>0)||(e.cal&&e.cal.length>0))){_hasVaFromPayload=true;break;}
-        }
-      }
-  const hasVisualAnnotations=_hasVaFromPayload
-        ||(/\[%csl\s+/i.test(_effectivePgnText)||/\[%cal\s+/i.test(_effectivePgnText));
-  return {_vaPayload:_vaPayload,_cutoffIdx:_cutoffIdx,_effectivePgnText:_effectivePgnText,hasVisualAnnotations:hasVisualAnnotations};
+    if(_rsVaMainSelectionActive())return _slicePGNAtMove(pgnText,_selectedMoveIdx+1);
+  }catch(e){return pgnText;}
+  return pgnText;
+}
+function _rsVaHasFromPayload(_vaPayload,_cutoffIdx){
+  if(!_vaPayload)return false;
+  for(const k in _vaPayload){
+    const idx=Number.parseInt(k,10);
+    if(Number.isNaN(idx))continue;
+    if(_cutoffIdx>=0&&idx>_cutoffIdx)continue;
+    const e=_vaPayload[k];
+    if(e&&((e.csl&&e.csl.length>0)||(e.cal&&e.cal.length>0)))return true;
+  }
+  return false;
 }
 
 function _rsVisualAnnotations(parsed,moves){
