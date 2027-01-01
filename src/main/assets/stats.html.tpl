@@ -3963,7 +3963,6 @@ function _rsCenterControl(parsed,moves){
   h+='<div class="section"><h2>'+(T('center_control')||'Center Control')+'</h2>';
   h+=_rsCenterControlHtml(wCenter,bCenter);
   h+='</div>';
-  h+='</div>';
   return h;
 }
 
@@ -3998,7 +3997,6 @@ function _rsKingSafety(parsed,moves){
   let h='';
   h+='<div class="section"><h2>'+(T('king_safety')||'King Safety')+'</h2>';
   h+=_rsKingSafetyHtml(wChecks,bChecks,wKingMoves,bKingMoves);
-  h+='</div>';
   h+='</div>';
   return h;
 }
