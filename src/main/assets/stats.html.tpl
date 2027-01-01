@@ -6478,14 +6478,18 @@ function _statsRecoverHeaderPos(text,pos){
   // current non-gap position is not '[' (e.g. it is movetext like '1. e4'),
   // stop instead of scanning into movetext comments.
   if(text.charAt(pos)!=='[')return -1;
-  // round-197 (R197-01): return the next '[' that lies OUTSIDE {...}, ;... and
+  // round-197 / 197b: find the next ']' or '[' that lies OUTSIDE {...}, ;... and
   // line-leading % comment gaps, advancing linearly with the shared gap skipper.
-  // Each recovery strictly advances past pos and never rescans to EOF on ']', so
-  // a run of unclosed '[' tags stays O(n) total and never injects comment text.
+  // Stopping at ']' prevents reading movetext '[' as headers; skipping comment
+  // gaps keeps comment fake tags out. Position strictly increases each call.
   const n=text.length;
   let i=pos+1;
   while(i<n){
-    if(text.charAt(i)==='[')return i;
+    const c=text.charAt(i);
+    // round-197b (PR#119 CR): a closing ']' ends the tag section segment. Return
+    // right after it so movetext (1. e4 ...) is never scanned for '[' later on.
+    if(c===']')return i+1;
+    if(c==='[')return i;
     const after=_statsHeaderGapSkipOne(text,i);
     i=after>=0?after:i+1;
   }

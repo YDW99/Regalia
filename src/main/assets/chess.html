@@ -17105,6 +17105,7 @@ function _parsePGNText(pgnText){
       _currentMoveComment=null;
       _currentMoveFlushed=true;
     }
+    let _nagBoundaryEnd=-1;
     while(_i<_mt.length){
       const _ch=_mt[_i];
       if(_ch==='{'){
@@ -17247,14 +17248,24 @@ function _parsePGNText(pgnText){
       // round-197 (R197-02): a candidate token must START at a token boundary
       // (whitespace / bracket / ';' / '.' after a move number) so the inner '0' of
       // '10...+' is never mistaken for a '0-0' move — O(1) per char, no back-scan.
-      if(_depth===0&&/[a-hKQRBNOo0]/.test(_ch)&&(_i===0||/[\s{}();.]/.test(_mt[_i-1]))){
+      // round-197b (PR#119 CR): a standalone NAG ($N) is a token boundary, and a move
+      // may be glued directly after its digits ("$1e5"). Skip $ + digits and remember
+      // the end offset so the following token counts as a move (matching main-line
+      // parsePGN, which strips $N before tokenising).
+      if(_depth===0&&_ch==='$'){
+        let _nk=_i+1;
+        while(_nk<_mt.length){const _nc=_mt.charCodeAt(_nk);if(_nc<48||_nc>57)break;_nk++;}
+        if(_nk>_i+1){_nagBoundaryEnd=_nk;_i=_nk;continue;}
+      }
+      if(_depth===0&&/[a-hKQRBNOo0]/.test(_ch)&&(_i===0||_i===_nagBoundaryEnd||/[\s{}();.]/.test(_mt[_i-1]))){
         // Check if this looks like a SAN move (not a move number, result, etc.)
         let _j=_i;
         let _tok='';
         // v1.2.4 round-153 (O14): ';' starts a comment in PGN (no leading space needed),
         //   so it ENDS the token here — otherwise "e4; Nf3" becomes one "e4;" move plus a
         //   phantom Nf3, and every later [%eval] attaches one step too high.
-        while(_j<_mt.length&&!/[\s{}();]/.test(_mt[_j])){_tok+=_mt[_j];_j++;}
+        // round-197b: '$' also ends a SAN token ("e5$1" must not swallow the NAG).
+        while(_j<_mt.length&&!/[\s{}();$]/.test(_mt[_j])){_tok+=_mt[_j];_j++;}
         // Skip move numbers (e.g., "1.", "2..."), results, NAGs and standalone suffix
         // tokens (same filter as main-line Phase 1: strip leading move number, then
         // /^[+!#?]+$/). '0-0' / '1...0-0' keep their '0-0' core and still count as moves.

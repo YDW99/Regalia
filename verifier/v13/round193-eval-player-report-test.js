@@ -692,10 +692,10 @@ group('R197', () => {
         samples.push(performance.now()-t0);
       }
       samples.sort((a,b)=>a-b);
-      return samples[2];
+      return samples[0];
     })()`);
-    measure(10000); // warm-up
-    const t1 = measure(20000), t2 = measure(40000), t4 = measure(80000);
+    measure(20000); // warm-up
+    const t1 = measure(40000), t2 = measure(80000), t4 = measure(160000);
     const r1 = t2 / Math.max(t1, 1), r2 = t4 / Math.max(t2, 1);
     check(r1 <= 3.5 && r2 <= 3.5,
       'R197-01 header recovery on unclosed [A runs scales linearly (<=3.5x per doubling)', { t1, t2, t4, r1, r2 });
@@ -717,6 +717,16 @@ group('R197', () => {
       res.unquoted.Event === 'Club' && res.unquoted.FEN === 'invalid' &&
       res.unclosed.Event === 'Club' && res.movetext.White === undefined,
       'R197-01 recovery skips {} / ; / % comment fake tags and preserves R196-04 recovery semantics', res);
+  }
+
+  // R197-01c (PR#119 CR 5114833643): recovery stops at ']' and never reads movetext fake tags.
+  {
+    const r = plain(sr(`({
+      fake:_statsPgnHeaderMap('[FEN "invalid"] [Bad] 1. e4 [White "Fake"]'),
+      fake2:_statsPgnHeaderMap('[FEN "invalid"] [Bad] 1. e4 ; comment [White "C"]' + String.fromCharCode(10) + ' [Result "1-0"]')
+    })`));
+    check(r.fake.White === undefined && r.fake2.White === undefined,
+      'R197-01c header recovery stops at ] and never extracts [White] tokens from movetext', r);
   }
 
   // R197-02a: renderer skips pure suffix tokens (+!+, +!?, +) keeping main:0/1/2 clicks & colors.
@@ -763,6 +773,19 @@ group('R197', () => {
       'R197-02b _parsePGNText attaches [%eval 0.25] after 10...+ to reviewStep 2 and keeps 0-0 castling counting', r);
   }
 
+  // R197-02c (PR#119 CR 5114833641): NAG glued to SAN ($1e5) counts e5 so eval attaches after e5.
+  {
+    const r = plain(run(`({
+      nagGlue:_parsePGNText('1. e4 $1e5 {[%eval -0.25]} 2. Nf3 *').extractedEvals.map(e=>({reviewStep:e.reviewStep,eval:e.eval})),
+      nagSpaced:_parsePGNText('1. e4 $1 e5 {[%eval -0.25]} 2. Nf3 *').extractedEvals.map(e=>({reviewStep:e.reviewStep,eval:e.eval})),
+      suffixKeep:_parsePGNText('1. e4 10...+ e5 {[%eval 0.25]} 2. Nf3 *').extractedEvals.map(e=>({reviewStep:e.reviewStep,eval:e.eval}))
+    })`));
+    check(r.nagGlue.length === 1 && r.nagGlue[0].reviewStep === 2 && r.nagGlue[0].eval === -25 &&
+      r.nagSpaced.length === 1 && r.nagSpaced[0].reviewStep === 2 &&
+      r.suffixKeep.length === 1 && r.suffixKeep[0].reviewStep === 2,
+      'R197-02c _parsePGNText treats NAG $1 as token boundary so $1e5 counts e5 (eval at reviewStep 2) while 10...+ stays skipped', r);
+  }
+
   // R197-03: MultiPV scoreMate:0 badge direction matches #+0/#-0 across all 4 (isBTM x playerColor) combinations.
   {
     const prevColor = run('playerColor');
@@ -782,21 +805,21 @@ group('R197', () => {
       return out;
     })()`));
     run('playerColor=' + JSON.stringify(prevColor));
+    // PR#119 CR (5114833647): assert scoreText from btm independently first,
+    // then verify whiteValue / desc0 against the independently expected sign.
+    const scoreTextOk = matrix.every(c => c.scoreText === (c.btm ? '#+0' : '#-0'));
     const m0ok = matrix.every((c) => {
       if (c.desc0 === 'equal_pos') return false;
       const whiteWinning = c.desc0 === 'you_winning';
       const whiteLosing = c.desc0 === 'you_losing';
-      if (c.scoreText === '#+0') {
-        // White delivered mate: pc white sees win, pc black sees loss
+      if (c.btm) {
+        // btm=true (black to move, mated) -> White wins (#+0)
         return c.wv0 > 0 && (c.pc === 'white' ? whiteWinning : whiteLosing);
       }
-      if (c.scoreText === '#-0') {
-        // Black delivered mate: pc black sees win, pc white sees loss
-        return c.wv0 < 0 && (c.pc === 'black' ? whiteWinning : whiteLosing);
-      }
-      return false;
+      // btm=false (white to move, mated) -> Black wins (#-0)
+      return c.wv0 < 0 && (c.pc === 'black' ? whiteWinning : whiteLosing);
     });
-    check(matrix.length === 4 && m0ok &&
+    check(matrix.length === 4 && scoreTextOk && m0ok &&
       matrix.every((c, i) => {
         // scoreMate +3: isBTM=true -> wM=-3 (#-3); isBTM=false -> wM=+3 (#+3)
         const expScore3 = c.btm ? '#-3' : '#+3';
