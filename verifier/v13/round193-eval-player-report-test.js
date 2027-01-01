@@ -786,6 +786,18 @@ group('R197', () => {
       'R197-02c _parsePGNText treats NAG $1 as token boundary so $1e5 counts e5 (eval at reviewStep 2) while 10...+ stays skipped', r);
   }
 
+  // R197-02d (PR#119 CR 5115126830): unrecognized token Xf3 consumes one ordinal matching mainTokens.
+  {
+    const r = plain(run(`(function(){
+      const p=_parsePGNText('1. e4 Xf3 e5 {[%eval 0.20] 黑方注释} *');
+      return {mainTokens:p.mainTokens, comments:p.extractedComments.map(c=>({moveIdx:c.moveIdx,comment:c.comment})), evals:p.extractedEvals.map(e=>({reviewStep:e.reviewStep,eval:e.eval}))};
+    })()`));
+    check(r.mainTokens.join(',') === 'e4,Xf3,e5' &&
+      r.comments.length === 1 && r.comments[0].moveIdx === 2 && r.comments[0].comment === '黑方注释' &&
+      r.evals.length === 1 && r.evals[0].reviewStep === 3 && r.evals[0].eval === 20,
+      'R197-02d _parsePGNText counts full token Xf3 like mainTokens so comment moveIdx=2 and eval reviewStep=3', r);
+  }
+
   // R197-03: MultiPV scoreMate:0 badge direction matches #+0/#-0 across all 4 (isBTM x playerColor) combinations.
   {
     const prevColor = run('playerColor');
@@ -826,6 +838,22 @@ group('R197', () => {
         return c.score3 === expScore3 && c.d3 !== 'equal_pos' && c.dn3 !== 'equal_pos' && c.dcp !== 'equal_pos';
       }),
       'R197-03 MultiPV mate 0 reports winning side matching #+0/#-0 for all 4 combinations; ±3 and cp unchanged', matrix);
+  }
+
+  // R197-04b (PR#119 CR 5115126835): explicit N... continuation variation keeps mismatched-color Nf3 and replays Nc6.
+  {
+    const r = plain(sr(`(function(){
+      const recE4={from:'e2',to:'e4',notation:'e4',piece:{type:'pawn',color:'white'}};
+      const recNf3={from:'g1',to:'f3',notation:'Nf3',piece:{type:'knight',color:'white'}};
+      _payload={pgn:'1. e4 2. Nf3 (2... Nc6) *',moveRecords:[recE4,null,recNf3],evals:null,playerColor:'white'};
+      _parsedCacheKey=null;_parsedCacheResult=null;_selectedMoveIdx=-1;_variationMoves=null;_variationMeta=null;_fenSelected=false;_variations=[];
+      renderPGNText('1. e4 2. Nf3 (2... Nc6) *');
+      const hasExplicitFlag=_variations[0]&&_variations[0].hasExplicitSide===true;
+      selectVariationMove(0,0);
+      return {hasExplicitFlag, seq:(_variationMoves||[]).map(m=>m.notation), playedCount:_variationMeta&&_variationMeta.playedVarCount};
+    })()`));
+    check(r.hasExplicitFlag && r.seq.join(',') === 'e4,Nf3,Nc6' && r.playedCount === 1,
+      'R197-04b explicit N... variation (2... Nc6) keeps anchor Nf3 and replays Nc6', r);
   }
 
   // R197-04: anchor color mismatch ([e4,null,Nf3]) lets (d4) replay instead of being dropped.
