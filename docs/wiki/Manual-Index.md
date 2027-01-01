@@ -1,8 +1,8 @@
 # 使用手册索引
 
-> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `7906f616`
+> **适用范围**：v1.2.5 (versionCode 10205) · `upload` 分支 @ `63ea27a`
 > **事实来源**：仓库 `Manual/` 目录（4 份自包含 HTML）
-> **最后核对**：2026-12-05 · 核对方式：`ls -la Manual/`
+> **最后核对**：2026-12-31 · 核对方式：`ls -la Manual/`
 
 <!-- AI-GEN: AI assisted. This document was AI-assisted and has been
      reviewed for AGPL v3 compliance. -->

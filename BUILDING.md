@@ -4,6 +4,18 @@
 > Round-by-round build notes are appended below (newest first).
 
 
+## v1.2.5 round-196（2027-01-01）— CodeQL 清理、SonarCloud 可维护性回 A 与 pin 同步
+
+> 基线 `upload@1e85eda`（round-195）。CodeQL 2216/2300 正则加固、2301/2302 测试沙箱参数注入；SonarCloud 39 条异味清理至评级 A（含 `renderStats` 等函数拆分）；round-196 代码修复 R196-01～04 与文档同步。
+>
+> 当前 `src/main/assets/chess.html`：**34759 LF / 2124618 B** / SHA-256 `3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**8308 LF / 431355 B** / SHA-256 `bc3bcc9ded5b6c33361a25a4f1ea82df78ce18656bf1ee92e592581ff50b2e93`。`round193-eval-player-report-test.js` 93 条；`draw-claim-scope-test.js` 25 条。已更新 v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`与 v13 `source-gate.py` helper pin。
+
+## v1.2.5 round-195（2026-12-31）— 审查修复（RAV 步数、评估栏实时数据、非法 FEN 提示、视角焦点/导出、文档与测试）
+
+> 基线 `upload@391709b`。修复：R195-01 显式锚点变例的显示步数改用 `anchorTokenIdx`（`displayPly`/`mainIdxReplaced`）；R195-02 批处理/手动实时搜索在查看步回退 `_sfDepth`/`_sfSeldepth`；R195-03 非法 FEN 专项警告仅对带 `[FEN]` 头的 PGN 显示，头正则行首改为横向空白匹配；R195-04 视角切换按钮重渲染后保持键盘焦点；R195-05 静态 HTML 导出移除 `[data-view-color-toggle]`。文档：`BUILDING.md` 门禁说明、wiki 7 页适用范围提交与 `Releases.md` 发布状态。测试：B10 `omitWdl` 断言加固（新增 B10b 正向对照），`draw-claim-scope-test.js` 逐按钮校验 handler 配对，`round193-eval-player-report-test.js` 新增 R195-01～05 五条断言。
+>
+> 当前 `src/main/assets/chess.html`：**34724 LF / 2123860 B** / SHA-256 `3cc59fc0e84a30042fe8705e2a5277308ff383ce61e72433fd9851b4e8cd5384`（`build-chess.py` 两次重建逐字节一致）；`stats.html`：**8217 LF / 437602 B** / SHA-256 `e98fa3a5dbaca1a90bd8da432c6178456a5901b36fab4ef70b358cff60aed971`。`round193-eval-player-report-test.js` 89 条；`draw-claim-scope-test.js` 25 条。已更新 v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`（3cc59fc0…）与 v13 `source-gate.py` helper pin。另按 SonarCloud PR #107 质量门修复 6 个新增代码异味：拆分 `_reviewEvalBarExtraOpts` 降低认知复杂度、去掉 `typeof` 比较、将两处正则头解析改为确定性扫描器、视角键改用 `dataset`。 另采纳 PR #107 评论修复：续走变例步数（`_replaceLeft` 区分替换/续走）、视角按钮焦点键与走法游标分离、非法 FEN 识别复用 parsePGN 表头规则（无引号/CR/同行标签）、批量实时深度快照独立于导航缓存、静态导出测试改为执行导出路径、9 处台账头同步；第二轮评论再修：续走变例跳过独立后缀（`+` 等）的锚点计数、非法 FEN 元数据表保留同行/CR 后续标签、BUILDING 摘要与提交对齐、测试数据改由沙箱对象注入以消除 CodeQL 告警。
+
 ## v1.2.5 round-194b（2026-12-23）— 申领和棋弹窗 emoji 与趋势下方重复摘要精简（bundle 重建）
 
 > 基线 `upload@c6b4cbe`（PR #94 squash 合并后的 HEAD），版本保持 **v1.2.5 / versionCode 10205**（`version.properties` 不变，正式 Release 仍为 `v1.2.4`）。
@@ -12,7 +24,7 @@
 >
 > ① 申领和棋弹窗 i18n：`draw_claim_title`/`draw_claim_continue`/`draw_claim_accept` 改为 `🫲🏻 可以申领和棋` / `🤜🏻 继续对局` / `🫱🏻 接受和棋`（英文同步加 emoji 前缀），仅改文案不改按钮 DOM 顺序与回调。② 复盘趋势折线图：删除 `#eval-trend-player-summary` 重复摘要 div、`_sumEl` 刷新行与 `_buildEvalTrendPlayerSummaryHTML()` 函数，保留评估栏 `player-report-badge`、SVG `aria-label` 与 `player_eval` i18n 键。
 >
-> 测试与 pin：`round193-eval-player-report-test.js` C08/C09 原地 1 换 1 为“摘要条不存在 / 刷新不触碰摘要 DOM”断言（仍 80 条）；`draw-claim-scope-test.js` 追加 5 条弹窗 emoji/码点/按钮顺序断言（`run_guard` 独立执行，总计 25 条，不占 `round114-run-all` 计数）。电池保持 **29 scripts / 1498 assertions**。两份 `source_archive.py` 的 `BUNDLE_SHA256` 更新为 `4ea557f7797c7c2ac5df3b3dc4a3cc397e015b73d418db48baed9849c7b53d42`，v13 `source-gate.py` helper 哈希 pin 同步重算。文档同步修复 PR #94 的 Kimi W1–W5 并恢复 round-192/round-193 历史真值。注意：普通 push/PR 门禁在 `chess.html` 重建时会因 FIX-19 用父提交旧 `source_archive.py` 校验新 bundle 而报 `source bundle hash mismatch`，本轮最终验收以最终 HEAD 的 `workflow_dispatch`（`confirm_overwrite=false`）`verifier_gate` 全绿为准。
+> 测试与 pin：`round193-eval-player-report-test.js` C08/C09 原地 1 换 1 为“摘要条不存在 / 刷新不触碰摘要 DOM”断言（仍 80 条）；`draw-claim-scope-test.js` 追加 5 条弹窗 emoji/码点/按钮顺序断言（`run_guard` 独立执行，总计 25 条，不占 `round114-run-all` 计数）。电池保持 **29 scripts / 1498 assertions**。两份 `source_archive.py` 的 `BUNDLE_SHA256` 更新为 `4ea557f7797c7c2ac5df3b3dc4a3cc397e015b73d418db48baed9849c7b53d42`，v13 `source-gate.py` helper 哈希 pin 同步重算。文档同步修复 PR #94 的 Kimi W1–W5 并恢复 round-192/round-193 历史真值。门禁机制说明（round-195 修正）：PR 门禁的 `verifier_gate` 使用 `base` 分支可信 verifier（`base.sha`），push 门禁使用 `before` 提交的可信 verifier，`workflow_dispatch` 使用所选已提交 ref 的 SHA（见 `.github/workflows/unzip-folder-optimized.yml` 的 FIX-19/B-04 段）；版本契约 / bundle hash / pin 变更需先在目标分支落地，必要时走 bootstrap PR（如 #104）。`workflow_dispatch` 不能替代必需的 PR 状态检查；以上历史轮次的哈希/计数快照保持原值。
 
 ## v1.2.5 round-194（2026-12-23）— PGN 主解析器独立后缀令牌修复（bundle 重建）
 
