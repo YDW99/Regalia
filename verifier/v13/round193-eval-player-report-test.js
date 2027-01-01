@@ -798,6 +798,47 @@ group('R197', () => {
       'R197-02d _parsePGNText counts full token Xf3 like mainTokens so comment moveIdx=2 and eval reviewStep=3', r);
   }
 
+  // R197-02e (PR#119 round-3 CR 5115459470 / 5115609347): bare move numbers (1 e4) and spaced results (1 - 0).
+  {
+    const r = plain(run(`({
+      bare:_parsePGNText('1 e4 e5 {[%eval 0.20] 注释} *').extractedEvals.map(e=>e.reviewStep),
+      dotted:_parsePGNText('1. e4 e5 {[%eval 0.20] 注释} *').extractedEvals.map(e=>e.reviewStep),
+      note:_parsePGNText('1 e4 {[%eval 0.20] note} e5 *').extractedEvals.map(e=>({s:e.reviewStep,v:e.eval})),
+      sp1:_parsePGNText('1. e4 1 - 0 {final note}').extractedComments.map(c=>c.moveIdx),
+      sp2:_parsePGNText('1. e4 1 - 0 {[%eval 0.2] note}').extractedEvals.map(e=>e.reviewStep),
+      mt1:_parsePGNText('1. e4 1 - 0 {final note}').mainTokens,
+      mt2:_parsePGNText('1 e4 {[%eval 0.20] note} e5 *').mainTokens
+    })`));
+    check(r.bare.length === 1 && r.bare[0] === 2 && r.dotted.length === 1 && r.dotted[0] === 2 &&
+      r.note.length === 1 && r.note[0].s === 1 && r.note[0].v === 20 && r.mt2.join(',') === 'e4,e5',
+      'R197-02e bare move number "1 e4" is normalised/skipped identically to "1. e4" (comment moveIdx/reviewStep aligned with mainTokens)', r);
+    check(r.mt1.join(',') === 'e4' && r.sp1.length === 1 && r.sp1[0] === 0 &&
+      r.sp2.length === 1 && r.sp2[0] === 1,
+      'R197-02e spaced result "1 - 0" is skipped as a whole so trailing comment moveIdx=0 and eval reviewStep=1', r);
+  }
+
+  // R197-02f (PR#119 round-3 CR 5115609355 / 5115609361 / 5115667095): NAG-glue, result+suffix and non-digit $ boundaries.
+  {
+    const r = plain(run(`({
+      nagIn:_parsePGNText('1. e4 N$1f3 {[%eval 0.2] note} *').extractedEvals.map(e=>({s:e.reviewStep,v:e.eval})),
+      nagMt:_parsePGNText('1. e4 N$1f3 {[%eval 0.2] note} *').mainTokens,
+      nagPre:_parsePGNText('1. e4 $1e5 {[%eval -0.25]} 2. Nf3 *').extractedEvals.map(e=>e.reviewStep),
+      resSufMt:_parsePGNText('1. e4 e5 1-0! {[%eval 0.2] note}').mainTokens,
+      resSufC:_parsePGNText('1. e4 e5 1-0! {[%eval 0.2] note}').extractedComments.map(c=>c.moveIdx),
+      resSufE:_parsePGNText('1. e4 e5 1-0! {[%eval 0.2] note}').extractedEvals.map(e=>e.reviewStep),
+      dolMt:_parsePGNText('1. e4$abc {[%eval 0.2] note} e5 *').mainTokens,
+      dolC:_parsePGNText('1. e4$abc {[%eval 0.2] note} e5 *').extractedComments.map(c=>c.moveIdx),
+      dolE:_parsePGNText('1. e4$abc {[%eval 0.2] note} e5 *').extractedEvals.map(e=>e.reviewStep)
+    })`));
+    check(r.nagMt.join(',') === 'e4,Nf3' && r.nagIn.length === 1 && r.nagIn[0].s === 2 && r.nagIn[0].v === 20 &&
+      r.nagPre.length === 1 && r.nagPre[0] === 2,
+      'R197-02f N$1f3 counts as one token (eval at reviewStep 2) while spaced $1e5 also stays correct', r);
+    check(r.resSufMt.join(',') === 'e4,e5' && r.resSufC.length === 1 && r.resSufC[0] === 1 &&
+      r.resSufE.length === 1 && r.resSufE[0] === 2 &&
+      r.dolMt.join(',') === 'e4$abc,e5' && r.dolC.length === 1 && r.dolC[0] === 0 && r.dolE.length === 1 && r.dolE[0] === 1,
+      'R197-02f "1-0!" result+suffix and non-digit "$" (e4$abc) follow Phase 3 rules (no extra plies)', r);
+  }
+
   // R197-03: MultiPV scoreMate:0 badge direction matches #+0/#-0 across all 4 (isBTM x playerColor) combinations.
   {
     const prevColor = run('playerColor');
