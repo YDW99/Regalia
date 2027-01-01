@@ -3512,52 +3512,10 @@ function _rsMetadata(parsed){
   return h;
 }
 
-function _rsRejectedSanNotice(parsed){
-  if(!(parsed.rejectedSan&&parsed.rejectedSan.length>0))return '';
-  let h='';
-  const _rejNames=parsed.rejectedSan.slice(0,5).map(function(r){return (r&&r.san!=null)?r.san:String(r);});
-  h+='<div class="section"><div class="loading">'+T('pgn_partial_parse_notice')
-        +' ('+parsed.rejectedSan.length+': '+_escFEN(_rejNames.join(', '))
-        +(parsed.rejectedSan.length>5?' …':'')+')</div></div>';
-  return h;
-}
-
-function _rsPositionStats(parsed,moves){
-  let h='';
-  h+='<div class="section"><h2>'+T('position_stats')+'</h2><div class="stats-grid">';
-  h+='<div class="stat-item"><div class="label">'+T('total_moves')+'</div><div class="value">'+moves.length+'</div></div>';
-  if(moves.length>0){
-      const finalMat=calcMaterial(moves[moves.length-1].state.board);
-      h+='<div class="stat-item"><div class="label">'+T('material')+'</div><div class="value">'+(finalMat>0?'+':'')+finalMat+'</div></div>';
-    }else if(parsed.initialState){
-      // v1.0.3: FEN selected — show material from the initial position
-      const initMat=calcMaterial(parsed.initialState.board);
-      h+='<div class="stat-item"><div class="label">'+T('material')+'</div><div class="value">'+(initMat>0?'+':'')+initMat+'</div></div>';
-    }
-  h+='</div></div>';
-  return h;
-}
-
-function _rsMoveQuality__p0(S,parsed,evalData){
-  S.h+='<div class="section"><h2>'+T('move_quality')+'</h2>';
-  S.wCPL=[]; S.bCPL=[];
-  S.classifications={brilliant:0,great:0,good:0,book:0,inaccuracy:0,mistake:0,blunder:0};
-}
-
-function _rsMoveQuality__p1(S,parsed,evalData){
-_rsMoveQuality__p1_q0(S,parsed,evalData);
-}
-
-function _rsMoveQuality__p1_q0(S,parsed,evalData){
-_rsMoveQuality__p1_q0_q0(S,parsed,evalData);
-}
-
-function _rsMoveQuality__p1_q0_q0(S,parsed,evalData){
-_rsMoveQuality__p1_q0_q0_q0(S,parsed,evalData);
-}
-
-function _rsMoveQuality__p1_q0_q0_q0(S,parsed,evalData){
-for(let i=0;i<S.moves.length;i++){
+function _rsMoveQualityCalc(parsed,moves,evalData){
+  let wCPL=[],bCPL=[];
+  let classifications={brilliant:0,great:0,good:0,book:0,inaccuracy:0,mistake:0,blunder:0};
+  for(let i=0;i<moves.length;i++){
         const pair=_statsMoveEvalPair(parsed,evalData,i);
         if(!pair||!pair.before||!pair.after)continue;
         const prevEv=_statsEvalWhiteValue(pair.before);
@@ -3571,769 +3529,112 @@ for(let i=0;i<S.moves.length;i++){
         //   draw terminal (the main app shows none).
         if(!_statsPairHasNoCpClass(pair)){
           const cls=classifyMove(delta,isWhite);
-          S.classifications[cls.cls]++;
+          classifications[cls.cls]++;
         }
         const cpDelta=_statsEvalOrdinaryDelta(pair);
         if(cpDelta===null)continue;
-        if(isWhite)S.wCPL.push(Math.max(0,-cpDelta));
-        else S.bCPL.push(Math.max(0,cpDelta));
+        if(isWhite)wCPL.push(Math.max(0,-cpDelta));
+        else bCPL.push(Math.max(0,cpDelta));
       }
+  return {wCPL:wCPL,bCPL:bCPL,classifications:classifications};
 }
 
-function _rsMoveQuality__p2(S,parsed,evalData){
-  S.avgW=S.wCPL.length?S.wCPL.reduce((a,b)=>a+b,0)/S.wCPL.length:0;
-  S.avgB=S.bCPL.length?S.bCPL.reduce((a,b)=>a+b,0)/S.bCPL.length:0;
-  S.h+='<div class="stats-grid">';
-  S.h+='<div class="stat-item"><div class="label">'+T('white_accuracy')+'</div><div class="value white">'+(S.wCPL.length?(calcAccuracy(S.avgW)+'%'):'—')+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+T('black_accuracy')+'</div><div class="value black">'+(S.bCPL.length?(calcAccuracy(S.avgB)+'%'):'—')+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+T('avg_cpl')+' W</div><div class="value">'+S.avgW.toFixed(0)+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+T('avg_cpl')+' B</div><div class="value">'+S.avgB.toFixed(0)+'</div></div>';
-  S.h+='</div>';
-  S.h+='<div style="margin-top:12px">';
+function _rsMoveQualityHtml(wCPL,bCPL,classifications){
+  let h='';
+  h+='<div class="section"><h2>'+T('move_quality')+'</h2>';
+  const avgW=wCPL.length?wCPL.reduce((a,b)=>a+b,0)/wCPL.length:0;
+  const avgB=bCPL.length?bCPL.reduce((a,b)=>a+b,0)/bCPL.length:0;
+  h+='<div class="stats-grid">';
+  h+='<div class="stat-item"><div class="label">'+T('white_accuracy')+'</div><div class="value white">'+(wCPL.length?(calcAccuracy(avgW)+'%'):'—')+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+T('black_accuracy')+'</div><div class="value black">'+(bCPL.length?(calcAccuracy(avgB)+'%'):'—')+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+T('avg_cpl')+' W</div><div class="value">'+avgW.toFixed(0)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+T('avg_cpl')+' B</div><div class="value">'+avgB.toFixed(0)+'</div></div>';
+  h+='</div>';
+  h+='<div style="margin-top:12px">';
   for(const cls of ['brilliant','great','good','book','inaccuracy','mistake','blunder']){
-        S.h+='<span class="classification '+cls+'">'+T(cls)+': '+S.classifications[cls]+'</span> ';
+        h+='<span class="classification '+cls+'">'+T(cls)+': '+classifications[cls]+'</span> ';
       }
-  S.h+='</div>';
-  S.h+='<div class="mq-pov-note" style="font-size:.72rem;color:var(--muted);margin-top:8px">'+_escFEN(T('mq_pov_note'))+'</div>';
-  S.h+='</div>';
+  h+='</div>';
+  h+='<div class="mq-pov-note" style="font-size:.72rem;color:var(--muted);margin-top:8px">'+_escFEN(T('mq_pov_note'))+'</div>';
+  h+='</div>';
+  return h;
 }
 
-function _rsMoveQuality(moves,parsed,evalData){
+function _rsMoveQuality(parsed,moves,evalData){
   if(!(evalData&&evalData.some(e=>e)))return '';
-  const S={h:'',moves:moves};
-    _rsMoveQuality__p0(S,parsed,evalData);
-  _rsMoveQuality__p1(S,parsed,evalData);
-  _rsMoveQuality__p2(S,parsed,evalData);
-  return S.h;
+  const {wCPL,bCPL,classifications}=_rsMoveQualityCalc(parsed,moves,evalData);
+  return _rsMoveQualityHtml(wCPL,bCPL,classifications);
 }
 
-function _rsEvalTrend__p0(S,parsed,evalData){
-  S.h+='<div class="section"><h2>'+T('eval_trend')+'</h2>';
-  S.h+=renderEvalChart(_statsEvalDataForMoves(parsed,evalData));
-  S.h+='<div class="stats-trend-player-summary" data-player-report-summary="1" style="font-size:.76rem;color:var(--muted);margin-top:4px">'+_escFEN(T('trend_pov_hint')||'Eval trend (White perspective): positive above 0 = White advantage, negative below 0 = Black advantage')+'</div>';
-  S.h+='</div>';
-}
-
-function _rsEvalTrend(moves,parsed,evalData){
+function _rsEvalTrend(parsed, evalData){
   if(!(evalData&&evalData.some(e=>e)))return '';
-  const S={h:'',moves:moves};
-    _rsEvalTrend__p0(S,parsed,evalData);
-  return S.h;
-}
-
-function _rsMaterialBalance__p0(S){
-  S.h+='<div class="section"><h2>'+T('material_balance')+'</h2>';
-  S.h+=renderMaterialChart(S.moves);
-  S.h+='</div>';
+  let h='';
+  h+='<div class="section"><h2>'+T('eval_trend')+'</h2>';
+  h+=renderEvalChart(_statsEvalDataForMoves(parsed,evalData));
+  h+='<div class="stats-trend-player-summary" data-player-report-summary="1" style="font-size:.76rem;color:var(--muted);margin-top:4px">'+_escFEN(T('trend_pov_hint')||'Eval trend (White perspective): positive above 0 = White advantage, negative below 0 = Black advantage')+'</div>';
+  h+='</div>';
+  return h;
 }
 
 function _rsMaterialBalance(moves){
   if(!(moves.length>0))return '';
-  const S={h:'',moves:moves};
-    _rsMaterialBalance__p0(S);
-  return S.h;
+  let h='';
+  h+='<div class="section"><h2>'+T('material_balance')+'</h2>';
+  h+=renderMaterialChart(moves);
+  h+='</div>';
+  return h;
 }
 
-function _rsPieceActivity__p0(S,parsed){
-  S.h+='<div class="section"><h2>'+(T('piece_activity')||'Piece Activity')+'</h2>';
-  S.pieceMoves={white:{pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0},
+function _rsPieceActivityCalc(parsed,moves){
+  const pieceMoves={white:{pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0},
                         black:{pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0}};
-  S.captures={white:0,black:0};
-  S.checks=0; S.checkmates=0; S.castles={white:0,black:0}; S.promotions=0;
-}
-
-function _rsPieceActivity__p1(S,parsed){
-_rsPieceActivity__p1_q0(S,parsed);
-}
-
-function _rsPieceActivity__p1_q0(S,parsed){
-_rsPieceActivity__p1_q0_q0(S,parsed);
-}
-
-function _rsPieceActivity__p1_q0_q0(S,parsed){
-_rsPieceActivity__p1_q0_q0_q0(S,parsed);
-}
-
-function _rsPieceActivity__p1_q0_q0_q0(S,parsed){
-for(let i=0;i<S.moves.length;i++){
-        const m=S.moves[i];
-        if(m.piece&&S.pieceMoves[m.piece.color]){
-          S.pieceMoves[m.piece.color][m.piece.type]++;
+  let captures={white:0,black:0};
+  let checks=0,checkmates=0,castles={white:0,black:0},promotions=0;
+  for(let i=0;i<moves.length;i++){
+        const m=moves[i];
+        if(m.piece&&pieceMoves[m.piece.color]){
+          pieceMoves[m.piece.color][m.piece.type]++;
         }
         if(m.captured){
-          if(moverIsWhite(i,parsed))S.captures.white++;else S.captures.black++;
+          if(moverIsWhite(i,parsed))captures.white++;else captures.black++;
         }
         // R-24: SAN '#' is also a check. Count it in the overall check total
         // while retaining a separate checkmate total for the visible breakdown.
-        if(m.notation&&(m.notation.includes('+')||m.notation.includes('#')))S.checks++;
-        if(m.notation&&m.notation.includes('#'))S.checkmates++;
+        if(m.notation&&(m.notation.includes('+')||m.notation.includes('#')))checks++;
+        if(m.notation&&m.notation.includes('#'))checkmates++;
         if(m.notation&&(m.notation.includes('O-O')||m.notation.includes('0-0'))){
-          if(moverIsWhite(i,parsed))S.castles.white++;else S.castles.black++;
+          if(moverIsWhite(i,parsed))castles.white++;else castles.black++;
         }
-        if(m.notation&&m.notation.includes('='))S.promotions++;
+        if(m.notation&&m.notation.includes('='))promotions++;
       }
+  return {pieceMoves:pieceMoves,captures:captures,checks:checks,checkmates:checkmates,castles:castles,promotions:promotions};
 }
 
-function _rsPieceActivity__p2(S,parsed){
-  S.h+='<div class="stats-grid">';
-  S.h+='<div class="stat-item"><div class="label">'+(T('captures')||'Captures')+'</div><div class="value">'+(S.captures.white+S.captures.black)+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+(T('checks')||'Checks')+'</div><div class="value">'+S.checks+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+(T('checkmates')||'Checkmates')+'</div><div class="value">'+S.checkmates+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+(T('castles')||'Castles')+'</div><div class="value">'+(S.castles.white+S.castles.black)+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+(T('promotions')||'Promotions')+'</div><div class="value">'+S.promotions+'</div></div>';
-  S.h+='</div>';
-  S.h+='<table style="margin-top:10px"><tr><th>'+(T('piece_type')||'Piece')+'</th><th>'+(T('white')||'White')+'</th><th>'+(T('black')||'Black')+'</th><th>'+(T('total')||'Total')+'</th></tr>';
-}
-
-function _rsPieceActivity__p3(S,parsed){
-  S.pieceNames={pawn:(T('pawn')||'Pawn'),knight:(T('knight')||'Knight'),bishop:(T('bishop')||'Bishop'),rook:(T('rook')||'Rook'),queen:(T('queen')||'Queen'),king:(T('king')||'King')};
+function _rsPieceActivityHtml(pieceMoves,captures,checks,checkmates,castles,promotions){
+  let h='';
+  h+='<div class="section"><h2>'+(T('piece_activity')||'Piece Activity')+'</h2>';
+  h+='<div class="stats-grid">';
+  h+='<div class="stat-item"><div class="label">'+(T('captures')||'Captures')+'</div><div class="value">'+(captures.white+captures.black)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('checks')||'Checks')+'</div><div class="value">'+checks+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('checkmates')||'Checkmates')+'</div><div class="value">'+checkmates+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('castles')||'Castles')+'</div><div class="value">'+(castles.white+castles.black)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('promotions')||'Promotions')+'</div><div class="value">'+promotions+'</div></div>';
+  h+='</div>';
+  h+='<table style="margin-top:10px"><tr><th>'+(T('piece_type')||'Piece')+'</th><th>'+(T('white')||'White')+'</th><th>'+(T('black')||'Black')+'</th><th>'+(T('total')||'Total')+'</th></tr>';
+  const pieceNames={pawn:(T('pawn')||'Pawn'),knight:(T('knight')||'Knight'),bishop:(T('bishop')||'Bishop'),rook:(T('rook')||'Rook'),queen:(T('queen')||'Queen'),king:(T('king')||'King')};
   for(const pt of ['pawn','knight','bishop','rook','queen','king']){
-        const w=S.pieceMoves.white[pt],b=S.pieceMoves.black[pt];
-        S.h+='<tr><td>'+S.pieceNames[pt]+'</td><td>'+w+'</td><td>'+b+'</td><td>'+(w+b)+'</td></tr>';
+        const w=pieceMoves.white[pt],b=pieceMoves.black[pt];
+        h+='<tr><td>'+pieceNames[pt]+'</td><td>'+w+'</td><td>'+b+'</td><td>'+(w+b)+'</td></tr>';
       }
-  S.h+='</table>';
-  S.h+='</div>';
+  h+='</table>';
+  h+='</div>';
+  return h;
 }
 
-function _rsPieceActivity(moves,parsed){
+function _rsPieceActivity(parsed,moves){
   if(!(moves.length>0))return '';
-  const S={h:'',moves:moves};
-    _rsPieceActivity__p0(S,parsed);
-  _rsPieceActivity__p1(S,parsed);
-  _rsPieceActivity__p2(S,parsed);
-  _rsPieceActivity__p3(S,parsed);
-  return S.h;
-}
-
-function _rsOpeningRepertoire__p0(S,parsed,evalData){
-  S.h+='<div class="section"><h2>'+(T('opening_repertoire')||'Opening Repertoire')+'</h2>';
-  S.openingPlies=Math.min(8,S.moves.length);
-  S.firstMoves='';
-  for(let i=0;i<S.openingPlies;i++){
-        const m=S.moves[i];
-        const moveNum=_statsMoveNumber(parsed,i);
-        if(moverIsWhite(i,parsed))S.firstMoves+=moveNum+'. ';
-        // v1.1.2 PHASE 71 (security): escape notation before HTML insertion
-        // (defense-in-depth — notation is engine-generated, but the CSP switch
-        // to 'unsafe-inline' means any unescaped payload would execute).
-        S.firstMoves+=_escFEN(m.notation)+' ';
-      }
-  S.h+='<p style="font-size:.85rem;color:var(--text);margin-bottom:8px">'+S.firstMoves.trim()+'</p>';
-  S.wDev=0; S.bDev=0;
-}
-
-function _rsOpeningRepertoire__p1(S,parsed,evalData){
-  for(let i=0;i<S.moves.length;i++){
-        const m=S.moves[i];
-        if(m.piece&&(m.piece.type==='knight'||m.piece.type==='bishop')){
-          if(m.piece.color==='white')S.wDev++;
-          else S.bDev++;
-        }
-        if(i>=15)break; // Only count opening phase
-      }
-  S.h+='<div class="stats-grid">';
-}
-
-function _rsOpeningRepertoire__p2(S,parsed,evalData){
-  S.h+='<div class="stat-item"><div class="label">'+(T('white_development')||'W Development')+'</div><div class="value white">'+S.wDev+' '+(T('minor_moves')||'minor')+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+(T('black_development')||'B Development')+'</div><div class="value black">'+S.bDev+' '+(T('minor_moves')||'minor')+'</div></div>';
-  S.h+='</div>';
-  S.h+='</div>';
-}
-
-function _rsOpeningRepertoire(moves,parsed,evalData){
-  if(!(moves.length>=2))return '';
-  const S={h:'',moves:moves};
-    _rsOpeningRepertoire__p0(S,parsed,evalData);
-  _rsOpeningRepertoire__p1(S,parsed,evalData);
-  _rsOpeningRepertoire__p2(S,parsed,evalData);
-  return S.h;
-}
-
-function _rsPawnStructure__p0(S,parsed){
-  S.h+='<div class="section"><h2>'+(T('pawn_structure')||'Pawn Structure')+'</h2>';
-  S.finalBoard=S.moves[S.moves.length-1].state.board;
-  S.wDoubled=0; S.bDoubled=0; S.wIsolated=0; S.bIsolated=0; S.wPassed=0; S.bPassed=0;
-  S.wPawns=[]; S.bPawns=[];
-}
-
-function _rsPawnStructure__p1(S,parsed){
-  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-        const p=S.finalBoard[r][c];
-        if(p&&p.type==='pawn'){
-          if(p.color==='white')S.wPawns.push({r,c});else S.bPawns.push({r,c});
-        }
-      }
-}
-
-function _rsPawnStructure__p2(S,parsed){
-  for(let c=0;c<8;c++){
-        const wInFile=S.wPawns.filter(p=>p.c===c);
-        const bInFile=S.bPawns.filter(p=>p.c===c);
-        if(wInFile.length>1)S.wDoubled+=wInFile.length-1;
-        if(bInFile.length>1)S.bDoubled+=bInFile.length-1;
-      }
-  for(const p of S.wPawns){
-        const hasAdjacent=S.wPawns.some(p2=>p2.c!==p.c&&Math.abs(p2.c-p.c)===1);
-        if(!hasAdjacent)S.wIsolated++;
-      }
-  for(const p of S.bPawns){
-        const hasAdjacent=S.bPawns.some(p2=>p2.c!==p.c&&Math.abs(p2.c-p.c)===1);
-        if(!hasAdjacent)S.bIsolated++;
-      }
-}
-
-function _rsPawnStructure__p3(S,parsed){
-  for(const p of S.wPawns){
-        const isPassed=!S.bPawns.some(bp=>bp.c>=p.c-1&&bp.c<=p.c+1&&bp.r<p.r);
-        if(isPassed)S.wPassed++;
-      }
-  for(const p of S.bPawns){
-        const isPassed=!S.wPawns.some(wp=>wp.c>=p.c-1&&wp.c<=p.c+1&&wp.r>p.r);
-        if(isPassed)S.bPassed++;
-      }
-  S.h+='<div class="stats-grid">';
-  S.h+='<div class="stat-item"><div class="label">'+(T('doubled')||'Doubled')+'</div><div class="value">W:'+S.wDoubled+' B:'+S.bDoubled+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+(T('isolated')||'Isolated')+'</div><div class="value">W:'+S.wIsolated+' B:'+S.bIsolated+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+(T('passed')||'Passed')+'</div><div class="value">W:'+S.wPassed+' B:'+S.bPassed+'</div></div>';
-  S.h+='</div>';
-  S.h+='</div>';
-}
-
-function _rsPawnStructure(moves,parsed){
-  if(!(moves.length>0))return '';
-  const S={h:'',moves:moves};
-    _rsPawnStructure__p0(S,parsed);
-  _rsPawnStructure__p1(S,parsed);
-  _rsPawnStructure__p2(S,parsed);
-  _rsPawnStructure__p3(S,parsed);
-  return S.h;
-}
-
-function _rsCenterControl__p0(S,parsed){
-  S.h+='<div class="section"><h2>'+(T('center_control')||'Center Control')+'</h2>';
-  S.wCenter=0; S.bCenter=0;
-}
-
-function _rsCenterControl__p1(S,parsed){
-_rsCenterControl__p1_q0(S,parsed);
-}
-
-function _rsCenterControl__p1_q0(S,parsed){
-_rsCenterControl__p1_q0_q0(S,parsed);
-}
-
-function _rsCenterControl__p1_q0_q0(S,parsed){
-_rsCenterControl__p1_q0_q0_q0(S,parsed);
-}
-
-function _rsCenterControl__p1_q0_q0_q0(S,parsed){
-for(let i=0;i<S.moves.length;i++){
-        const m=S.moves[i];
-        if(m.to){
-          // m.to is {row, col} — center squares: d4(4,3), e4(4,4), d5(3,3), e5(3,4)
-          const r=m.to.row,c=m.to.col;
-          if((r===4&&c===3)||(r===4&&c===4)||(r===3&&c===3)||(r===3&&c===4)){
-            if(moverIsWhite(i,parsed))S.wCenter++;else S.bCenter++;
-          }
-        }
-      }
-}
-
-function _rsCenterControl__p2(S,parsed){
-  S.h+='<div class="stats-grid">';
-  S.h+='<div class="stat-item"><div class="label">'+(T('white_center')||'W Center Moves')+'</div><div class="value white">'+S.wCenter+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+(T('black_center')||'B Center Moves')+'</div><div class="value black">'+S.bCenter+'</div></div>';
-  S.h+='</div>';
-  S.h+='</div>';
-}
-
-function _rsCenterControl(moves,parsed){
-  if(!(moves.length>0))return '';
-  const S={h:'',moves:moves};
-    _rsCenterControl__p0(S,parsed);
-  _rsCenterControl__p1(S,parsed);
-  _rsCenterControl__p2(S,parsed);
-  return S.h;
-}
-
-function _rsKingSafety__p0(S,parsed){
-  S.h+='<div class="section"><h2>'+(T('king_safety')||'King Safety')+'</h2>';
-  S.wChecks=0; S.bChecks=0; S.wKingMoves=0; S.bKingMoves=0;
-}
-
-function _rsKingSafety__p1(S,parsed){
-_rsKingSafety__p1_q0(S,parsed);
-}
-
-function _rsKingSafety__p1_q0(S,parsed){
-_rsKingSafety__p1_q0_q0(S,parsed);
-}
-
-function _rsKingSafety__p1_q0_q0(S,parsed){
-_rsKingSafety__p1_q0_q0_q0(S,parsed);
-}
-
-function _rsKingSafety__p1_q0_q0_q0(S,parsed){
-for(let i=0;i<S.moves.length;i++){
-        const m=S.moves[i];
-        // v1.2.4 round-125: same judgement as the total-check counter — '#' is a check
-        //   too, so the per-side split must not disagree with the total.
-        if(m.notation&&(m.notation.includes('+')||m.notation.includes('#'))){
-          if(moverIsWhite(i,parsed))S.wChecks++;else S.bChecks++;
-        }
-        if(m.piece&&m.piece.type==='king'){
-          if(moverIsWhite(i,parsed))S.wKingMoves++;else S.bKingMoves++;
-        }
-      }
-}
-
-function _rsKingSafety__p2(S,parsed){
-  S.h+='<div class="stats-grid">';
-  S.h+='<div class="stat-item"><div class="label">'+(T('checks_given')||'Checks Given')+'</div><div class="value">W:'+S.wChecks+' B:'+S.bChecks+'</div></div>';
-  S.h+='<div class="stat-item"><div class="label">'+(T('king_moves')||'King Moves')+'</div><div class="value">W:'+S.wKingMoves+' B:'+S.bKingMoves+'</div></div>';
-  S.h+='</div>';
-  S.h+='</div>';
-}
-
-function _rsKingSafety(moves,parsed){
-  if(!(moves.length>0))return '';
-  const S={h:'',moves:moves};
-    _rsKingSafety__p0(S,parsed);
-  _rsKingSafety__p1(S,parsed);
-  _rsKingSafety__p2(S,parsed);
-  return S.h;
-}
-
-function _rsGameComplexity__p0(S,parsed,evalData){
-  S.h+='<div class="section"><h2>'+(T('game_complexity')||'Game Complexity')+'</h2>';
-  S.validEvals=evalData.filter(e=>e&&!_statsEvalIsTerminal(e)&&!_statsEvalIsMate(e)).map(e=>_statsEvalWhiteValue(e)).filter(v=>v!==null);
-}
-
-function _rsGameComplexity__p1(S,parsed,evalData){
-_rsGameComplexity__p1_q0(S,parsed,evalData);
-}
-
-function _rsGameComplexity__p1_q0(S,parsed,evalData){
-_rsGameComplexity__p1_q0_q0(S,parsed,evalData);
-}
-
-function _rsGameComplexity__p1_q0_q0(S,parsed,evalData){
-_rsGameComplexity__p1_q0_q0_q0(S,parsed,evalData);
-}
-
-function _rsGameComplexity__p1_q0_q0_q0(S,parsed,evalData){
-if(S.validEvals.length>=2){
-        // Volatility: standard deviation of eval changes
-        const changes=[];
-        for(let i=1;i<S.validEvals.length;i++){
-          changes.push(Math.abs(S.validEvals[i]-S.validEvals[i-1]));
-        }
-        const avgChange=changes.reduce((a,b)=>a+b,0)/changes.length;
-        const variance=changes.reduce((a,b)=>a+(b-avgChange)*(b-avgChange),0)/changes.length;
-        const stdDev=Math.sqrt(variance);
-        // Lead swings: number of times the eval crosses zero
-        let swings=0;
-        for(let i=1;i<S.validEvals.length;i++){
-          if((S.validEvals[i-1]>50&&S.validEvals[i]<-50)||(S.validEvals[i-1]<-50&&S.validEvals[i]>50))swings++;
-        }
-        // Advantage duration: how many plies one side was ahead
-        let wAhead=0,bAhead=0;
-        for(const e of S.validEvals){
-          if(e>50)wAhead++;else if(e<-50)bAhead++;
-        }
-        S.h+='<div class="stats-grid">';
-        S.h+='<div class="stat-item"><div class="label">'+(T('volatility')||'Volatility')+'</div><div class="value">'+stdDev.toFixed(0)+' cp</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('lead_swings')||'Lead Swings')+'</div><div class="value">'+swings+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('white_advantage')||'W Advantage Ply')+'</div><div class="value white">'+wAhead+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('black_advantage')||'B Advantage Ply')+'</div><div class="value black">'+bAhead+'</div></div>';
-        S.h+='</div>';
-      }
-}
-
-function _rsGameComplexity__p2(S,parsed,evalData){
-  S.h+='</div>';
-}
-
-function _rsGameComplexity(moves,parsed,evalData){
-  if(!(evalData&&evalData.some(e=>e)))return '';
-  const S={h:'',moves:moves};
-    _rsGameComplexity__p0(S,parsed,evalData);
-  _rsGameComplexity__p1(S,parsed,evalData);
-  _rsGameComplexity__p2(S,parsed,evalData);
-  return S.h;
-}
-
-function _rsHeatmapSection__p0(S,parsed){
-  S._boards=[];
-  S._st0=parsed.startFEN?fenToState(parsed.startFEN):initState();
-  if(S._st0)S._boards.push(S._st0.board);
-  for(let i=0;i<S.moves.length;i++){
-        const m=S.moves[i];
-        if(m&&m.state&&m.state.board)S._boards.push(m.state.board);
-      }
-  S._hmHash=S._boards.length|0;
-}
-
-function _rsHeatmapSection__p1(S,parsed){
-_rsHeatmapSection__p1_q0(S,parsed);
-}
-
-function _rsHeatmapSection__p1_q0(S,parsed){
-_rsHeatmapSection__p1_q0_q0(S,parsed);
-}
-
-function _rsHeatmapSection__p1_q0_q0(S,parsed){
-_rsHeatmapSection__p1_q0_q0_q0(S,parsed);
-}
-
-function _rsHeatmapSection__p1_q0_q0_q0(S,parsed){
-for(var _bi=0;_bi<S._boards.length;_bi++){
-        var _bd=S._boards[_bi];
-        for(var _hr=0;_hr<8;_hr++)for(var _hc=0;_hc<8;_hc++){
-          var _hp=(_bd&&_bd[_hr])?_bd[_hr][_hc]:null;
-          var _code=_hp?(_hp.type.charCodeAt(0)*2+(_hp.color==='white'?0:1)):0;
-          S._hmHash=((S._hmHash*31)+_code)|0;
-        }
-      }
-}
-
-function _rsHeatmapSection__p2(S,parsed){
-  S._hmKey=S._boards.length+':'+S._hmHash+':'+
-        (S._boards[0]?JSON.stringify(S._boards[0]):'')+':'+
-        (S._boards[S._boards.length-1]?JSON.stringify(S._boards[S._boards.length-1]):'');
-  S._hmRequestedGeneration=_heatmapGeneration;
-  _heatmapRequestedKey=S._hmKey;
-  S._hmCached=_heatmapCacheKey===S._hmKey&&_heatmapCacheResult;
-  S._ctrlW=undefined; S._ctrlB=undefined; S._posCount=undefined;
-  if(S._hmCached){
-        _heatmapLatestRequest=null;
-        S._ctrlW=_heatmapCacheResult.ctrlW;
-        S._ctrlB=_heatmapCacheResult.ctrlB;
-        S._posCount=_heatmapCacheResult.posCount;
-      }else if(_heatmapFailedKey===S._hmKey){
-        _heatmapLatestRequest=null;
-        // v1.2.3 round-48 (ROB-3): the computation for THIS exact key already
-        // failed (worker crash/timeout). Show a user-visible notice instead of
-        // silently omitting the whole heatmap section, and do NOT retrigger
-        // the failing computation on every render.
-        S.h+='<div class="section"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2>';
-        S.h+='<div class="loading">'+T('heatmap_failed')+'</div>';
-        S.h+='</div>';
-        S._posCount=0;
-      }else{
-        // A re-render while this exact request is pending must not enqueue a
-        // duplicate worker task. A different key gets a new identity; older
-        // completions then become harmless no-ops, including A→B→A ordering.
-        var _hmRequest=_heatmapLatestRequest;
-        if(!_hmRequest||_hmRequest.key!==S._hmKey||_hmRequest.generation!==S._hmRequestedGeneration){
-          _hmRequest={key:S._hmKey,generation:S._hmRequestedGeneration};
-          _heatmapLatestRequest=_hmRequest;
-          _computeHeatmapStatsAsync(S._boards).then(function(res){
-            if(_heatmapLatestRequest!==_hmRequest)return;
-            _heatmapLatestRequest=null;
-            if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
-            _heatmapCacheKey=_hmRequest.key;
-            _heatmapCacheResult=res.result;
-            _heatmapFailedKey=null;
-            // Re-render only the selection that owns this completion.
-            try{render();}catch(e){console.warn('Heatmap re-render failed:',e);}
-          }).catch(function(e){
-            if(_heatmapLatestRequest!==_hmRequest)return;
-            _heatmapLatestRequest=null;
-            if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
-            console.warn('Heatmap worker failed:',e);
-            _heatmapFailedKey=_hmRequest.key;
-            try{render();}catch(_e){console.warn('Heatmap failure re-render failed:',_e);}
-          });
-        }
-        // Show placeholder for this render
-        S.h+='<div class="section" data-heatmap-pending="1" role="status"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2><div class="loading">'+_escFEN(T('computing_heatmap'))+'</div></div>';
-        S._posCount=0;
-      }
-}
-
-function _rsHeatmapSection__p3(S,parsed){
-_rsHeatmapSection__p3_q0(S,parsed);
-}
-
-function _rsHeatmapSection__p3_q0(S,parsed){
-_rsHeatmapSection__p3_q0_q0(S,parsed);
-}
-
-function _rsHeatmapSection__p3_q0_q0(S,parsed){
-_rsHeatmapSection__p3_q0_q0_q0(S,parsed);
-}
-
-function _rsHeatmapSection__p3_q0_q0_q0(S,parsed){
-if(S._posCount>0){
-      S.h+='<div class="section"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2>';
-      S.h+='<div style="font-size:.78rem;color:var(--muted);margin-bottom:10px">'+(T('heatmap_stats_desc')||'Aggregated per-square control across all positions in the game. Each square shows (White avg, Black avg) attackers.')+'</div>';
-        // Find strongest/weakest squares for each side
-        let wBest={r:-1,c:-1,v:-1},wWorst={r:-1,c:-1,v:Infinity};
-        let bBest={r:-1,c:-1,v:-1},bWorst={r:-1,c:-1,v:Infinity};
-        for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-          const wv=S._ctrlW[r][c]/S._posCount;
-          const bv=S._ctrlB[r][c]/S._posCount;
-          if(wv>wBest.v)wBest={r,c,v:wv};
-          if(wv<wWorst.v)wWorst={r,c,v:wv};
-          if(bv>bBest.v)bBest={r,c,v:bv};
-          if(bv<bWorst.v)bWorst={r,c,v:bv};
-        }
-        const sqName=(r,c)=>String.fromCharCode(97+c)+(8-r);
-        // Render the average control heatmap as an 8x8 grid
-        S.h+='<div style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:8px;margin-bottom:10px">';
-        S.h+='<div style="font-size:.7rem;color:var(--muted);margin-bottom:6px">'+(T('avg_control_heatmap')||'Average Control Heatmap (W vs B)')+'</div>';
-        S.h+='<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:1px;background:#3a2a1a;padding:2px;border-radius:4px;font-size:.55rem;text-align:center">';
-        for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-          const wv=S._ctrlW[r][c]/S._posCount;
-          const bv=S._ctrlB[r][c]/S._posCount;
-          const total=wv+bv;
-          const net=wv-bv; // positive = white-leaning
-          // Color: HSL with hue 280 (purple) at neutral, blue-ish for white-leaning, red-ish for black-leaning
-          let bg;
-          if(total<0.05){bg='#f5e6c8';}
-          else{
-            const intensity=Math.min(1,total/4); // up to 4 attackers avg → full saturation
-            // Hue: 200 (blue) for strong white, 0 (red) for strong black, 280 (purple) at neutral
-            // v1.2.4 round-180 (D09): bright tiles with dark text (>=4.5:1 on every cell).
-            const hue=net>=0?(200-30*net):(360+30*net);
-            const sat=45+intensity*40;
-            const lit=86-intensity*10;
-            bg='hsl('+Math.round(hue)+','+Math.round(sat)+'%,'+Math.round(lit)+'%)';
-          }
-          // v1.0.4 Rev34: Add coordinate label (e.g. "a8", "e4") at top of each cell, centered.
-          const coord=String.fromCharCode(97+c)+(8-r);
-          S.h+='<div class="heat-cell" style="background:'+bg+';padding:2px 1px;font-weight:600;min-height:32px;display:flex;flex-direction:column;justify-content:center;align-items:center;position:relative">'+
-            '<span class="heat-coord" style="font-size:.45rem;font-weight:700;line-height:1;margin-bottom:1px">'+coord+'</span>'+
-            '<span>'+wv.toFixed(1)+'<span style="opacity:.5">/</span>'+bv.toFixed(1)+'</span>'+
-            '</div>';
-        }
-        S.h+='</div></div>';
-        // Summary stats
-        S.h+='<div class="stats-grid">';
-        S.h+='<div class="stat-item"><div class="label">'+(T('positions_analyzed')||'Positions Analyzed')+'</div><div class="value">'+S._posCount+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('white_strongest_sq')||'W Strongest Sq')+'</div><div class="value white">'+sqName(wBest.r,wBest.c)+' ('+wBest.v.toFixed(2)+')</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('black_strongest_sq')||'B Strongest Sq')+'</div><div class="value black">'+sqName(bBest.r,bBest.c)+' ('+bBest.v.toFixed(2)+')</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('white_weakest_sq')||'W Weakest Sq')+'</div><div class="value">'+sqName(wWorst.r,wWorst.c)+' ('+wWorst.v.toFixed(2)+')</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('black_weakest_sq')||'B Weakest Sq')+'</div><div class="value">'+sqName(bWorst.r,bWorst.c)+' ('+bWorst.v.toFixed(2)+')</div></div>';
-        S.h+='</div>';
-        // Center control trend (avg over all positions for d4,e4,d5,e5)
-        const centerSqs=[[4,3],[4,4],[3,3],[3,4]];
-        let wCenterAvg=0,bCenterAvg=0;
-        for(const[r,c] of centerSqs){wCenterAvg+=S._ctrlW[r][c]/S._posCount;bCenterAvg+=S._ctrlB[r][c]/S._posCount;}
-        wCenterAvg/=4;bCenterAvg/=4;
-        S.h+='<div class="stats-grid" style="margin-top:8px">';
-        S.h+='<div class="stat-item"><div class="label">'+(T('center_w_avg')||'Center W Avg')+'</div><div class="value white">'+wCenterAvg.toFixed(2)+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('center_b_avg')||'Center B Avg')+'</div><div class="value black">'+bCenterAvg.toFixed(2)+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('center_net')||'Center Net (W-B)')+'</div><div class="value">'+(wCenterAvg-bCenterAvg>=0?'+':'')+(wCenterAvg-bCenterAvg).toFixed(2)+'</div></div>';
-        S.h+='</div>';
-      S.h+='</div>';
-      }
-}
-
-function _rsHeatmapSection(moves,parsed){
-  if(!(moves.length>0)){
-_heatmapRequestedKey=null;
-_heatmapLatestRequest=null;
-    return '';
-  }
-  const S={h:'',moves:moves};
-    _rsHeatmapSection__p0(S,parsed);
-  _rsHeatmapSection__p1(S,parsed);
-  _rsHeatmapSection__p2(S,parsed);
-  _rsHeatmapSection__p3(S,parsed);
-  return S.h;
-}
-
-function _rsVisualAnnotations__p0(S,parsed){
-  S.pgnText='';
-  if(typeof _payload!=='undefined'&&_payload&&_payload.pgn){S.pgnText+=_payload.pgn;}
-  if(typeof window!=='undefined'&&window._statsPGNText){S.pgnText+='\n'+window._statsPGNText;}
-  S._effectivePgnText=S.pgnText;
-  try{
-        if(typeof _selectedMoveIdx!=='undefined'&&_selectedMoveIdx>=0
-           &&!(typeof _variationMoves!=='undefined'&&_variationMoves)
-           &&!(typeof _fenSelected!=='undefined'&&_fenSelected)){
-          S._effectivePgnText=_slicePGNAtMove(S.pgnText,_selectedMoveIdx+1);
-        }
-      }catch(e){S._effectivePgnText=S.pgnText;}
-  S._vaPayload=(typeof _payload!=='undefined'&&_payload&&_payload.visualAnnotations)?_payload.visualAnnotations:null;
-}
-
-function _rsVisualAnnotations__p1(S,parsed){
-  S._cutoffIdx=(typeof _selectedMoveIdx!=='undefined'&&_selectedMoveIdx>=0
-           &&!(typeof _variationMoves!=='undefined'&&_variationMoves)
-           &&!(typeof _fenSelected!=='undefined'&&_fenSelected))?_selectedMoveIdx:-1;
-  S._hasVaFromPayload=false;
-}
-
-function _rsVisualAnnotations__p2(S,parsed){
-_rsVisualAnnotations__p2_q0(S,parsed);
-}
-
-function _rsVisualAnnotations__p2_q0(S,parsed){
-_rsVisualAnnotations__p2_q0_q0(S,parsed);
-}
-
-function _rsVisualAnnotations__p2_q0_q0(S,parsed){
-_rsVisualAnnotations__p2_q0_q0_q0(S,parsed);
-}
-
-function _rsVisualAnnotations__p2_q0_q0_q0(S,parsed){
-if(S._vaPayload){
-        for(const k in S._vaPayload){
-          const idx=Number.parseInt(k,10);
-          if(Number.isNaN(idx))continue;
-          if(S._cutoffIdx>=0&&idx>S._cutoffIdx)continue;
-          const e=S._vaPayload[k];
-          if(e&&((e.csl&&e.csl.length>0)||(e.cal&&e.cal.length>0))){S._hasVaFromPayload=true;break;}
-        }
-      }
-}
-
-function _rsVisualAnnotations__p3(S,parsed){
-  S.hasVisualAnnotations=S._hasVaFromPayload
-        ||(/\[%csl\s+/i.test(S._effectivePgnText)||/\[%cal\s+/i.test(S._effectivePgnText));
-}
-
-function _rsVisualAnnotations__p4(S,parsed){
-_rsVisualAnnotations__p4_q0(S,parsed);
-}
-
-function _rsVisualAnnotations__p4_q0(S,parsed){
-_rsVisualAnnotations__p4_q0_q0(S,parsed);
-}
-
-function _rsVisualAnnotations__p4_q0_q0(S,parsed){
-_rsVisualAnnotations__p4_q0_q0_q0(S,parsed);
-}
-
-function _rsVisualAnnotations__p4_q0_q0_q0(S,parsed){
-if(S.hasVisualAnnotations){
-      S.h+='<div class="section"><h2>'+(T('visual_annotations')||'Visual Annotations ([%csl]/[%cal])')+'</h2>';
-      S.h+='<div style="font-size:.78rem;color:var(--muted);margin-bottom:10px">'+(T('visual_annotations_desc')||'Visual annotation counts in this game\'s PGN comments.')+'</div>';
-      // v1.0.4 LATEST: full color semantics —
-      //   [%csl]: B=player net control, R=AI net control, Y=high total control, G=neutral center
-      //   [%cal]: B=multi-threat, R=check path, Y=queen threat, G=check-response (king escape or capture the checker)
-      let blueSquares=0,redSquares=0,yellowSquares=0,greenSquaresNeutral=0;
-      let blueArrowsThreats=0,redArrowsCheck=0,yellowArrowsQueen=0,greenArrowsEscape=0;
-      let nagCount=0;
-      const nagDist={1:0,2:0,3:0,4:0,5:0,6:0}; // !, ?, !!, ??, !?, ?!
-      // v1.2.1 (round-6 bugfix): Count from the payload field first (primary source).
-      if(S._vaPayload){
-        for(const k in S._vaPayload){
-          const idx=Number.parseInt(k,10);
-          if(Number.isNaN(idx))continue;
-          if(S._cutoffIdx>=0&&idx>S._cutoffIdx)continue;
-          const e=S._vaPayload[k];
-          if(!e)continue;
-          if(e.csl){
-            for(const c of e.csl){
-              if(!c||!c.color||!c.square)continue;
-              if(c.color==='B')blueSquares++;
-              else if(c.color==='R')redSquares++;
-              else if(c.color==='Y')yellowSquares++;
-              else if(c.color==='G')greenSquaresNeutral++;
-            }
-          }
-          if(e.cal){
-            for(const a of e.cal){
-              if(!a||!a.color||!a.from||!a.to)continue;
-              if(a.color==='B')blueArrowsThreats++;
-              else if(a.color==='R')redArrowsCheck++;
-              else if(a.color==='Y')yellowArrowsQueen++;
-              else if(a.color==='G')greenArrowsEscape++;
-            }
-          }
-        }
-      }
-      // v1.2.1 (round-6 bugfix): Also scan PGN text for NAGs ($N) — NAGs are not
-      //   in the visualAnnotations payload (they're PGN-only). The PGN text scan
-      //   for [%csl]/[%cal] is kept as a fallback for callers that don't send
-      //   the payload field, but when the payload is present, the payload counts
-      //   are authoritative (the PGN text may have imported-only annotations
-      //   that the payload already includes — scanning both would double-count).
-      if(!S._vaPayload&&S._effectivePgnText){
-        // Match all [%csl ...] tags (square highlights)
-        const cslRe=/\[%csl\s+([^\]]+)\]/g;
-        let cm;
-        while((cm=cslRe.exec(S._effectivePgnText))!==null){
-          const parts=cm[1].split(',');
-          for(const p of parts){
-            const pm=p.trim().match(/^([GRBY])([a-h][1-8])$/);
-            if(pm){
-              if(pm[1]==='B')blueSquares++;
-              else if(pm[1]==='R')redSquares++;
-              else if(pm[1]==='Y')yellowSquares++;
-              else if(pm[1]==='G')greenSquaresNeutral++;
-            }
-          }
-        }
-        // Match all [%cal ...] tags (arrows)
-        const calRe=/\[%cal\s+([^\]]+)\]/g;
-        while((cm=calRe.exec(S._effectivePgnText))!==null){
-          const parts=cm[1].split(',');
-          for(const p of parts){
-            const pm=p.trim().match(/^([GRBY])([a-h][1-8])([a-h][1-8])$/);
-            if(pm){
-              if(pm[1]==='B')blueArrowsThreats++;
-              else if(pm[1]==='R')redArrowsCheck++;
-              else if(pm[1]==='Y')yellowArrowsQueen++;
-              else if(pm[1]==='G')greenArrowsEscape++;
-            }
-          }
-        }
-      }
-      // NAGs are always scanned from PGN text (they're not in the visualAnnotations payload).
-      if(S._effectivePgnText){
-        const nagRe=/\$(\d+)/g;
-        let cm;
-        while((cm=nagRe.exec(S._effectivePgnText))!==null){
-          const n=Number.parseInt(cm[1],10);
-          if(n>=1&&n<=6){nagDist[n]++;nagCount++;}
-        }
-      }
-      // Square highlights grid — order: Blue, Red, Yellow, Green
-      S.h+='<div class="stats-grid">';
-      S.h+='<div class="stat-item"><div class="label">'+(T('blue_squares')||'Blue Squares (Player Net)')+'</div><div class="value" style="color:#4a90d9">'+blueSquares+'</div></div>';
-      S.h+='<div class="stat-item"><div class="label">'+(T('red_squares')||'Red Squares (AI Net)')+'</div><div class="value" style="color:#e74c3c">'+redSquares+'</div></div>';
-      S.h+='<div class="stat-item"><div class="label">'+(T('yellow_squares')||'Yellow Squares (High Total)')+'</div><div class="value" style="color:#f1c40f">'+yellowSquares+'</div></div>';
-      S.h+='<div class="stat-item"><div class="label">'+(T('green_squares_neutral')||'Green Squares (Neutral Center)')+'</div><div class="value" style="color:#27ae60">'+greenSquaresNeutral+'</div></div>';
-      S.h+='</div>';
-      // Arrows grid — order: Blue, Red, Yellow, Green (vertically aligned with squares above)
-      S.h+='<div class="stats-grid" style="margin-top:8px">';
-      S.h+='<div class="stat-item"><div class="label">'+(T('blue_arrows_threats')||'Blue Arrows (Multi-Threat)')+'</div><div class="value" style="color:#4a90d9">'+blueArrowsThreats+'</div></div>';
-      S.h+='<div class="stat-item"><div class="label">'+(T('red_arrows_check')||'Red Arrows (Check Path)')+'</div><div class="value" style="color:#e74c3c">'+redArrowsCheck+'</div></div>';
-      S.h+='<div class="stat-item"><div class="label">'+(T('yellow_arrows_queen')||'Yellow Arrows (Queen Threat)')+'</div><div class="value" style="color:#f1c40f">'+yellowArrowsQueen+'</div></div>';
-      S.h+='<div class="stat-item"><div class="label">'+(T('green_arrows_escape')||'Green Arrows (Escape Path)')+'</div><div class="value" style="color:#27ae60">'+greenArrowsEscape+'</div></div>';
-      S.h+='</div>';
-      // NAG distribution
-      if(nagCount>0){
-        S.h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+(T('nag_quality_dist')||'Move Quality Distribution')+'</h3>';
-        S.h+='<div class="stats-grid">';
-        S.h+='<div class="stat-item"><div class="label">'+(T('nag_brilliant')||'Brilliant')+'</div><div class="value" style="color:#27ae60">'+nagDist[3]+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('nag_good')||'Good')+'</div><div class="value" style="color:#7eb8da">'+nagDist[1]+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('nag_interesting')||'Interesting')+'</div><div class="value" style="color:#f1c40f">'+nagDist[5]+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('nag_dubious')||'Dubious')+'</div><div class="value" style="color:#e67e22">'+nagDist[6]+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('nag_mistake')||'Mistake')+'</div><div class="value" style="color:#e74c3c">'+nagDist[2]+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+(T('nag_blunder')||'Blunder')+'</div><div class="value" style="color:#c0392b">'+nagDist[4]+'</div></div>';
-        S.h+='</div>';
-        S.h+='</div>';
-      }
-      S.h+='</div>';
-      }
-}
-
-function _rsVisualAnnotations(moves,parsed){
-  if(!(moves.length>0))return '';
-  const S={h:'',moves:moves};
-    _rsVisualAnnotations__p0(S,parsed);
-  _rsVisualAnnotations__p1(S,parsed);
-  _rsVisualAnnotations__p2(S,parsed);
-  _rsVisualAnnotations__p3(S,parsed);
-  _rsVisualAnnotations__p4(S,parsed);
-  return S.h;
+  const {pieceMoves,captures,checks,checkmates,castles,promotions}=_rsPieceActivityCalc(parsed,moves);
+  return _rsPieceActivityHtml(pieceMoves,captures,checks,checkmates,castles,promotions);
 }
 
 function _rsPhaseBoardScan(board){
@@ -4388,113 +3689,85 @@ function _detectPhase(state){
   return 'midgame';
 }
 
-function _rsPhasePart0(S,moves){
-  S.h+='<div class="section"><h2>'+T('phase_analysis')+'</h2>';
-  S.openingPly=0; S.midgamePly=0; S.endgamePly=0;
-  S.openingEndPly=-1; S.midgameEndPly=-1;
-  S.lastPhase='opening';
-}
-
-function _rsPhasePart1(S,moves){
-_rsPhasePart1_q0(S,moves);
-}
-
-function _rsPhasePart1_q0(S,moves){
-_rsPhasePart1_q0_q0(S,moves);
-}
-
-function _rsPhasePart1_q0_q0(S,moves){
-_rsPhasePart1_q0_q0_q0(S,moves);
-}
-
-function _rsPhasePart1_q0_q0_q0(S,moves){
-for(let i=0;i<S.moves.length;i++){
-        const ph=_detectPhase(S.moves[i].state);
-        if(ph==='opening')S.openingPly++;
-        else if(ph==='midgame')S.midgamePly++;
-        else S.endgamePly++;
+function _rsPhaseCountsCalc(moves){
+  let openingPly=0,midgamePly=0,endgamePly=0;
+  let openingEndPly=-1, midgameEndPly=-1;
+  let lastPhase='opening';
+  for(let i=0;i<moves.length;i++){
+        const ph=_detectPhase(moves[i].state);
+        if(ph==='opening')openingPly++;
+        else if(ph==='midgame')midgamePly++;
+        else endgamePly++;
         // Track phase transitions
-        if(ph!==S.lastPhase){
-          if(S.lastPhase==='opening'&&ph==='midgame')S.openingEndPly=i;
-          if(S.lastPhase==='midgame'&&ph==='endgame')S.midgameEndPly=i;
-          S.lastPhase=ph;
+        if(ph!==lastPhase){
+          if(lastPhase==='opening'&&ph==='midgame')openingEndPly=i;
+          if(lastPhase==='midgame'&&ph==='endgame')midgameEndPly=i;
+          lastPhase=ph;
         }
       }
+  return {openingPly:openingPly,midgamePly:midgamePly,endgamePly:endgamePly,openingEndPly:openingEndPly,midgameEndPly:midgameEndPly};
 }
 
-function _rsPhasePart2(S,moves){
-  S.h+='<div class="stats-grid">';
-  if(S.openingPly>0){
-        S.h+='<div class="stat-item"><div class="label">'+T('opening')+'</div><div class="value">'+S.openingPly+' '+T('ply')+'</div></div>';
+function _rsPhaseGrid1Html(openingPly,midgamePly,endgamePly){
+  let h='';
+  h+='<div class="stats-grid">';
+  if(openingPly>0){
+        h+='<div class="stat-item"><div class="label">'+T('opening')+'</div><div class="value">'+openingPly+' '+T('ply')+'</div></div>';
       }
-  if(S.midgamePly>0){
-        S.h+='<div class="stat-item"><div class="label">'+T('midgame')+'</div><div class="value">'+S.midgamePly+' '+T('ply')+'</div></div>';
+  if(midgamePly>0){
+        h+='<div class="stat-item"><div class="label">'+T('midgame')+'</div><div class="value">'+midgamePly+' '+T('ply')+'</div></div>';
       }
-  if(S.endgamePly>0){
-        S.h+='<div class="stat-item"><div class="label">'+T('endgame')+'</div><div class="value">'+S.endgamePly+' '+T('ply')+'</div></div>';
+  if(endgamePly>0){
+        h+='<div class="stat-item"><div class="label">'+T('endgame')+'</div><div class="value">'+endgamePly+' '+T('ply')+'</div></div>';
       }
-  S.h+='</div>';
-  if(S.openingEndPly>=0||S.midgameEndPly>=0){
-        S.h+='<div class="stats-grid" style="margin-top:8px">';
-        if(S.openingEndPly>=0){
-          const moveNum=Math.floor(S.openingEndPly/2)+1;
-          S.h+='<div class="stat-item"><div class="label">'+(T('opening_to_midgame')||'Opening→Midgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
+  h+='</div>';
+  return h;
+}
+
+function _rsPhaseRestHtml(moves,openingEndPly,midgameEndPly){
+  let h='';
+  if(openingEndPly>=0||midgameEndPly>=0){
+        h+='<div class="stats-grid" style="margin-top:8px">';
+        if(openingEndPly>=0){
+          const moveNum=Math.floor(openingEndPly/2)+1;
+          h+='<div class="stat-item"><div class="label">'+(T('opening_to_midgame')||'Opening→Midgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
         }
-        if(S.midgameEndPly>=0){
-          const moveNum=Math.floor(S.midgameEndPly/2)+1;
-          S.h+='<div class="stat-item"><div class="label">'+(T('midgame_to_endgame')||'Midgame→Endgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
+        if(midgameEndPly>=0){
+          const moveNum=Math.floor(midgameEndPly/2)+1;
+          h+='<div class="stat-item"><div class="label">'+(T('midgame_to_endgame')||'Midgame→Endgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
         }
-        S.h+='</div>';
+        h+='</div>';
       }
-}
-
-function _rsPhasePart3(S,moves){
-_rsPhasePart3_q0(S,moves);
-}
-
-function _rsPhasePart3_q0(S,moves){
-_rsPhasePart3_q0_q0(S,moves);
-}
-
-function _rsPhasePart3_q0_q0(S,moves){
-_rsPhasePart3_q0_q0_q0(S,moves);
-}
-
-function _rsPhasePart3_q0_q0_q0(S,moves){
-if(S.moves.length>0){
-        const finalBoard=S.moves[S.moves.length-1].state.board;
+  if(moves.length>0){
+        const finalBoard=moves[moves.length-1].state.board;
         let wPieces=0,bPieces=0;
         for(let r=0;r<8;r++)for(let c=0;c<8;c++){
           const p=finalBoard[r][c];
           if(p){if(p.color==='white')wPieces++;else bPieces++;}
         }
-        S.h+='<div class="stats-grid" style="margin-top:10px">';
-        S.h+='<div class="stat-item"><div class="label">'+(T('final_material')||'Final Material')+'</div><div class="value">W:'+wPieces+' B:'+bPieces+'</div></div>';
+        h+='<div class="stats-grid" style="margin-top:10px">';
+        h+='<div class="stat-item"><div class="label">'+(T('final_material')||'Final Material')+'</div><div class="value">W:'+wPieces+' B:'+bPieces+'</div></div>';
         const finalMat=calcMaterial(finalBoard);
-        S.h+='<div class="stat-item"><div class="label">'+(T('material_diff')||'Material Diff')+'</div><div class="value">'+(finalMat>0?'+':'')+finalMat+'</div></div>';
-        S.h+='</div>';
+        h+='<div class="stat-item"><div class="label">'+(T('material_diff')||'Material Diff')+'</div><div class="value">'+(finalMat>0?'+':'')+finalMat+'</div></div>';
+        h+='</div>';
       }
-}
-
-function _rsPhasePart4(S,moves){
-  S.h+='</div>';
+  return h;
 }
 
 function _rsPhaseHtml(moves){
   if(!(moves.length>0))return '';
-  const S={h:'',moves:moves};
-  _rsPhasePart0(S,moves);
-  _rsPhasePart1(S,moves);
-  _rsPhasePart2(S,moves);
-  _rsPhasePart3(S,moves);
-  _rsPhasePart4(S,moves);
-  return S.h;
+  const {openingPly,midgamePly,endgamePly,openingEndPly,midgameEndPly}=_rsPhaseCountsCalc(moves);
+  let h='';
+  h+='<div class="section"><h2>'+T('phase_analysis')+'</h2>';
+  h+=_rsPhaseGrid1Html(openingPly,midgamePly,endgamePly);
+  h+=_rsPhaseRestHtml(moves,openingEndPly,midgameEndPly);
+  h+='</div>';
+  return h;
 }
 
-function _rsKeyMoments__p0(S,parsed,evalData){
-  S.h+='<div class="section"><h2>'+(T('key_moments')||'Key Moments')+'</h2>';
-  S.swings=[];
-  for(let i=0;i<S.moves.length;i++){
+function _rsKeyMomentsCalc(parsed,moves,evalData){
+  const swings=[];
+  for(let i=0;i<moves.length;i++){
         const pair=_statsMoveEvalPair(parsed,evalData,i);
         if(!pair||!pair.before||!pair.after)continue;
         const prev=_statsEvalWhiteValue(pair.before);
@@ -4503,29 +3776,19 @@ function _rsKeyMoments__p0(S,parsed,evalData){
         const delta=Math.abs(curr-prev);
         // v1.2.4 round-124 (B10-08): a draw terminal is not a swing — no turning row.
         if(delta>=100&&!_statsPairHasNoCpClass(pair)){
-          S.swings.push({move:i,delta:delta,prev:prev,curr:curr,pair:pair});
+          swings.push({move:i,delta:delta,prev:prev,curr:curr,pair:pair});
         }
       }
-  S.swings.sort((a,b)=>b.delta-a.delta);
+  swings.sort((a,b)=>b.delta-a.delta);
+  return {swings:swings};
 }
 
-function _rsKeyMoments__p1(S,parsed,evalData){
-_rsKeyMoments__p1_q0(S,parsed,evalData);
-}
-
-function _rsKeyMoments__p1_q0(S,parsed,evalData){
-_rsKeyMoments__p1_q0_q0(S,parsed,evalData);
-}
-
-function _rsKeyMoments__p1_q0_q0(S,parsed,evalData){
-_rsKeyMoments__p1_q0_q0_q0(S,parsed,evalData);
-}
-
-function _rsKeyMoments__p1_q0_q0_q0(S,parsed,evalData){
-if(S.swings.length>0){
-        S.h+='<table><tr><th>#</th><th>'+(T('move')||'Move')+'</th><th>'+(T('eval_change')||'Eval Change')+'</th><th>'+(T('classification')||'Classification')+'</th><th>'+_escFEN(T('player_eval'))+'</th></tr>';
-        for(let i=0;i<Math.min(10,S.swings.length);i++){
-          const s=S.swings[i];
+function _rsKeyMomentsHtml(swings,parsed,moves){
+  let h='';
+  if(swings.length>0){
+        h+='<table><tr><th>#</th><th>'+(T('move')||'Move')+'</th><th>'+(T('eval_change')||'Eval Change')+'</th><th>'+(T('classification')||'Classification')+'</th><th>'+_escFEN(T('player_eval'))+'</th></tr>';
+        for(let i=0;i<Math.min(10,swings.length);i++){
+          const s=swings[i];
           // s.move is the REAL moves[] index; pair.tokenIdx is its original
           // moveRecords/evalData index. They differ after a Black-start placeholder.
           const moveIdx=s.move;
@@ -4542,102 +3805,302 @@ if(S.swings.length>0){
           const _kmPc=(typeof _statsPlayerViewColor==='function')?_statsPlayerViewColor():((_payload&&_payload.playerColor)==='black'?'black':'white');
           const _kmRep=_statsPlayerEntryRep(s.pair.after,_kmPc);
           const _kmTxt=_kmRep?(_kmRep.emoji+' '+T(_kmRep.descKey)):'—';
-          S.h+='<tr><td>'+(i+1)+'</td><td>'+moveNumDisplay(moveIdx,parsed)+'</td><td>'+changeText+'</td><td><span class="classification '+cls.cls+'">'+cls.label+'</span></td><td data-player-report="1" title="'+_escFEN(T('player_eval'))+'">'+_escFEN(_kmTxt)+'</td></tr>';
+          h+='<tr><td>'+(i+1)+'</td><td>'+moveNumDisplay(moveIdx,parsed)+'</td><td>'+changeText+'</td><td><span class="classification '+cls.cls+'">'+cls.label+'</span></td><td data-player-report="1" title="'+_escFEN(T('player_eval'))+'">'+_escFEN(_kmTxt)+'</td></tr>';
         }
-        S.h+='</table>';
+        h+='</table>';
       }else{
-        S.h+='<div class="loading">'+T('no_data')+'</div>';
+        h+='<div class="loading">'+T('no_data')+'</div>';
       }
+  return h;
 }
 
-function _rsKeyMoments__p2(S,parsed,evalData){
-  S.h+='</div>';
-}
-
-function _rsKeyMoments(moves,parsed,evalData){
+function _rsKeyMoments(parsed,moves,evalData){
   if(!(evalData&&evalData.some(e=>e)))return '';
-  const S={h:'',moves:moves};
-    _rsKeyMoments__p0(S,parsed,evalData);
-  _rsKeyMoments__p1(S,parsed,evalData);
-  _rsKeyMoments__p2(S,parsed,evalData);
-  return S.h;
+  const {swings}=_rsKeyMomentsCalc(parsed,moves,evalData);
+  let h='';
+  h+='<div class="section"><h2>'+(T('key_moments')||'Key Moments')+'</h2>';
+  h+=_rsKeyMomentsHtml(swings,parsed,moves);
+  h+='</div>';
+  return h;
 }
 
-function _rsTimeManagement__p0(S,parsed){
-  S.tm=_getMoveTimes(_statsFirstGameText(_payload.pgn));
-  S.times=S.tm.usedTimes;
-  S.effMoveCount=S.moves.length;
-  S._aligned=new Array(S.effMoveCount);
-  for(let i=0;i<S.effMoveCount;i++){
-        const _mv=S.moves[i];
-        const ti=(_mv&&typeof _mv.timeIdx==='number')?_mv.timeIdx:(_mv&&_mv.tokenIdx);
-        S._aligned[i]=(typeof ti==='number'&&ti>=0&&ti<S.tm.usedTimes.length)?S.tm.usedTimes[ti]:null;
+function _rsOpeningFirstMovesHtml(parsed,moves){
+  const openingPlies=Math.min(8,moves.length);
+  let firstMoves='';
+  for(let i=0;i<openingPlies;i++){
+        const m=moves[i];
+        const moveNum=_statsMoveNumber(parsed,i);
+        if(moverIsWhite(i,parsed))firstMoves+=moveNum+'. ';
+        // v1.1.2 PHASE 71 (security): escape notation before HTML insertion
+        // (defense-in-depth — notation is engine-generated, but the CSP switch
+        // to 'unsafe-inline' means any unescaped payload would execute).
+        firstMoves+=_escFEN(m.notation)+' ';
       }
-  S.times=S._aligned;
-  S._timeIsWhite=moverIsWhite;
-  S._timeMoveNum=(i)=>_statsMoveNumber(parsed,i);
-  S.hasAnyTime=S.times.some(t=>t!=null);
-  S.h+='<div class="section"><h2>'+T('time_management')+'</h2>';
+  let h='';
+  h+='<p style="font-size:.85rem;color:var(--text);margin-bottom:8px">'+firstMoves.trim()+'</p>';
+  return h;
 }
 
-function _rsTimeManagement__p1(S,parsed){
-_rsTimeManagement__p1_q0(S,parsed);
-}
-
-function _rsTimeManagement__p1_q0(S,parsed){
-_rsTimeManagement__p1_q0_q0(S,parsed);
-}
-
-function _rsTimeManagement__p1_q0_q0(S,parsed){
-_rsTimeManagement__p1_q0_q0_q0(S,parsed);
-}
-
-function _rsTimeManagement__p1_q0_q0_q0(S,parsed){
-if(!S.hasAnyTime){
-        S.h+='<div class="loading">'+T('time_no_data')+'</div>';
-      }else{
-        // v1.0.3: If a [TimeControl] header was found, show the time-control
-        // info (base time + increment) at the top of the section.
-        if(S.tm.hasTimeControl&&S.tm.baseTime!=null){
-          S.h+='<div style="background:rgba(126,184,218,.08);border:1px solid rgba(126,184,218,.3);border-radius:6px;padding:8px 12px;margin-bottom:12px;font-size:.82rem">';
-          S.h+='<span style="color:var(--accent2);font-weight:600">'+T('time_control_header')+': </span>';
-          S.h+='<span style="color:var(--text)">'+T('time_base_time')+' = <strong>'+formatTime(S.tm.baseTime)+'</strong>';
-          if(S.tm.increment>0){
-            S.h+='；'+T('time_increment')+' = <strong>+'+S.tm.increment+T('time_sec_short')+'</strong>';
-          }else{
-            S.h+='；'+T('time_increment')+' = <strong>'+T('time_no_increment')+'</strong>';
-          }
-          S.h+='</span></div>';
+function _rsOpeningDevCalc(parsed,moves){
+  let wDev=0,bDev=0;
+  for(let i=0;i<moves.length;i++){
+        const m=moves[i];
+        if(m.piece&&(m.piece.type==='knight'||m.piece.type==='bishop')){
+          if(m.piece.color==='white')wDev++;
+          else bDev++;
         }
-        // Compute aggregates — only over moves that have a time.
-        // v1.2.4 round-152 (D20): colour is determined by _timeIsWhite(i,parsed), which
-        //   handles Black-to-move-start games (parity is inverted). The old fixed-parity
-        //   comment was outdated.
-        let total=0,whiteTotal=0,blackTotal=0;
-        let whiteCount=0,blackCount=0;
-        let maxT=-1,maxIdx=-1,minT=Number.MAX_SAFE_INTEGER,minIdx=-1;
-        // v1.0.5 Round-6 Rev49: Phase buckets now use the SAME multi-criteria phase
-        // detection as the Phase Analysis section (per 国际象棋三阶段精确区分.md),
-        // instead of the old fixed-ply heuristic (first 20 = opening, 21-60 = midgame,
-        // 61+ = endgame). This ensures the time-per-phase breakdown is consistent
-        // with the phase-ply counts shown above.
-        // We re-detect the phase for each move's post-state (same _detectPhase
-        // function defined in the Phase Analysis section — it's in scope here
-        // because both are in the same render function).
-        let openT=0,midT=0,endT=0,openN=0,midN=0,endN=0;
-        let longMoves=0,fastMoves=0;
-        const allVals=[];
-        for(let i=0;i<S.times.length;i++){
-          const t=S.times[i];
+        if(i>=15)break; // Only count opening phase
+      }
+  return {wDev:wDev,bDev:bDev};
+}
+
+function _rsOpeningDevHtml(wDev,bDev){
+  let h='';
+  h+='<div class="stats-grid">';
+  h+='<div class="stat-item"><div class="label">'+(T('white_development')||'W Development')+'</div><div class="value white">'+wDev+' '+(T('minor_moves')||'minor')+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('black_development')||'B Development')+'</div><div class="value black">'+bDev+' '+(T('minor_moves')||'minor')+'</div></div>';
+  return h;
+}
+
+function _rsOpeningRepertoire(parsed,moves){
+  if(!(moves.length>=2))return '';
+  const {wDev,bDev}=_rsOpeningDevCalc(parsed,moves);
+  let h='';
+  h+='<div class="section"><h2>'+(T('opening_repertoire')||'Opening Repertoire')+'</h2>';
+  h+=_rsOpeningFirstMovesHtml(parsed,moves);
+  h+=_rsOpeningDevHtml(wDev,bDev);
+  h+='</div>';
+  h+='</div>';
+  return h;
+}
+
+function _rsPawnStructureCalc(moves){
+  const finalBoard=moves[moves.length-1].state.board;
+  let wDoubled=0,bDoubled=0,wIsolated=0,bIsolated=0,wPassed=0,bPassed=0;
+  const wPawns=[],bPawns=[];
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+        const p=finalBoard[r][c];
+        if(p&&p.type==='pawn'){
+          if(p.color==='white')wPawns.push({r,c});else bPawns.push({r,c});
+        }
+      }
+  for(let c=0;c<8;c++){
+        const wInFile=wPawns.filter(p=>p.c===c);
+        const bInFile=bPawns.filter(p=>p.c===c);
+        if(wInFile.length>1)wDoubled+=wInFile.length-1;
+        if(bInFile.length>1)bDoubled+=bInFile.length-1;
+      }
+  for(const p of wPawns){
+        const hasAdjacent=wPawns.some(p2=>p2.c!==p.c&&Math.abs(p2.c-p.c)===1);
+        if(!hasAdjacent)wIsolated++;
+      }
+  for(const p of bPawns){
+        const hasAdjacent=bPawns.some(p2=>p2.c!==p.c&&Math.abs(p2.c-p.c)===1);
+        if(!hasAdjacent)bIsolated++;
+      }
+  for(const p of wPawns){
+        const isPassed=!bPawns.some(bp=>bp.c>=p.c-1&&bp.c<=p.c+1&&bp.r<p.r);
+        if(isPassed)wPassed++;
+      }
+  for(const p of bPawns){
+        const isPassed=!wPawns.some(wp=>wp.c>=p.c-1&&wp.c<=p.c+1&&wp.r>p.r);
+        if(isPassed)bPassed++;
+      }
+  return {wDoubled:wDoubled,bDoubled:bDoubled,wIsolated:wIsolated,bIsolated:bIsolated,wPassed:wPassed,bPassed:bPassed};
+}
+
+function _rsPawnStructureHtml(wDoubled,bDoubled,wIsolated,bIsolated,wPassed,bPassed){
+  let h='';
+  h+='<div class="stats-grid">';
+  h+='<div class="stat-item"><div class="label">'+(T('doubled')||'Doubled')+'</div><div class="value">W:'+wDoubled+' B:'+bDoubled+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('isolated')||'Isolated')+'</div><div class="value">W:'+wIsolated+' B:'+bIsolated+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('passed')||'Passed')+'</div><div class="value">W:'+wPassed+' B:'+bPassed+'</div></div>';
+  return h;
+}
+
+function _rsPawnStructure(parsed,moves){
+  if(!(moves.length>0))return '';
+  const {wDoubled,bDoubled,wIsolated,bIsolated,wPassed,bPassed}=_rsPawnStructureCalc(moves);
+  let h='';
+  h+='<div class="section"><h2>'+(T('pawn_structure')||'Pawn Structure')+'</h2>';
+  h+=_rsPawnStructureHtml(wDoubled,bDoubled,wIsolated,bIsolated,wPassed,bPassed);
+  h+='</div>';
+  h+='</div>';
+  return h;
+}
+
+function _rsCenterControlCalc(parsed,moves){
+  let wCenter=0,bCenter=0;
+  for(let i=0;i<moves.length;i++){
+        const m=moves[i];
+        if(m.to){
+          // m.to is {row, col} — center squares: d4(4,3), e4(4,4), d5(3,3), e5(3,4)
+          const r=m.to.row,c=m.to.col;
+          if((r===4&&c===3)||(r===4&&c===4)||(r===3&&c===3)||(r===3&&c===4)){
+            if(moverIsWhite(i,parsed))wCenter++;else bCenter++;
+          }
+        }
+      }
+  return {wCenter:wCenter,bCenter:bCenter};
+}
+
+function _rsCenterControlHtml(wCenter,bCenter){
+  let h='';
+  h+='<div class="stats-grid">';
+  h+='<div class="stat-item"><div class="label">'+(T('white_center')||'W Center Moves')+'</div><div class="value white">'+wCenter+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('black_center')||'B Center Moves')+'</div><div class="value black">'+bCenter+'</div></div>';
+  h+='</div>';
+  return h;
+}
+
+function _rsCenterControl(parsed,moves){
+  if(!(moves.length>0))return '';
+  const {wCenter,bCenter}=_rsCenterControlCalc(parsed,moves);
+  let h='';
+  h+='<div class="section"><h2>'+(T('center_control')||'Center Control')+'</h2>';
+  h+=_rsCenterControlHtml(wCenter,bCenter);
+  h+='</div>';
+  h+='</div>';
+  return h;
+}
+
+function _rsKingSafetyCalc(parsed,moves){
+  let wChecks=0,bChecks=0,wKingMoves=0,bKingMoves=0;
+  for(let i=0;i<moves.length;i++){
+        const m=moves[i];
+        // v1.2.4 round-125: same judgement as the total-check counter — '#' is a check
+        //   too, so the per-side split must not disagree with the total.
+        if(m.notation&&(m.notation.includes('+')||m.notation.includes('#'))){
+          if(moverIsWhite(i,parsed))wChecks++;else bChecks++;
+        }
+        if(m.piece&&m.piece.type==='king'){
+          if(moverIsWhite(i,parsed))wKingMoves++;else bKingMoves++;
+        }
+      }
+  return {wChecks:wChecks,bChecks:bChecks,wKingMoves:wKingMoves,bKingMoves:bKingMoves};
+}
+
+function _rsKingSafetyHtml(wChecks,bChecks,wKingMoves,bKingMoves){
+  let h='';
+  h+='<div class="stats-grid">';
+  h+='<div class="stat-item"><div class="label">'+(T('checks_given')||'Checks Given')+'</div><div class="value">W:'+wChecks+' B:'+bChecks+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('king_moves')||'King Moves')+'</div><div class="value">W:'+wKingMoves+' B:'+bKingMoves+'</div></div>';
+  h+='</div>';
+  return h;
+}
+
+function _rsKingSafety(parsed,moves){
+  if(!(moves.length>0))return '';
+  const {wChecks,bChecks,wKingMoves,bKingMoves}=_rsKingSafetyCalc(parsed,moves);
+  let h='';
+  h+='<div class="section"><h2>'+(T('king_safety')||'King Safety')+'</h2>';
+  h+=_rsKingSafetyHtml(wChecks,bChecks,wKingMoves,bKingMoves);
+  h+='</div>';
+  h+='</div>';
+  return h;
+}
+
+function _rsGameComplexityCalc(validEvals){
+  const changes=[];
+  for(let i=1;i<validEvals.length;i++){
+          changes.push(Math.abs(validEvals[i]-validEvals[i-1]));
+        }
+  const avgChange=changes.reduce((a,b)=>a+b,0)/changes.length;
+  const variance=changes.reduce((a,b)=>a+(b-avgChange)*(b-avgChange),0)/changes.length;
+  const stdDev=Math.sqrt(variance);
+  let swings=0;
+  for(let i=1;i<validEvals.length;i++){
+          if((validEvals[i-1]>50&&validEvals[i]<-50)||(validEvals[i-1]<-50&&validEvals[i]>50))swings++;
+        }
+  let wAhead=0,bAhead=0;
+  for(const e of validEvals){
+          if(e>50)wAhead++;else if(e<-50)bAhead++;
+        }
+  return {stdDev:stdDev,swings:swings,wAhead:wAhead,bAhead:bAhead};
+}
+
+function _rsGameComplexityHtml(stdDev,swings,wAhead,bAhead){
+  let h='';
+  h+='<div class="stats-grid">';
+  h+='<div class="stat-item"><div class="label">'+(T('volatility')||'Volatility')+'</div><div class="value">'+stdDev.toFixed(0)+' cp</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('lead_swings')||'Lead Swings')+'</div><div class="value">'+swings+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('white_advantage')||'W Advantage Ply')+'</div><div class="value white">'+wAhead+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('black_advantage')||'B Advantage Ply')+'</div><div class="value black">'+bAhead+'</div></div>';
+  h+='</div>';
+  return h;
+}
+
+function _rsGameComplexity(parsed,moves,evalData){
+  if(!(evalData&&evalData.some(e=>e)))return '';
+  const validEvals=evalData.filter(e=>e&&!_statsEvalIsTerminal(e)&&!_statsEvalIsMate(e)).map(e=>_statsEvalWhiteValue(e)).filter(v=>v!==null);
+  let h='';
+  h+='<div class="section"><h2>'+(T('game_complexity')||'Game Complexity')+'</h2>';
+  if(validEvals.length>=2){
+    const {stdDev,swings,wAhead,bAhead}=_rsGameComplexityCalc(validEvals);
+    h+=_rsGameComplexityHtml(stdDev,swings,wAhead,bAhead);
+  }
+  h+='</div>';
+  return h;
+}
+
+function _rsRejectedSanNotice(parsed){
+  if(!(parsed.rejectedSan&&parsed.rejectedSan.length>0))return '';
+  let h='';
+  const _rejNames=parsed.rejectedSan.slice(0,5).map(function(r){return (r&&r.san!=null)?r.san:String(r);});
+  h+='<div class="section"><div class="loading">'+T('pgn_partial_parse_notice')
+        +' ('+parsed.rejectedSan.length+': '+_escFEN(_rejNames.join(', '))
+        +(parsed.rejectedSan.length>5?' …':'')+')</div></div>';
+  return h;
+}
+
+function _rsPositionStats(parsed,moves){
+  let h='';
+  h+='<div class="section"><h2>'+T('position_stats')+'</h2><div class="stats-grid">';
+  h+='<div class="stat-item"><div class="label">'+T('total_moves')+'</div><div class="value">'+moves.length+'</div></div>';
+  if(moves.length>0){
+      const finalMat=calcMaterial(moves[moves.length-1].state.board);
+      h+='<div class="stat-item"><div class="label">'+T('material')+'</div><div class="value">'+(finalMat>0?'+':'')+finalMat+'</div></div>';
+    }else if(parsed.initialState){
+      // v1.0.3: FEN selected — show material from the initial position
+      const initMat=calcMaterial(parsed.initialState.board);
+      h+='<div class="stat-item"><div class="label">'+T('material')+'</div><div class="value">'+(initMat>0?'+':'')+initMat+'</div></div>';
+    }
+  h+='</div></div>';
+  return h;
+}
+
+function _rsTimeAlignTimes(moves,tm){
+  let times=tm.usedTimes;
+  const effMoveCount=moves.length;
+  const _aligned=new Array(effMoveCount);
+  for(let i=0;i<effMoveCount;i++){
+        const _mv=moves[i];
+        const ti=(_mv&&typeof _mv.timeIdx==='number')?_mv.timeIdx:(_mv&&_mv.tokenIdx);
+        _aligned[i]=(typeof ti==='number'&&ti>=0&&ti<tm.usedTimes.length)?tm.usedTimes[ti]:null;
+      }
+  times=_aligned;
+  return times;
+}
+
+function _rsTimeAggLoop(times,moves,parsed){
+  const _timeIsWhite=moverIsWhite;
+  let total=0,whiteTotal=0,blackTotal=0;
+  let whiteCount=0,blackCount=0;
+  let maxT=-1,maxIdx=-1,minT=Number.MAX_SAFE_INTEGER,minIdx=-1;
+  let openT=0,midT=0,endT=0,openN=0,midN=0,endN=0;
+  let longMoves=0,fastMoves=0;
+  const allVals=[];
+  for(let i=0;i<times.length;i++){
+          const t=times[i];
           if(t==null)continue;
           total+=t;allVals.push(t);
-          if(S._timeIsWhite(i,parsed)){whiteTotal+=t;whiteCount++;}
+          if(_timeIsWhite(i,parsed)){whiteTotal+=t;whiteCount++;}
           else{blackTotal+=t;blackCount++;}
           if(t>maxT){maxT=t;maxIdx=i;}
           if(t<minT){minT=t;minIdx=i;}
           // v1.0.5 Rev49: use position-based phase detection
-          if(S.moves&&S.moves[i]&&S.moves[i].state&&typeof _detectPhase==='function'){
-            const ph=_detectPhase(S.moves[i].state);
+          if(moves&&moves[i]&&moves[i].state&&typeof _detectPhase==='function'){
+            const ph=_detectPhase(moves[i].state);
             if(ph==='opening'){openT+=t;openN++;}
             else if(ph==='midgame'){midT+=t;midN++;}
             else{endT+=t;endN++;}
@@ -4650,82 +4113,417 @@ if(!S.hasAnyTime){
           if(t>10)longMoves++;
           if(t<1)fastMoves++;
         }
-        // Standard deviation (volatility)
-        let stdDev=0;
-        if(allVals.length>1){
+  return {total:total,whiteTotal:whiteTotal,blackTotal:blackTotal,whiteCount:whiteCount,blackCount:blackCount,maxT:maxT,maxIdx:maxIdx,minT:minT,minIdx:minIdx,openT:openT,midT:midT,endT:endT,openN:openN,midN:midN,endN:endN,longMoves:longMoves,fastMoves:fastMoves,allVals:allVals};
+}
+
+function _rsTimeControlHeaderHtml(tm){
+  let h='';
+  if(tm.hasTimeControl&&tm.baseTime!=null){
+          h+='<div style="background:rgba(126,184,218,.08);border:1px solid rgba(126,184,218,.3);border-radius:6px;padding:8px 12px;margin-bottom:12px;font-size:.82rem">';
+          h+='<span style="color:var(--accent2);font-weight:600">'+T('time_control_header')+': </span>';
+          h+='<span style="color:var(--text)">'+T('time_base_time')+' = <strong>'+formatTime(tm.baseTime)+'</strong>';
+          if(tm.increment>0){
+            h+='；'+T('time_increment')+' = <strong>+'+tm.increment+T('time_sec_short')+'</strong>';
+          }else{
+            h+='；'+T('time_increment')+' = <strong>'+T('time_no_increment')+'</strong>';
+          }
+          h+='</span></div>';
+        }
+  return h;
+}
+
+function _rsTimeStdDev(allVals,total){
+  let stdDev=0;
+  if(allVals.length>1){
           const mean=total/allVals.length;
           const variance=allVals.reduce((a,b)=>a+(b-mean)*(b-mean),0)/allVals.length;
           stdDev=Math.sqrt(variance);
         }
-        // Summary stats grid
-        const wAvg=whiteCount>0?whiteTotal/whiteCount:0;
-        const bAvg=blackCount>0?blackTotal/blackCount:0;
-        const overallAvg=allVals.length>0?total/allVals.length:0;
-        S.h+='<div class="stats-grid">';
-        S.h+='<div class="stat-item"><div class="label">'+T('time_total_used')+'</div><div class="value">'+formatTime(total)+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+T('time_white_used')+'</div><div class="value white">'+formatTime(whiteTotal)+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+T('time_black_used')+'</div><div class="value black">'+formatTime(blackTotal)+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+T('time_avg_per_move')+'</div><div class="value">'+formatTime(overallAvg)+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+T('time_white_avg')+'</div><div class="value white">'+formatTime(wAvg)+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+T('time_black_avg')+'</div><div class="value black">'+formatTime(bAvg)+'</div></div>';
-        S.h+='</div>';
-        S.h+='<div class="time-coverage-hint" data-time-coverage="'+allVals.length+'/'+S.moves.length+'" style="font-size:.75rem;color:var(--muted);margin-top:6px">'+_escFEN(_lang==='zh'?('已识别 '+allVals.length+'/'+S.moves.length+' 步用时'):('Time recorded for '+allVals.length+'/'+S.moves.length+' moves'))+'</div>';
-        // Slowest / fastest move
-        S.h+='<div class="stats-grid" style="margin-top:10px">';
-        if(maxIdx>=0){
-          const maxMoveNum=S._timeMoveNum(maxIdx);
-          const maxIsWhite=S._timeIsWhite(maxIdx,parsed);
-          S.h+='<div class="stat-item"><div class="label">'+T('time_max_move')+'</div><div class="value">'+maxMoveNum+(maxIsWhite?'.':'...')+'<br><span style="font-size:.85rem">'+formatTime(maxT)+'</span></div></div>';
+  return stdDev;
+}
+
+function _rsTimeSummaryPartA(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals,stdDev){
+  const _timeIsWhite=moverIsWhite;
+  const _timeMoveNum=(i)=>_statsMoveNumber(parsed,i);
+
+  let h='';
+  const wAvg=whiteCount>0?whiteTotal/whiteCount:0;
+  const bAvg=blackCount>0?blackTotal/blackCount:0;
+  const overallAvg=allVals.length>0?total/allVals.length:0;
+  h+='<div class="stats-grid">';
+  h+='<div class="stat-item"><div class="label">'+T('time_total_used')+'</div><div class="value">'+formatTime(total)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+T('time_white_used')+'</div><div class="value white">'+formatTime(whiteTotal)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+T('time_black_used')+'</div><div class="value black">'+formatTime(blackTotal)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+T('time_avg_per_move')+'</div><div class="value">'+formatTime(overallAvg)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+T('time_white_avg')+'</div><div class="value white">'+formatTime(wAvg)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+T('time_black_avg')+'</div><div class="value black">'+formatTime(bAvg)+'</div></div>';
+  h+='</div>';
+  return h;
+}
+
+function _rsTimeSummaryPartB(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals,stdDev,parsed,moves,tm,times){
+  const _timeIsWhite=moverIsWhite;
+  const _timeMoveNum=(i)=>_statsMoveNumber(parsed,i);
+
+  let h='';
+  h+='<div class="time-coverage-hint" data-time-coverage="'+allVals.length+'/'+moves.length+'" style="font-size:.75rem;color:var(--muted);margin-top:6px">'+_escFEN(_lang==='zh'?('已识别 '+allVals.length+'/'+moves.length+' 步用时'):('Time recorded for '+allVals.length+'/'+moves.length+' moves'))+'</div>';
+  h+='<div class="stats-grid" style="margin-top:10px">';
+  if(maxIdx>=0){
+          const maxMoveNum=_timeMoveNum(maxIdx);
+          const maxIsWhite=_timeIsWhite(maxIdx,parsed);
+          h+='<div class="stat-item"><div class="label">'+T('time_max_move')+'</div><div class="value">'+maxMoveNum+(maxIsWhite?'.':'...')+'<br><span style="font-size:.85rem">'+formatTime(maxT)+'</span></div></div>';
         }
-        if(minIdx>=0){
-          const minMoveNum=S._timeMoveNum(minIdx);
-          const minIsWhite=S._timeIsWhite(minIdx,parsed);
-          S.h+='<div class="stat-item"><div class="label">'+T('time_min_move')+'</div><div class="value">'+minMoveNum+(minIsWhite?'.':'...')+'<br><span style="font-size:.85rem">'+formatTime(minT)+'</span></div></div>';
+  if(minIdx>=0){
+          const minMoveNum=_timeMoveNum(minIdx);
+          const minIsWhite=_timeIsWhite(minIdx,parsed);
+          h+='<div class="stat-item"><div class="label">'+T('time_min_move')+'</div><div class="value">'+minMoveNum+(minIsWhite?'.':'...')+'<br><span style="font-size:.85rem">'+formatTime(minT)+'</span></div></div>';
         }
-        S.h+='<div class="stat-item"><div class="label">'+T('time_volatility')+'</div><div class="value">'+T('time_stddev')+': '+formatTime(stdDev)+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+T('time_long_moves')+'</div><div class="value">'+longMoves+'</div></div>';
-        S.h+='<div class="stat-item"><div class="label">'+T('time_fast_moves')+'</div><div class="value">'+fastMoves+'</div></div>';
-        S.h+='</div>';
-        // Phase distribution
-        S.h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+T('time_phase_dist')+'</h3>';
-        S.h+='<div class="stats-grid">';
-        if(openN>0){
+  h+='<div class="stat-item"><div class="label">'+T('time_volatility')+'</div><div class="value">'+T('time_stddev')+': '+formatTime(stdDev)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+T('time_long_moves')+'</div><div class="value">'+longMoves+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+T('time_fast_moves')+'</div><div class="value">'+fastMoves+'</div></div>';
+  h+='</div>';
+  h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+T('time_phase_dist')+'</h3>';
+  h+='<div class="stats-grid">';
+  if(openN>0){
           const pct=total>0?Math.round(openT/total*100):0;
-          S.h+='<div class="stat-item"><div class="label">'+T('opening')+' ('+openN+' '+T('ply')+')</div><div class="value">'+formatTime(openT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
+          h+='<div class="stat-item"><div class="label">'+T('opening')+' ('+openN+' '+T('ply')+')</div><div class="value">'+formatTime(openT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
         }
-        if(midN>0){
+  if(midN>0){
           const pct=total>0?Math.round(midT/total*100):0;
-          S.h+='<div class="stat-item"><div class="label">'+T('midgame')+' ('+midN+' '+T('ply')+')</div><div class="value">'+formatTime(midT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
+          h+='<div class="stat-item"><div class="label">'+T('midgame')+' ('+midN+' '+T('ply')+')</div><div class="value">'+formatTime(midT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
         }
-        if(endN>0){
+  if(endN>0){
           const pct=total>0?Math.round(endT/total*100):0;
-          S.h+='<div class="stat-item"><div class="label">'+T('endgame')+' ('+endN+' '+T('ply')+')</div><div class="value">'+formatTime(endT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
+          h+='<div class="stat-item"><div class="label">'+T('endgame')+' ('+endN+' '+T('ply')+')</div><div class="value">'+formatTime(endT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
         }
-        S.h+='</div></div>';
-        // Per-move time bar chart
-        S.h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+T('time_chart_title')+'</h3>';
-        // v1.2.4 round-136: `times` is aligned to moves[] order (the _aligned array above), so
-        //   colour/number must come from parsed.moves. Passing the undefined _timesByMove threw a
-        //   ReferenceError that aborted render() before the page updated.
-        S.h+=renderTimeChart(S.times,parsed,true);
-        S.h+='</div>';
-        // Format hint — choose the appropriate one based on which format was used
-        const hint=S.tm.hasTimeControl?T('time_format_hint_clk'):T('time_format_hint');
-        S.h+='<p style="color:var(--muted);font-size:.78rem;margin-top:10px">'+hint+'</p>';
-      }
+  return h;
 }
 
-function _rsTimeManagement__p2(S,parsed){
-  S.h+='</div>';
+function _rsTimeSummaryPartC(tm,times,parsed,moves){
+  let h='';
+  h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+T('time_chart_title')+'</h3>';
+  h+=renderTimeChart(times,parsed,true);
+  h+='</div>';
+  const hint=tm.hasTimeControl?T('time_format_hint_clk'):T('time_format_hint');
+  h+='<p style="color:var(--muted);font-size:.78rem;margin-top:10px">'+hint+'</p>';
+  return h;
 }
 
-function _rsTimeManagement(moves,parsed){
+function _rsTimeManagement(parsed,moves){
   if(!(_payload&&_payload.pgn))return '';
-  const S={h:'',moves:moves};
-    _rsTimeManagement__p0(S,parsed);
-  _rsTimeManagement__p1(S,parsed);
-  _rsTimeManagement__p2(S,parsed);
-  return S.h;
+  const tm=_getMoveTimes(_statsFirstGameText(_payload.pgn));
+  const times=_rsTimeAlignTimes(moves,tm);
+  const hasAnyTime=times.some(t=>t!=null);
+  let h='';
+  h+='<div class="section"><h2>'+T('time_management')+'</h2>';
+  if(!hasAnyTime){
+    h+='<div class="loading">'+T('time_no_data')+'</div>';
+  }else{
+    h+=_rsTimeControlHeaderHtml(tm);
+    const {total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals}=_rsTimeAggLoop(times,moves,parsed);
+    const stdDev=_rsTimeStdDev(allVals,total);
+    h+=_rsTimeSummaryPartA(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals,stdDev);
+    h+=_rsTimeSummaryPartB(total,whiteTotal,blackTotal,whiteCount,blackCount,maxT,maxIdx,minT,minIdx,openT,midT,endT,openN,midN,endN,longMoves,fastMoves,allVals,stdDev,parsed,moves,tm,times);
+    h+=_rsTimeSummaryPartC(tm,times,parsed,moves);
+  }
+  h+='</div>';
+  return h;
+}
+
+function _rsHeatmapResultHtml(_ctrlW,_ctrlB,_posCount){
+  let h='';
+  h+='<div class="section"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2>';
+  h+='<div style="font-size:.78rem;color:var(--muted);margin-bottom:10px">'+(T('heatmap_stats_desc')||'Aggregated per-square control across all positions in the game. Each square shows (White avg, Black avg) attackers.')+'</div>';
+  let wBest={r:-1,c:-1,v:-1},wWorst={r:-1,c:-1,v:Infinity};
+  let bBest={r:-1,c:-1,v:-1},bWorst={r:-1,c:-1,v:Infinity};
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+          const wv=_ctrlW[r][c]/_posCount;
+          const bv=_ctrlB[r][c]/_posCount;
+          if(wv>wBest.v)wBest={r,c,v:wv};
+          if(wv<wWorst.v)wWorst={r,c,v:wv};
+          if(bv>bBest.v)bBest={r,c,v:bv};
+          if(bv<bWorst.v)bWorst={r,c,v:bv};
+        }
+  const sqName=(r,c)=>String.fromCharCode(97+c)+(8-r);
+  h+='<div style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:8px;margin-bottom:10px">';
+  h+='<div style="font-size:.7rem;color:var(--muted);margin-bottom:6px">'+(T('avg_control_heatmap')||'Average Control Heatmap (W vs B)')+'</div>';
+  h+='<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:1px;background:#3a2a1a;padding:2px;border-radius:4px;font-size:.55rem;text-align:center">';
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+          const wv=_ctrlW[r][c]/_posCount;
+          const bv=_ctrlB[r][c]/_posCount;
+          const total=wv+bv;
+          const net=wv-bv; // positive = white-leaning
+          // Color: HSL with hue 280 (purple) at neutral, blue-ish for white-leaning, red-ish for black-leaning
+          let bg;
+          if(total<0.05){bg='#f5e6c8';}
+          else{
+            const intensity=Math.min(1,total/4); // up to 4 attackers avg → full saturation
+            // Hue: 200 (blue) for strong white, 0 (red) for strong black, 280 (purple) at neutral
+            // v1.2.4 round-180 (D09): bright tiles with dark text (>=4.5:1 on every cell).
+            const hue=net>=0?(200-30*net):(360+30*net);
+            const sat=45+intensity*40;
+            const lit=86-intensity*10;
+            bg='hsl('+Math.round(hue)+','+Math.round(sat)+'%,'+Math.round(lit)+'%)';
+          }
+          // v1.0.4 Rev34: Add coordinate label (e.g. "a8", "e4") at top of each cell, centered.
+          const coord=String.fromCharCode(97+c)+(8-r);
+          h+='<div class="heat-cell" style="background:'+bg+';padding:2px 1px;font-weight:600;min-height:32px;display:flex;flex-direction:column;justify-content:center;align-items:center;position:relative">'+
+            '<span class="heat-coord" style="font-size:.45rem;font-weight:700;line-height:1;margin-bottom:1px">'+coord+'</span>'+
+            '<span>'+wv.toFixed(1)+'<span style="opacity:.5">/</span>'+bv.toFixed(1)+'</span>'+
+            '</div>';
+        }
+  h+='</div></div>';
+  h+='<div class="stats-grid">';
+  h+='<div class="stat-item"><div class="label">'+(T('positions_analyzed')||'Positions Analyzed')+'</div><div class="value">'+_posCount+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('white_strongest_sq')||'W Strongest Sq')+'</div><div class="value white">'+sqName(wBest.r,wBest.c)+' ('+wBest.v.toFixed(2)+')</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('black_strongest_sq')||'B Strongest Sq')+'</div><div class="value black">'+sqName(bBest.r,bBest.c)+' ('+bBest.v.toFixed(2)+')</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('white_weakest_sq')||'W Weakest Sq')+'</div><div class="value">'+sqName(wWorst.r,wWorst.c)+' ('+wWorst.v.toFixed(2)+')</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('black_weakest_sq')||'B Weakest Sq')+'</div><div class="value">'+sqName(bWorst.r,bWorst.c)+' ('+bWorst.v.toFixed(2)+')</div></div>';
+  h+='</div>';
+  const centerSqs=[[4,3],[4,4],[3,3],[3,4]];
+  let wCenterAvg=0,bCenterAvg=0;
+  for(const[r,c] of centerSqs){wCenterAvg+=_ctrlW[r][c]/_posCount;bCenterAvg+=_ctrlB[r][c]/_posCount;}
+  wCenterAvg/=4;
+  bCenterAvg/=4;
+  h+='<div class="stats-grid" style="margin-top:8px">';
+  h+='<div class="stat-item"><div class="label">'+(T('center_w_avg')||'Center W Avg')+'</div><div class="value white">'+wCenterAvg.toFixed(2)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('center_b_avg')||'Center B Avg')+'</div><div class="value black">'+bCenterAvg.toFixed(2)+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('center_net')||'Center Net (W-B)')+'</div><div class="value">'+(wCenterAvg-bCenterAvg>=0?'+':'')+(wCenterAvg-bCenterAvg).toFixed(2)+'</div></div>';
+  h+='</div>';
+  h+='</div>';
+  return h;
+}
+
+function _rsHeatmapSection(parsed,moves){
+  if(moves.length>0){
+  let h='';
+  const _boards=[];
+  let _st0=parsed.startFEN?fenToState(parsed.startFEN):initState();
+  if(_st0)_boards.push(_st0.board);
+  for(let i=0;i<moves.length;i++){
+        const m=moves[i];
+        if(m&&m.state&&m.state.board)_boards.push(m.state.board);
+      }
+  var _hmHash=_boards.length|0;
+  for(var _bi=0;_bi<_boards.length;_bi++){
+        var _bd=_boards[_bi];
+        for(var _hr=0;_hr<8;_hr++)for(var _hc=0;_hc<8;_hc++){
+          var _hp=(_bd&&_bd[_hr])?_bd[_hr][_hc]:null;
+          var _code=_hp?(_hp.type.charCodeAt(0)*2+(_hp.color==='white'?0:1)):0;
+          _hmHash=((_hmHash*31)+_code)|0;
+        }
+      }
+  var _hmKey=_boards.length+':'+_hmHash+':'+
+        (_boards[0]?JSON.stringify(_boards[0]):'')+':'+
+        (_boards[_boards.length-1]?JSON.stringify(_boards[_boards.length-1]):'');
+  var _hmRequestedGeneration=_heatmapGeneration;
+  _heatmapRequestedKey=_hmKey;
+  var _hmCached=(_heatmapCacheKey===_hmKey&&_heatmapCacheResult);
+  var _ctrlW,_ctrlB,_posCount;
+  if(_hmCached){
+        _heatmapLatestRequest=null;
+        _ctrlW=_heatmapCacheResult.ctrlW;
+        _ctrlB=_heatmapCacheResult.ctrlB;
+        _posCount=_heatmapCacheResult.posCount;
+      }else if(_heatmapFailedKey===_hmKey){
+        _heatmapLatestRequest=null;
+        // v1.2.3 round-48 (ROB-3): the computation for THIS exact key already
+        // failed (worker crash/timeout). Show a user-visible notice instead of
+        // silently omitting the whole heatmap section, and do NOT retrigger
+        // the failing computation on every render.
+        h+='<div class="section"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2>';
+        h+='<div class="loading">'+T('heatmap_failed')+'</div>';
+        h+='</div>';
+        _posCount=0;
+      }else{
+        // A re-render while this exact request is pending must not enqueue a
+        // duplicate worker task. A different key gets a new identity; older
+        // completions then become harmless no-ops, including A→B→A ordering.
+        var _hmRequest=_heatmapLatestRequest;
+        if(!_hmRequest||_hmRequest.key!==_hmKey||_hmRequest.generation!==_hmRequestedGeneration){
+          _hmRequest={key:_hmKey,generation:_hmRequestedGeneration};
+          _heatmapLatestRequest=_hmRequest;
+          _computeHeatmapStatsAsync(_boards).then(function(res){
+            if(_heatmapLatestRequest!==_hmRequest)return;
+            _heatmapLatestRequest=null;
+            if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
+            _heatmapCacheKey=_hmRequest.key;
+            _heatmapCacheResult=res.result;
+            _heatmapFailedKey=null;
+            // Re-render only the selection that owns this completion.
+            try{render();}catch(e){console.warn('Heatmap re-render failed:',e);}
+          }).catch(function(e){
+            if(_heatmapLatestRequest!==_hmRequest)return;
+            _heatmapLatestRequest=null;
+            if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
+            console.warn('Heatmap worker failed:',e);
+            _heatmapFailedKey=_hmRequest.key;
+            try{render();}catch(_e){console.warn('Heatmap failure re-render failed:',_e);}
+          });
+        }
+        // Show placeholder for this render
+        h+='<div class="section" data-heatmap-pending="1" role="status"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2><div class="loading">'+_escFEN(T('computing_heatmap'))+'</div></div>';
+        _posCount=0;
+      }
+    if(_posCount>0)h+=_rsHeatmapResultHtml(_ctrlW,_ctrlB,_posCount);
+    return h;
+  }
+  _heatmapRequestedKey=null;
+  _heatmapLatestRequest=null;
+  return '';
+}
+
+function _rsVaTally(_vaPayload,_effectivePgnText,_cutoffIdx){
+  let blueSquares=0,redSquares=0,yellowSquares=0,greenSquaresNeutral=0;
+  let blueArrowsThreats=0,redArrowsCheck=0,yellowArrowsQueen=0,greenArrowsEscape=0;
+  let nagCount=0;
+  const nagDist={1:0,2:0,3:0,4:0,5:0,6:0};
+  if(_vaPayload){
+        for(const k in _vaPayload){
+          const idx=Number.parseInt(k,10);
+          if(Number.isNaN(idx))continue;
+          if(_cutoffIdx>=0&&idx>_cutoffIdx)continue;
+          const e=_vaPayload[k];
+          if(!e)continue;
+          if(e.csl){
+            for(const c of e.csl){
+              if(!c||!c.color||!c.square)continue;
+              if(c.color==='B')blueSquares++;
+              else if(c.color==='R')redSquares++;
+              else if(c.color==='Y')yellowSquares++;
+              else if(c.color==='G')greenSquaresNeutral++;
+            }
+          }
+          if(e.cal){
+            for(const a of e.cal){
+              if(!a||!a.color||!a.from||!a.to)continue;
+              if(a.color==='B')blueArrowsThreats++;
+              else if(a.color==='R')redArrowsCheck++;
+              else if(a.color==='Y')yellowArrowsQueen++;
+              else if(a.color==='G')greenArrowsEscape++;
+            }
+          }
+        }
+      }
+  if(!_vaPayload&&_effectivePgnText){
+        // Match all [%csl ...] tags (square highlights)
+        const cslRe=/\[%csl\s+([^\]]+)\]/g;
+        let cm;
+        while((cm=cslRe.exec(_effectivePgnText))!==null){
+          const parts=cm[1].split(',');
+          for(const p of parts){
+            const pm=p.trim().match(/^([GRBY])([a-h][1-8])$/);
+            if(pm){
+              if(pm[1]==='B')blueSquares++;
+              else if(pm[1]==='R')redSquares++;
+              else if(pm[1]==='Y')yellowSquares++;
+              else if(pm[1]==='G')greenSquaresNeutral++;
+            }
+          }
+        }
+        // Match all [%cal ...] tags (arrows)
+        const calRe=/\[%cal\s+([^\]]+)\]/g;
+        while((cm=calRe.exec(_effectivePgnText))!==null){
+          const parts=cm[1].split(',');
+          for(const p of parts){
+            const pm=p.trim().match(/^([GRBY])([a-h][1-8])([a-h][1-8])$/);
+            if(pm){
+              if(pm[1]==='B')blueArrowsThreats++;
+              else if(pm[1]==='R')redArrowsCheck++;
+              else if(pm[1]==='Y')yellowArrowsQueen++;
+              else if(pm[1]==='G')greenArrowsEscape++;
+            }
+          }
+        }
+      }
+  if(_effectivePgnText){
+        const nagRe=/\$(\d+)/g;
+        let cm;
+        while((cm=nagRe.exec(_effectivePgnText))!==null){
+          const n=Number.parseInt(cm[1],10);
+          if(n>=1&&n<=6){nagDist[n]++;nagCount++;}
+        }
+      }
+  return {blueSquares:blueSquares, redSquares:redSquares, yellowSquares:yellowSquares, greenSquaresNeutral:greenSquaresNeutral, blueArrowsThreats:blueArrowsThreats, redArrowsCheck:redArrowsCheck, yellowArrowsQueen:yellowArrowsQueen, greenArrowsEscape:greenArrowsEscape, nagCount:nagCount, nagDist:nagDist};
+}
+
+function _rsVaHtmlPartA(blueSquares,redSquares,yellowSquares,greenSquaresNeutral,blueArrowsThreats,redArrowsCheck,yellowArrowsQueen,greenArrowsEscape,nagCount,nagDist){
+  let h='';
+  h+='<div class="stats-grid">';
+  h+='<div class="stat-item"><div class="label">'+(T('blue_squares')||'Blue Squares (Player Net)')+'</div><div class="value" style="color:#4a90d9">'+blueSquares+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('red_squares')||'Red Squares (AI Net)')+'</div><div class="value" style="color:#e74c3c">'+redSquares+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('yellow_squares')||'Yellow Squares (High Total)')+'</div><div class="value" style="color:#f1c40f">'+yellowSquares+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('green_squares_neutral')||'Green Squares (Neutral Center)')+'</div><div class="value" style="color:#27ae60">'+greenSquaresNeutral+'</div></div>';
+  h+='</div>';
+  return h;
+}
+
+function _rsVaHtmlPartB(blueSquares,redSquares,yellowSquares,greenSquaresNeutral,blueArrowsThreats,redArrowsCheck,yellowArrowsQueen,greenArrowsEscape,nagCount,nagDist){
+  let h='';
+  h+='<div class="stats-grid" style="margin-top:8px">';
+  h+='<div class="stat-item"><div class="label">'+(T('blue_arrows_threats')||'Blue Arrows (Multi-Threat)')+'</div><div class="value" style="color:#4a90d9">'+blueArrowsThreats+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('red_arrows_check')||'Red Arrows (Check Path)')+'</div><div class="value" style="color:#e74c3c">'+redArrowsCheck+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('yellow_arrows_queen')||'Yellow Arrows (Queen Threat)')+'</div><div class="value" style="color:#f1c40f">'+yellowArrowsQueen+'</div></div>';
+  h+='<div class="stat-item"><div class="label">'+(T('green_arrows_escape')||'Green Arrows (Escape Path)')+'</div><div class="value" style="color:#27ae60">'+greenArrowsEscape+'</div></div>';
+  h+='</div>';
+  if(nagCount>0){
+        h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+(T('nag_quality_dist')||'Move Quality Distribution')+'</h3>';
+        h+='<div class="stats-grid">';
+        h+='<div class="stat-item"><div class="label">'+(T('nag_brilliant')||'Brilliant')+'</div><div class="value" style="color:#27ae60">'+nagDist[3]+'</div></div>';
+        h+='<div class="stat-item"><div class="label">'+(T('nag_good')||'Good')+'</div><div class="value" style="color:#7eb8da">'+nagDist[1]+'</div></div>';
+        h+='<div class="stat-item"><div class="label">'+(T('nag_interesting')||'Interesting')+'</div><div class="value" style="color:#f1c40f">'+nagDist[5]+'</div></div>';
+        h+='<div class="stat-item"><div class="label">'+(T('nag_dubious')||'Dubious')+'</div><div class="value" style="color:#e67e22">'+nagDist[6]+'</div></div>';
+        h+='<div class="stat-item"><div class="label">'+(T('nag_mistake')||'Mistake')+'</div><div class="value" style="color:#e74c3c">'+nagDist[2]+'</div></div>';
+        h+='<div class="stat-item"><div class="label">'+(T('nag_blunder')||'Blunder')+'</div><div class="value" style="color:#c0392b">'+nagDist[4]+'</div></div>';
+        h+='</div>';
+        h+='</div>';
+      }
+  return h;
+}
+
+function _rsVaComputeInputs(){
+  let pgnText='';
+  if(typeof _payload!=='undefined'&&_payload&&_payload.pgn){pgnText+=_payload.pgn;}
+  if(typeof window!=='undefined'&&window._statsPGNText){pgnText+='\n'+window._statsPGNText;}
+  let _effectivePgnText=pgnText;
+  try{
+        if(typeof _selectedMoveIdx!=='undefined'&&_selectedMoveIdx>=0
+           &&!(typeof _variationMoves!=='undefined'&&_variationMoves)
+           &&!(typeof _fenSelected!=='undefined'&&_fenSelected)){
+          _effectivePgnText=_slicePGNAtMove(pgnText,_selectedMoveIdx+1);
+        }
+      }catch(e){_effectivePgnText=pgnText;}
+  const _vaPayload=(typeof _payload!=='undefined'&&_payload&&_payload.visualAnnotations)?_payload.visualAnnotations:null;
+  const _cutoffIdx=(typeof _selectedMoveIdx!=='undefined'&&_selectedMoveIdx>=0
+           &&!(typeof _variationMoves!=='undefined'&&_variationMoves)
+           &&!(typeof _fenSelected!=='undefined'&&_fenSelected))?_selectedMoveIdx:-1;
+  let _hasVaFromPayload=false;
+  if(_vaPayload){
+        for(const k in _vaPayload){
+          const idx=Number.parseInt(k,10);
+          if(Number.isNaN(idx))continue;
+          if(_cutoffIdx>=0&&idx>_cutoffIdx)continue;
+          const e=_vaPayload[k];
+          if(e&&((e.csl&&e.csl.length>0)||(e.cal&&e.cal.length>0))){_hasVaFromPayload=true;break;}
+        }
+      }
+  const hasVisualAnnotations=_hasVaFromPayload
+        ||(/\[%csl\s+/i.test(_effectivePgnText)||/\[%cal\s+/i.test(_effectivePgnText));
+  return {_vaPayload:_vaPayload,_cutoffIdx:_cutoffIdx,_effectivePgnText:_effectivePgnText,hasVisualAnnotations:hasVisualAnnotations};
+}
+
+function _rsVisualAnnotations(parsed,moves){
+  if(!(moves.length>0))return '';
+  const {_vaPayload,_cutoffIdx,_effectivePgnText,hasVisualAnnotations}=_rsVaComputeInputs();
+  if(!hasVisualAnnotations)return '';
+  const {blueSquares, redSquares, yellowSquares, greenSquaresNeutral, blueArrowsThreats, redArrowsCheck, yellowArrowsQueen, greenArrowsEscape, nagCount, nagDist}=_rsVaTally(_vaPayload,_effectivePgnText,_cutoffIdx);
+  let h='';
+  h+='<div class="section"><h2>'+(T('visual_annotations')||'Visual Annotations ([%csl]/[%cal])')+'</h2>';
+  h+='<div style="font-size:.78rem;color:var(--muted);margin-bottom:10px">'+(T('visual_annotations_desc')||'Visual annotation counts in this game\'s PGN comments.')+'</div>';
+  h+=_rsVaHtmlPartA(blueSquares,redSquares,yellowSquares,greenSquaresNeutral,blueArrowsThreats,redArrowsCheck,yellowArrowsQueen,greenArrowsEscape,nagCount,nagDist);
+  h+=_rsVaHtmlPartB(blueSquares,redSquares,yellowSquares,greenSquaresNeutral,blueArrowsThreats,redArrowsCheck,yellowArrowsQueen,greenArrowsEscape,nagCount,nagDist);
+  h+='</div>';
+  return h;
 }
 
 function _slicePGNAtMove(pgnText, moveCount){
@@ -4894,29 +4692,27 @@ function _slicePGNAtMove(pgnText, moveCount){
     return pgnText;
   }
 
-// v1.0.4 EXPANSION
-
 function renderStats(parsed,evalData,selection){
   if(!parsed)return '';
   const moves=parsed.moves||[];
   return _rsMetadata(parsed)
     +_statsPlayerEvaluationHtml(parsed,evalData,selection||null)
     +_rsRejectedSanNotice(parsed)
-    +_rsPositionStats(parsed, moves)
-    +_rsMoveQuality(moves, parsed, evalData)
-    +_rsEvalTrend(moves, parsed, evalData)
+    +_rsPositionStats(parsed,moves)
+    +_rsMoveQuality(parsed,moves,evalData)
+    +_rsEvalTrend(parsed,evalData)
     +_rsMaterialBalance(moves)
-    +_rsPieceActivity(moves, parsed)
+    +_rsPieceActivity(parsed,moves)
     +_rsPhaseHtml(moves)
-    +_rsKeyMoments(moves, parsed, evalData)
-    +_rsTimeManagement(moves, parsed)
-    +_rsOpeningRepertoire(moves, parsed, evalData)
-    +_rsPawnStructure(moves, parsed)
-    +_rsCenterControl(moves, parsed)
-    +_rsKingSafety(moves, parsed)
-    +_rsGameComplexity(moves, parsed, evalData)
-    +_rsHeatmapSection(moves, parsed)
-    +_rsVisualAnnotations(moves, parsed);
+    +_rsKeyMoments(parsed,moves,evalData)
+    +_rsTimeManagement(parsed,moves)
+    +_rsOpeningRepertoire(parsed,moves)
+    +_rsPawnStructure(parsed,moves)
+    +_rsCenterControl(parsed,moves)
+    +_rsKingSafety(parsed,moves)
+    +_rsGameComplexity(parsed,moves,evalData)
+    +_rsHeatmapSection(parsed,moves)
+    +_rsVisualAnnotations(parsed,moves);
 }
 // round-196-hoist-end
 

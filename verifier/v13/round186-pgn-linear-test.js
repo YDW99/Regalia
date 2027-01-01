@@ -158,12 +158,13 @@ function looksParseable(s){return run('_pgnLooksParseable('+JSON.stringify(s)+')
 
 // ---- stats.html:_slicePGNAtMove ----
 function extractStatsSlice(src){
-  // round-196: _slicePGNAtMove is hoisted to top level (also keep 2-space nested fallback for older baselines).
-  const markers=['\nfunction _slicePGNAtMove(pgnText, moveCount){','  function _slicePGNAtMove(pgnText, moveCount){'];
-  let a=-1,isTop=false;
-  for(const m of markers){const idx=src.indexOf(m);if(idx>=0){a=(m[1]==='f')?idx+1:idx;isTop=(m[1]==='f');break;}}
+  // round-196: _slicePGNAtMove is hoisted to top level (2-space nested fallback kept for older baselines).
+  const topMarker='function _slicePGNAtMove(pgnText, moveCount){';
+  let a=src.indexOf('\n'+topMarker);
+  const isTop=a>=0;
+  if(isTop)a+=1;
+  if(!isTop)a=src.indexOf('  '+topMarker);
   if(a<0)return '';
-  // Find balanced end of function body (strings/escapes handled) so inner helpers don't break slicing.
   const open=src.indexOf('{',a);
   let depth=0,quote=null,esc=false,endPos=-1;
   for(let p=open;p<src.length;p++){
