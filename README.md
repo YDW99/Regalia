@@ -1,4 +1,4 @@
-> **交付轮次**：本树处于 **round-197**（2027-01-01，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：round-197 在 round-196 基础上完成 R197-01～07 代码修复（含 PR #119 follow-up 修复）、P0 文档热修与 pin/台账同步；本轮 `round193-eval-player-report-test.js` **103 条断言**（round-196 为 93 条）；完整 29 脚本 `round114-run-all` 电池 **1523 PASS assertions**（round-196 为 1511）。bundle：34,781 LF / 2,126,119 B / SHA-256 `5db16de964a540d23bda1adc9d4f6bf9616cd0aa6d3e48544c5820841fa23178`。
+> **交付轮次**：本树处于 **round-197**（2027-01-01，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：round-197 在 round-196 基础上完成 R197-01～07 代码修复（含 PR #119 follow-up 修复）、P0 文档热修与 pin/台账同步；本轮 `round193-eval-player-report-test.js` **105 条断言**（round-196 为 93 条）；完整 29 脚本 `round114-run-all` 电池 **1525 PASS assertions**（round-196 为 1511）。bundle：34,770 LF / 2,125,149 B / SHA-256 `82749b087761548b0b90517147961691db29f38bd0acb6fb11ca1b71edeb2e08`。
 
 # Regalia ♔
 
@@ -274,10 +274,10 @@ Regalia/
 │   │   ├── round188-fix-contract-test.js # Round-188/189 StatsActivity theme, FEN-derived Chess960, wiki isolation, trusted builder and cancelled-read interrupt contracts (22 assertions)
 │   │   ├── round188-tablebase-fixtures.json # Saved real Lichess tablebase responses used by the offline round-188 WDL test
 │   │   ├── round192-rav-budget-test.js # Round-192 V-01 bounded RAV expansion (74 assertions: depth/copy/char budgets, legal parity, Worker parity, bilingual notice, failure/multi-game priority)
-│   │   ├── round193-eval-player-report-test.js # Round-193 Player-POV evaluation reports, trend holes, RAV anchors and export CSP (103 assertions)
+│   │   ├── round193-eval-player-report-test.js # Round-193 Player-POV evaluation reports, trend holes, RAV anchors and export CSP (105 assertions)
 │   │   ├── run-and-log.sh # Manual verifier runner/log helper (archived; not referenced by a workflow, still a required archive file)
 │   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 29 scripts / 1523 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192/193 contracts)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 29 scripts / 1525 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192/193 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
