@@ -2024,3 +2024,10 @@ deprecation warnings 未隐藏；本结果不代表签名 release、GitHub Actio
 - Bundle：`chess.html` **34,759 LF / 2,124,618 B / SHA-256 `3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d`**；`stats.html` **8,308 LF / 431,355 B / SHA-256 `bc3bcc9ded5b6c33361a25a4f1ea82df78ce18656bf1ee92e592581ff50b2e93`**。
 - 验证器增量：`round193-eval-player-report-test.js` 断言 89→93；完整电池 29 scripts / 1511 PASS assertions；v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`与 v13 `source-gate.py` helper pin 同步。
 - 未改版本号与 Android 构建；未执行 git push。
+
+## round-197（2027-01-01，基线 upload@82773ea0）
+
+- R197-01～07：表头恢复线性化与注释间隙跳过、纯后缀令牌过滤、MultiPV `scoreMate:0` 胜负方向、变例锚点颜色错位、时间统计辅助函数精简、静态导出残留按钮清理、`round186` 抽取器跳过注释。
+- Bundle：`chess.html` **34,770 LF / 2,125,457 B / SHA-256 `c91371d09978a7085bbefae683039431c1301e87cc301a6b53ee17c6c4077caa`**；`stats.html` **8,325 LF / 431,964 B / SHA-256 `658f708352de50a0aac425b55a89ac1653f6f31cf13f29b4d04d4f8f65d4e5d7`**。
+- 验证器增量：`round193-eval-player-report-test.js` 断言 93→101；完整电池 29 scripts / 1521 PASS assertions；v11/v13 `source_archive.py` 的 `BUNDLE_SHA256`与 v13 `source-gate.py` helper pin 同步。
+- 未改版本号与 Android 构建；未执行 git push。

@@ -5,7 +5,7 @@
      README change (R97-X6). No trailing whitespace in this file so
      `git diff --check` stays clean. -->
 
-> **交付轮次**：本树处于 **round-196**（2027-01-01，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：round-196 在 round-195 基础上完成 CodeQL 4 条告警处理、SonarCloud 可维护性回 A 重构与 pin/台账同步；本轮 `round193-eval-player-report-test.js` **93 条断言**（round-195 为 89 条）；完整 29 脚本 `round114-run-all` 电池 **1511 PASS assertions**（round-195 为 1507）。bundle：34,759 LF / 2,124,618 B / SHA-256 `3f9aa641922dbe9a38946cdf002e9ac2c4b8cee478e2c19265db1595acb2a97d`。
+> **交付轮次**：本树处于 **round-197**（2027-01-01，`upload` 分支开发版 **v1.2.5 / versionCode 10205**；已发布正式 Release 仍为 **v1.2.4**）：round-197 在 round-196 基础上完成 R197-01～07 代码修复、P0 文档热修与 pin/台账同步；本轮 `round193-eval-player-report-test.js` **101 条断言**（round-196 为 93 条）；完整 29 脚本 `round114-run-all` 电池 **1521 PASS assertions**（round-196 为 1511）。bundle：34,770 LF / 2,125,457 B / SHA-256 `c91371d09978a7085bbefae683039431c1301e87cc301a6b53ee17c6c4077caa`。
 
 # Regalia ♔
 
@@ -272,7 +272,7 @@ Regalia/
 │   │   ├── round184-fix-contract-test.js # Round-184 stability/concurrency/redaction contracts (42 assertions)
 │   │   ├── round185-fix-contract-test.js # Round-185 chess rules, atomic writer, canonical paths, Base64 transport, contrast Toast and docs contracts (38 assertions)
 │   │   ├── round186-fix-contract-test.js # Round-186 F-01/F-02/M-1/UI-1/UI-2/P3-1..4 contracts (34 assertions; includes real javac/JVM probes)
-│   │   ├── round186-pgn-linear-test.js # Round-186/186b PGN linear scaling/differential checks for _pgnGameResult and _slicePGNAtMove (26 assertions)
+│   │   ├── round186-pgn-linear-test.js # Round-186/186b PGN linear scaling/differential checks for _pgnGameResult and _slicePGNAtMove (31 assertions)
 │   │   ├── round187-xfen-castling-test.js # Round-187/189 X-FEN Chess960 castling rights in the main and stats parsers (31 assertions: all 960 starts, designated inner rooks, symmetric cases, real O-O/O-O-O PGNs)
 │   │   ├── round188-tablebase-wdl-test.js # Round-188 Tablebase top-level vs child WDL buckets, DTZ ordering and real Lichess fixtures (12 assertions)
 │   │   ├── round188-position-notation-test.js # Round-188/191 shared strict FEN/X-FEN, F-02 side selection, boundary negatives and main/stats parity (22 assertions)
@@ -281,10 +281,10 @@ Regalia/
 │   │   ├── round188-fix-contract-test.js # Round-188/189 StatsActivity theme, FEN-derived Chess960, wiki isolation, trusted builder and cancelled-read interrupt contracts (22 assertions)
 │   │   ├── round188-tablebase-fixtures.json # Saved real Lichess tablebase responses used by the offline round-188 WDL test
 │   │   ├── round192-rav-budget-test.js # Round-192 V-01 bounded RAV expansion (74 assertions: depth/copy/char budgets, legal parity, Worker parity, bilingual notice, failure/multi-game priority)
-│   │   ├── round193-eval-player-report-test.js # Round-193 Player-POV evaluation reports, trend holes, RAV anchors and export CSP (93 assertions)
+│   │   ├── round193-eval-player-report-test.js # Round-193 Player-POV evaluation reports, trend holes, RAV anchors and export CSP (101 assertions)
 │   │   ├── run-and-log.sh # Manual verifier runner/log helper (archived; not referenced by a workflow, still a required archive file)
 │   │   ├── round183-performance-baseline.md # Round-183 performance evidence plan (manual, EVIDENCE_REQUIRED)
-│   │   ├── round114-run-all.py # Fail-closed aggregate: 29 scripts / 1511 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192/193 contracts)
+│   │   ├── round114-run-all.py # Fail-closed aggregate: 29 scripts / 1521 PASS assertions (includes round-176/179/180/181/182/183/184/185/186/187/188/192/193 contracts)
 │   │   ├── round114-back-runtime-contract-test.js # Top-layer BACK routing and negative-choice contracts
 │   │   ├── round114-chromium-spid-test.py # Optional real-Chromium continuous Chess960 SP-ID input checks
 │   │   ├── round114-eco-cache-contract-test.js # IndexedDB transaction completion and exactly-once settlement
