@@ -1,8 +1,8 @@
-> **当前 bundle 摘要（round-197，2027-01-01）**：`chess.html` SHA-256 `1d7c7331f79e105b80da009f27a2469913c912717848e610f22a90599dec8292`
-> / 2125158 B / 34770 LF。下方变更台账**不是单一顺序**，分三段：
+> **当前 bundle 摘要（round-197，2027-01-01）**：`chess.html` SHA-256 `82749b087761548b0b90517147961691db29f38bd0acb6fb11ca1b71edeb2e08`
+> / 2125149 B / 34770 LF。下方变更台账**不是单一顺序**，分三段：
 > **当前交付手册摘要（round-197 复算，2027-01-01）**：`Regalia-v1.2.4-manual-en.html` 3,585,095 B /
-> SHA-256 `a81f16948f8095184f824d2a4103062bc59f2ede68a37e70a776b8d696c93714`；
-> `Regalia-v1.2.4-manual-zh.html` 3,469,048 B / SHA-256 `eb4c2af0c507ca28dc878dda044e13fe707d4886ff2b61ba1cd35041e736b4b8`。
+> SHA-256 `8775f60e29a4d9e6b4ae7582b71a24602ea654971e8abec0570214bfdaebffeb`；
+> `Regalia-v1.2.4-manual-zh.html` 3,469,048 B / SHA-256 `270e0db97bdc6370d8ca65335b657b87f65dfa81be55ebe85baf8f85043903cc`。
 
 v1.2.4 round-97 (2026-12-03): compliance correction + source-gate range
   registration + rebuilt bundle. NO license classification changes.
