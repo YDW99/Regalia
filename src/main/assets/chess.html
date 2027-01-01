@@ -17078,9 +17078,6 @@ function _parsePGNText(pgnText){
   // [%eval ...] inside, then advance to the next SAN-like token.
   {
     let _moveCount=0; // main-line move count (will be set properly later)
-    let _depth=0; // paren depth
-    let _i=0;
-    const _mt=moveText;
     // v1.0.5 Rev50: Helper to flush (finalize) the current per-move payload.
     // Called when a NEW move is seen (so the previous move's accumulated
     // comments are committed) or at end-of-loop (trailing comments).
@@ -17097,51 +17094,57 @@ function _parsePGNText(pgnText){
           _extractedComments.push({moveIdx:_lastMoveIdx,comment:_currentMoveComment});
         }
       }
-      // else: comment before the first move — drop (no move to attach to;
-      // the display layer has no "initial position annotation" concept).
-      // Reset per-move accumulator
       _currentMoveCsl=[];
       _currentMoveCal=[];
       _currentMoveComment=null;
       _currentMoveFlushed=true;
     }
-    // round-197d (PR#119 CR): build a comment-preserving token stream using the
-    // EXACT Phase 3 preprocessing and mainTokens filter so comment moveIdx / eval
-    // reviewStep can never diverge from mainTokens (bare move numbers, spaced
-    // results, NAGs, result suffixes, non-digit $). Nested helpers travel with
-    // _parsePGNText.toString() into the PGN Worker and are not top-level fns.
+    // round-197d (PR#119 CR): comment-preserving token stream using the EXACT
+    // Phase 3 preprocessing and mainTokens filter. All helpers are nested local
+    // functions so they travel with _parsePGNText.toString() into the PGN Worker.
     let _cmtPrefix='__PGNCMT__';
-    while(moveText.indexOf(_cmtPrefix)>=0)_cmtPrefix='X'+_cmtPrefix;
+    while(moveText.includes(_cmtPrefix))_cmtPrefix='X'+_cmtPrefix;
     const _cmtBodies=[];
-    const _cmtBuildStream=function(){
+    const _cmtSplitComments=function(){
       const parts=[];
-      for(let k=0;k<moveText.length;){
+      let k=0;
+      while(k<moveText.length){
         const ch=moveText.charAt(k);
         if(ch===';'){
           const nl=moveText.indexOf('\n',k);
           k=nl<0?moveText.length:nl;
-        }else if(ch==='{'){
-          const close=moveText.indexOf('}',k+1);
-          const end=close<0?moveText.length:close;
-          const id=_cmtBodies.length;
-          _cmtBodies.push(moveText.slice(k+1,end));
-          parts.push(' ',_cmtPrefix+id+'__',' ');
-          k=close<0?moveText.length:close+1;
-          if(close<0)break;
-        }else{
+          continue;
+        }
+        if(ch!=='{'){
           parts.push(ch);
           k++;
+          continue;
         }
+        const close=moveText.indexOf('}',k+1);
+        const endPos=close<0?moveText.length:close;
+        parts.push(' ',_cmtPrefix+_cmtBodies.length+'__',' ');
+        _cmtBodies.push(moveText.slice(k+1,endPos));
+        if(close<0)break;
+        k=close+1;
       }
-      let txt=parts.join('');
-      txt=txt.replace(/\$\d+/g,'')
-        .replace(/\b1-0\b/g,'').replace(/\b0-1\b/g,'').replace(/\b1\/2-1\/2\b/g,'').replace(/\*/g,'')
+      return parts.join('');
+    };
+    const _cmtStripResultsAndNags=function(txt){
+      // Pure '*' literal uses split/join (avoids S7781 and WebView-84-banned replaceAll);
+      // word-boundary and character-class patterns keep regex .replace (not S7781).
+      const noStar=txt.split('*').join('');
+      return noStar.replace(/\$\d+/g,'')
+        .replace(/\b1-0\b/g,'').replace(/\b0-1\b/g,'').replace(/\b1\/2-1\/2\b/g,'')
         .replace(/\b1\s+-\s+0\b/g,'').replace(/\b0\s+-\s+1\b/g,'').replace(/\b1\/2\s+-\s+1\/2\b/g,'');
+    };
+    const _cmtNormalizeStream=function(){
+      let txt=_cmtStripResultsAndNags(_cmtSplitComments());
       txt=txt.replace(/\s+/g,' ').trim();
       txt=_spaceAfterMoveNumDots(txt);
       txt=txt.replace(/(^|\s)(\d+)\s+(?=[a-hKQRBNOo])/g,'$1$2. ')
         .replace(/\s[!?]{1,5}\s/g,' ').replace(/^[!?]{1,5}\s/g,'').replace(/\s[!?]{1,5}$/g,'');
-      return txt.replace(/\(/g,' ( ').replace(/\)/g,' ) ').match(/\(|\)|\S+/g)||[];
+      const spaced=txt.split('(').join(' ( ').split(')').join(' ) ');
+      return spaced.match(/\(|\)|\S+/g)||[];
     };
     const _cmtConsumeMainToken=function(){
       _flushCurrentMovePayload();
@@ -17164,118 +17167,84 @@ function _parsePGNText(pgnText){
       while(ae>0){const cc=core[ae-1];if(cc==='!'||cc==='?')ae--;else break;}
       return core.slice(0,ae).length>0;
     };
-    const _cmtExtractComment=function(_body,_depth){
-        if(_depth===0){
-        // Extract [%eval ...] from body
-        const _em=_body.match(/\[%eval\s+([^\]]+)\]/i);
-        if(_em){
-          const _val=_em[1].trim();
-          let _ev=null,_mate=null;
-          if(_val.startsWith('#')){
-            // Mate notation: #5, #-3
-            const _mn=Number.parseInt(_val.substring(1),10);
-            // v1.2.4 round-176 (B-20): #0 is not a mate — reject it instead of storing
-            //   mate=0 with the -99999 sentinel (which later reads back as a Black win).
-            if(!Number.isNaN(_mn)&&_mn!==0){
-              _mate=_mn;
-              _ev=_mn>0?99999:-99999;
-            }
-          }else if(/^[-+]?M\d+$/i.test(_val)){
-            // Alternate mate notation: M5, -M3, +M5 (rare, some engines)
-            const _sign=_val.startsWith('-')?-1:1;
-            const _mn=Number.parseInt(_val.replace(/^[-+]*M/i,''),10);
-            if(!Number.isNaN(_mn)&&_mn!==0){
-              _mate=_sign*_mn;
-              _ev=_sign>0?99999:-99999;
-            }
-          }else{
-            // Centipawn / pawn value: 0.35, -1.5, +2.00
-            const _pawns=Number.parseFloat(_val);
-            if(!Number.isNaN(_pawns)){
-              _ev=Math.round(_pawns*100);
-              _mate=0;
-            }
-          }
-          if(_ev!=null){
-            _pendingEval={eval:_ev,mate:_mate||0,depth:0,wdlW:-1,wdlD:-1,wdlL:-1};
-          }
-        }
-        // v1.0.5 Rev50: Extract [%csl ...] and [%cal ...] visual annotations
-        // from the comment body. Multiple tags in the same comment are
-        // concatenated. Tag format (Lichess/Chessbase standard):
-        //   [%csl Gb4,Rc5]    — highlights b4 (Green), c5 (Red)
-        //   [%cal Ge2e4,Rg1f3] — arrows e2→e4 (Green), g1→f3 (Red)
-        // Color codes: G=Green, R=Red, B=Blue, Y=Yellow (case-sensitive).
-        //
-        // v1.0.5 Rev50: The extracted annotations accumulate into
-        // _currentMoveCsl/_currentMoveCal (per-move, NOT global pending).
-        // Multiple consecutive comments for the SAME move merge (because
-        // _currentMoveFlushed is false after the first comment, and we keep
-        // accumulating into the same arrays). A NEW move triggers a flush.
-        {
-          const _cslRe=/\[%csl\s+([^\]]+)\]/gi;
-          let _cm;
-          while((_cm=_cslRe.exec(_body))!==null){
-            const _parts=_cm[1].split(',');
-            for(const _p of _parts){
-              const _pm=_p.trim().match(/^([GRBY])([a-h][1-8])$/);
-              if(_pm){
-                _currentMoveCsl.push({color:_pm[1],square:_pm[2]});
-                _currentMoveFlushed=false;
-              }
-            }
-          }
-          const _calRe=/\[%cal\s+([^\]]+)\]/gi;
-          while((_cm=_calRe.exec(_body))!==null){
-            const _parts=_cm[1].split(',');
-            for(const _p of _parts){
-              const _pm=_p.trim().match(/^([GRBY])([a-h][1-8])([a-h][1-8])$/);
-              if(_pm){
-                _currentMoveCal.push({color:_pm[1],from:_pm[2],to:_pm[3]});
-                _currentMoveFlushed=false;
-              }
-            }
-          }
-        }
-        } // end if(_depth===0)
-        // v1.0.5 Rev50: Extract free-text comment (body minus all [%xxx] tags).
-        // Multiple consecutive comments for the SAME move merge with " | "
-        // separator (only when _currentMoveFlushed is false, meaning a comment
-        // was already seen for this move). Comments inside variations
-        // (depth>0) get a "[var] " prefix so the user can distinguish them.
-        // v1.0.9 PHASE 52: free-text comments are extracted at ALL depths
-        // (including inside variations) so variation commentary remains
-        // visible in the move-list comment display. Only the position-
-        // specific [%eval]/[%csl]/[%cal] tags are depth-gated above.
-        {
-          let _ft=_body.replace(/\[%[a-zA-Z]+\s+[^\]]*\]/g,'').trim();
-          // Also strip any leftover [CLK:...], [EMT:...] non-bracketed formats
-          _ft=_ft.replace(/\[(?:CLK|EMT|CLOCK|TIME):[^\]]*\]/gi,'').trim();
-          if(_ft){
-            const _prefix=(_depth>0)?'[var] ':'';
-            if(_currentMoveComment){
-              _currentMoveComment+=' | '+_prefix+_ft;
-            }else{
-              _currentMoveComment=_prefix+_ft;
-            }
+    // Parse [%eval ...] value into {ev, mate} (or null when invalid / #0).
+    const _cmtParseEvalValue=function(val){
+      if(val.startsWith('#')){
+        const mn=Number.parseInt(val.substring(1),10);
+        if(Number.isNaN(mn)||mn===0)return null;
+        return {ev:mn>0?99999:-99999,mate:mn};
+      }
+      if(/^[-+]?M\d+$/i.test(val)){
+        const sign=val.startsWith('-')?-1:1;
+        const mn=Number.parseInt(val.replace(/^[-+]*M/i,''),10);
+        if(Number.isNaN(mn)||mn===0)return null;
+        return {ev:sign>0?99999:-99999,mate:sign*mn};
+      }
+      const pawns=Number.parseFloat(val);
+      if(Number.isNaN(pawns))return null;
+      return {ev:Math.round(pawns*100),mate:0};
+    };
+    const _cmtApplyEval=function(body){
+      const em=body.match(/\[%eval\s+([^\]]+)\]/i);
+      if(!em)return;
+      const parsedEval=_cmtParseEvalValue(em[1].trim());
+      if(parsedEval){
+        _pendingEval={eval:parsedEval.ev,mate:parsedEval.mate,depth:0,wdlW:-1,wdlD:-1,wdlL:-1};
+      }
+    };
+    const _cmtCollectSquares=function(body){
+      const re=/\[%csl\s+([^\]]+)\]/gi;
+      let m;
+      while((m=re.exec(body))!==null){
+        for(const part of m[1].split(',')){
+          const pm=part.trim().match(/^([GRBY])([a-h][1-8])$/);
+          if(pm){
+            _currentMoveCsl.push({color:pm[1],square:pm[2]});
             _currentMoveFlushed=false;
           }
         }
+      }
     };
-    const _flowTokens=_cmtBuildStream();
-    const _cmtTokenRe=new RegExp('^'+_cmtPrefix+'(\\d+)__$');
+    const _cmtCollectArrows=function(body){
+      const re=/\[%cal\s+([^\]]+)\]/gi;
+      let m;
+      while((m=re.exec(body))!==null){
+        for(const part of m[1].split(',')){
+          const pm=part.trim().match(/^([GRBY])([a-h][1-8])([a-h][1-8])$/);
+          if(pm){
+            _currentMoveCal.push({color:pm[1],from:pm[2],to:pm[3]});
+            _currentMoveFlushed=false;
+          }
+        }
+      }
+    };
+    const _cmtExtractComment=function(body,depth){
+      if(depth===0){
+        _cmtApplyEval(body);
+        _cmtCollectSquares(body);
+        _cmtCollectArrows(body);
+      }
+      let ft=body.replace(/\[%[a-zA-Z]+\s+[^\]]*\]/g,'').trim();
+      ft=ft.replace(/\[(?:CLK|EMT|CLOCK|TIME):[^\]]*\]/gi,'').trim();
+      if(ft){
+        const prefix=depth>0?'[var] ':'';
+        _currentMoveComment=_currentMoveComment?(_currentMoveComment+' | '+prefix+ft):(prefix+ft);
+        _currentMoveFlushed=false;
+      }
+    };
+    const _cmtProcessToken=function(ft,depth){
+      const m=new RegExp(String.raw`^${_cmtPrefix}(\d+)__$`).exec(ft);
+      if(!m)return false;
+      _cmtExtractComment(_cmtBodies[Number(m[1])]||'',depth);
+      return true;
+    };
+    const _flowTokens=_cmtNormalizeStream();
     let _varInFlow=0;
-    for(let _ti=0;_ti<_flowTokens.length;_ti++){
-      const _ft=_flowTokens[_ti];
+    for(const _ft of _flowTokens){
       if(_ft==='('){_varInFlow++;continue;}
       if(_ft===')'){_varInFlow=Math.max(0,_varInFlow-1);continue;}
-      const _cmtM=_cmtTokenRe.exec(_ft);
-      if(_cmtM){
-        _cmtExtractComment(_cmtBodies[Number(_cmtM[1])]||'',_varInFlow);
-        continue;
-      }
-      if(_varInFlow>0)continue;
-      if(!_cmtIsMainMove(_ft))continue;
+      if(_cmtProcessToken(_ft,_varInFlow))continue;
+      if(_varInFlow>0||!_cmtIsMainMove(_ft))continue;
       _cmtConsumeMainToken();
     }
     // v1.0.5 Rev50: End-of-loop — flush any trailing per-move payload
