@@ -52,10 +52,10 @@ curl -s https://api.github.com/repos/YDW99/Regalia/releases \
 | 项 | 值 |
 |---|---|
 | 开发分支 | `upload`（出包分支） |
-| `main` 分支 | 与 `upload` 树一致（`main@9838e150` 与 `upload@82773ea0`；round-195/196 已合入 `main`） |
+| `main` 分支 | 与 `upload` 树一致（`main@2e68db81` 与 `upload@87b0ff17`；round-195/196/197 已合入 `main`） |
 | 开发版本 | v1.2.5 / versionCode 10205 |
 | 最新已发布 Release | v1.2.4 / versionCode 10204（tag `v1.2.4`） |
-| 最新内部轮次 | **round-197**（round-195/196/197 已合入 `main` 与 `upload`；round-196 提交 `9838e150`，round-197 基线 `82773ea0`（含 PR #119 follow-up 修复）（含 PR #119 follow-up 修复）（含 PR #119 follow-up 修复）（含 PR #119 follow-up 修复））；已合并基线为 round-194b |
+| 最新内部轮次 | **round-197**（round-195/196/197 已合入 `main` 与 `upload`；round-196 提交 `9838e150`，round-197 基线 `82773ea0`（含 PR #119 follow-up 修复））；已合并基线为 round-194b |
 
 分支：
 
