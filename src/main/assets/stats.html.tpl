@@ -6254,7 +6254,7 @@ function renderPGNText(parsed,evalData,comments){
       // v1.0.3: Register the variation AFTER collecting its moves.
       // Round 193: startTurn prefers explicit N./N... prefix; sideAtStart kept in sync.
       const startTurn=explicitFirstSide||sideInferred;
-      _variations.push({mainIdxBefore,moves:varMoves,sideAtStart:startTurn,startTurn:startTurn,anchorTokenIdx:_moveIdx-1,hasAnchorMeta:true});
+      _variations.push({mainIdxBefore,moves:varMoves,sideAtStart:startTurn,startTurn:startTurn,anchorTokenIdx:_moveIdx-1,hasAnchorMeta:true,hasExplicitSide:explicitFirstSide!==null});
       // v1.0.3: If this variation is currently selected, also mark the mainline
       // moves [0..mainIdxBefore-1] as part of the selection context (visual cue).
       result+='<span class="variation">('+varRendered+')</span>';
@@ -6758,7 +6758,7 @@ function selectVariationMove(varId,varClickedIdx){
     // piece colour than the ordinal's expected turn. In that case the mismatched
     // record is occupying the variation's slot: cut it (prefixLen=beforeCount-1) and
     // start from its preState so the variation move replays on the right turn.
-    const _anchorColorMismatch=(_leftIsAnchor&&leftColor!==_anchorTurn);
+    const _anchorColorMismatch=(_leftIsAnchor&&!v.hasExplicitSide&&leftColor!==_anchorTurn);
     const _replaceLeft=(_leftIsAnchor&&(leftColor===startTurn||_anchorColorMismatch));
     const prefixLen=_replaceLeft?beforeCount-1:beforeCount;
     // R195-01: prefixLen/beforeCount are COMPRESSED moves[] indices. The
