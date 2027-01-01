@@ -3401,896 +3401,1334 @@ function _statsPlayerEvaluationHtml(parsed,evalData,selection){
 }
 
 // Render statistics
-function renderStats(parsed,evalData,selection){
-  if(!parsed)return '';
-  const moves=parsed.moves||[];
-  let h='';
+// round-196-hoist-start
+function _statsPlayerEvalColor(){
+  if(typeof _statsPlayerViewColor==='function')return _statsPlayerViewColor();
+  if(typeof _statsViewColor!=='undefined'&&(_statsViewColor==='white'||_statsViewColor==='black'))return _statsViewColor;
+  return ((_payload&&_payload.playerColor)==='black')?'black':'white';
+}
 
-  // Metadata section
-  h+='<div class="section"><h2>'+T('metadata')+'</h2><table>';
+function _statsPlayerEvalToggleHtml(pc,esc){
+  const pressed=(pc==='black')?'false':'true';
+  const viewLbl=(pc==='black')?T('view_black'):T('view_white');
+  return '<button type="button" class="btn" data-view-color-toggle="1" aria-pressed="'+pressed+'" title="'+esc(T('toggle_pov_hint'))+'" style="font-size:.7rem;padding:3px 8px;margin-left:auto" onclick="_statsToggleViewColor()">'+esc(viewLbl)+'</button>';
+}
+
+function _statsPlayerEvalCardHtml(lbl,tog,esc,inner,extra,aria){
+  return '<div class="section" data-player-eval="1" role="status" '+(extra||'')+' aria-label="'+esc(aria)+'">'
+    +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><h2 style="margin:0">'+esc(lbl)+'</h2>'+tog+'</div>'
+    +inner+'</div>';
+}
+
+function _statsPlayerEvalBodyHtml(esc,em,tx,wl,wlOuter){
+  const wlStr=wlOuter?('('+esc(T('white_eval'))+': '+esc(wl)+')'):('('+esc(wl)+')');
+  return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:1.45rem" aria-hidden="true">'+em+'</span><span style="font-size:1.02rem;font-weight:600">'+esc(tx)+'</span><span style="color:var(--muted)">'+wlStr+'</span></div>';
+}
+
+function _statsPlayerEvalReportOf(e,pc){
+  if(!e||!Number.isFinite(e.eval))return null;
+  if(typeof evalPlayerEntryReport==='function')return evalPlayerEntryReport(e,pc);
+  if(e.kind==='terminal'||e.result==='1-0'||e.result==='0-1'||e.result==='1/2-1/2'){
+    if(e.result!=='1-0'&&e.result!=='0-1')return {emoji:'🤝',descKey:'draw_game'};
+    const pw=(pc==='white')===(e.result==='1-0');
+    return {emoji:pw?'🏆':'💀',descKey:pw?'player_win':'player_loss'};
+  }
+  const r=evalPlayerReport(_statsEvalWhiteValue(e),pc);
+  return r?{emoji:r.emoji,descKey:r.descKey}:null;
+}
+
+function _statsPlayerEvalSelectionHtml(selection,ctx){
+  const lbl=ctx.lbl,esc=ctx.esc;
+  if(selection.mode==='initial'){
+    const m=T('no_eval_for_position');
+    return ctx.card(lbl,'<div class="loading">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="initial"',lbl+': '+m,esc);
+  }
+  if(selection.mode==='variation'){
+    const m=T('no_eval_for_variation');
+    return ctx.card(lbl,'<div class="loading" data-no-var-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="variation-none"',lbl+': '+m,esc);
+  }
+  if(selection.mode==='main'){
+    const e=selection.entry,r=_statsPlayerEvalReportOf(e,ctx.pc);
+    if(r){
+      const d=T(r.descKey),wl=_statsEvalLabel(e);
+      return ctx.card(lbl,ctx.body(r.emoji,d,wl,false),'data-eval-source="main"',lbl+': '+r.emoji+' '+d+'; '+T('white_eval')+': '+wl,esc);
+    }
+    const m=T('no_eval_for_position');
+    return ctx.card(lbl,'<div class="loading" data-no-pos-eval="1">'+esc(m)+'</div>','data-player-eval-empty="1" data-eval-source="main-none"',lbl+': '+m,esc);
+  }
+  return null;
+}
+
+function _statsPlayerEvalLatestHtml(e,ctx){
+  const pc=ctx.pc,lbl=ctx.lbl,esc=ctx.esc;
+  let emoji='🔬',desc='',whiteLabel='—';
+  if(e.kind==='terminal'){
+    if(e.result==='1/2-1/2'){emoji='🤝';desc=T('draw_game');}
+    else if(e.result==='1-0'||e.result==='0-1'){
+      const playerWins=(pc==='white')===(e.result==='1-0');
+      emoji=playerWins?'🏆':'💀';
+      desc=T(playerWins?'player_win':'player_loss');
+    }else return '';
+    whiteLabel=_statsEvalLabel(e);
+  }else{
+    const report=evalPlayerReport(_statsEvalWhiteValue(e),pc);
+    if(!report)return '';
+    emoji=report.emoji;
+    desc=T(report.descKey);
+    whiteLabel=_statsEvalLabel(e);
+  }
+  return ctx.card(lbl,ctx.body(emoji,desc,whiteLabel,true),'data-eval-source="latest"',lbl+': '+emoji+' '+desc+'; '+T('white_eval')+': '+whiteLabel,esc);
+}
+
+function _statsPlayerEvaluationHtml(parsed,evalData,selection){
+  // round188 E09-E11 injects _statsPlayerEval* helpers into its minimal VM alongside this function.
+  const pc=_statsPlayerEvalColor();
+  const esc=typeof _escFEN==='function'?_escFEN:function(s){return String(s==null?'':s);};
+  const lbl=String(T('player_eval'));
+  const tog=_statsPlayerEvalToggleHtml(pc,esc);
+  const ctx={
+    pc:pc,lbl:lbl,esc:esc,
+    card:function(label,inner,extra,aria,_e){return _statsPlayerEvalCardHtml(label,tog,esc,inner,extra,aria);},
+    body:function(em,tx,wl,wlOuter){return _statsPlayerEvalBodyHtml(esc,em,tx,wl,wlOuter);}
+  };
+  if(selection&&typeof selection==='object'){
+    const selHtml=_statsPlayerEvalSelectionHtml(selection,ctx);
+    if(selHtml!==null)return selHtml;
+  }
+  if(!Array.isArray(evalData)||evalData.length===0)return '';
+  let e=null;
+  for(let i=evalData.length-1;i>=0;i--){if(evalData[i]){e=evalData[i];break;}}
+  if(!e)return '';
+  return _statsPlayerEvalLatestHtml(e,ctx);
+}
+
+function _rsMetadata(parsed){
+  let h='<div class="section"><h2>'+T('metadata')+'</h2><table>';
   const hdrs=parsed.headers||{};
   for(const k of ['Event','Site','Date','Round','White','Black','Result','TimeControl']){
-    // v1.0.8 PHASE 24 (security fix): escape header values to prevent XSS.
-    //   A malicious PGN with a script tag in the header value would execute
-    //   on the stats page because CSP allows 'unsafe-inline'.
     h+='<tr><th>'+k+'</th><td>'+_escFEN(hdrs[k]||'?')+'</td></tr>';
   }
   h+='</table></div>';
+  return h;
+}
 
-  // v1.2.4 round-188: show the selected position's report in the player's
-  // perspective while keeping the printed numeric score White-POV.
-  h+=_statsPlayerEvaluationHtml(parsed,evalData,selection||null);
+function _rsRejectedSanNotice(parsed){
+  if(!(parsed.rejectedSan&&parsed.rejectedSan.length>0))return '';
+  let h='';
+  const _rejNames=parsed.rejectedSan.slice(0,5).map(function(r){return (r&&r.san!=null)?r.san:String(r);});
+  h+='<div class="section"><div class="loading">'+T('pgn_partial_parse_notice')
+        +' ('+parsed.rejectedSan.length+': '+_escFEN(_rejNames.join(', '))
+        +(parsed.rejectedSan.length>5?' …':'')+')</div></div>';
+  return h;
+}
 
-  // v1.2.4 round-108 (R-11): 显式提示未能解析的走法。_isKingSafe 是保守
-  //   判定（只证充分性，不证必要性）—— 被钉住的对方子会被误判为攻击者，
-  //   导致合法着法被吞；掉招后所有后续统计（步数、黑白归属、用时对位、
-  //   准确率与 CPL）都会随之失真。与其静默给出一份少了着法的统计，不如
-  //   明确告诉用户。rejectedSan 由 parsePGN 的 SAN 回退路径填充。
-  if(parsed.rejectedSan&&parsed.rejectedSan.length>0){
-    // v1.2.4 round-126: an entry is {san, tokenIdx}; render() already trimmed the list
-    //   to the selected prefix.
-    const _rejNames=parsed.rejectedSan.slice(0,5).map(function(r){return (r&&r.san!=null)?r.san:String(r);});
-    h+='<div class="section"><div class="loading">'+T('pgn_partial_parse_notice')
-      +' ('+parsed.rejectedSan.length+': '+_escFEN(_rejNames.join(', '))
-      +(parsed.rejectedSan.length>5?' …':'')+')</div></div>';
-  }
-
-  // Position statistics
+function _rsPositionStats(parsed,moves){
+  let h='';
   h+='<div class="section"><h2>'+T('position_stats')+'</h2><div class="stats-grid">';
   h+='<div class="stat-item"><div class="label">'+T('total_moves')+'</div><div class="value">'+moves.length+'</div></div>';
-  // Final material — use last move's state, or initial state if no moves (FEN selected)
   if(moves.length>0){
-    const finalMat=calcMaterial(moves[moves.length-1].state.board);
-    h+='<div class="stat-item"><div class="label">'+T('material')+'</div><div class="value">'+(finalMat>0?'+':'')+finalMat+'</div></div>';
-  }else if(parsed.initialState){
-    // v1.0.3: FEN selected — show material from the initial position
-    const initMat=calcMaterial(parsed.initialState.board);
-    h+='<div class="stat-item"><div class="label">'+T('material')+'</div><div class="value">'+(initMat>0?'+':'')+initMat+'</div></div>';
-  }
+      const finalMat=calcMaterial(moves[moves.length-1].state.board);
+      h+='<div class="stat-item"><div class="label">'+T('material')+'</div><div class="value">'+(finalMat>0?'+':'')+finalMat+'</div></div>';
+    }else if(parsed.initialState){
+      // v1.0.3: FEN selected — show material from the initial position
+      const initMat=calcMaterial(parsed.initialState.board);
+      h+='<div class="stat-item"><div class="label">'+T('material')+'</div><div class="value">'+(initMat>0?'+':'')+initMat+'</div></div>';
+    }
   h+='</div></div>';
+  return h;
+}
 
-  // Move quality
-  if(evalData&&evalData.some(e=>e)){
-    h+='<div class="section"><h2>'+T('move_quality')+'</h2>';
-    let wCPL=[],bCPL=[];
-    let classifications={brilliant:0,great:0,good:0,book:0,inaccuracy:0,mistake:0,blunder:0};
-    for(let i=0;i<moves.length;i++){
-      const pair=_statsMoveEvalPair(parsed,evalData,i);
-      if(!pair||!pair.before||!pair.after)continue;
-      const prevEv=_statsEvalWhiteValue(pair.before);
-      const curEv=_statsEvalWhiteValue(pair.after);
-      if(prevEv===null||curEv===null)continue;
-      // Mate sentinels are used ONLY for internal mover-POV classification.
-      // They never enter a CPL average or a displayed numeric cp delta.
-      const delta=curEv-prevEv;
-      const isWhite=moverIsWhite(i,parsed);
-      // v1.2.4 round-124 (B10-08): see _statsPairHasNoCpClass — no classification for a
-      //   draw terminal (the main app shows none).
-      if(!_statsPairHasNoCpClass(pair)){
-        const cls=classifyMove(delta,isWhite);
-        classifications[cls.cls]++;
+function _rsMoveQuality__p0(S,parsed,evalData){
+  S.h+='<div class="section"><h2>'+T('move_quality')+'</h2>';
+  S.wCPL=[]; S.bCPL=[];
+  S.classifications={brilliant:0,great:0,good:0,book:0,inaccuracy:0,mistake:0,blunder:0};
+}
+
+function _rsMoveQuality__p1(S,parsed,evalData){
+_rsMoveQuality__p1_q0(S,parsed,evalData);
+}
+
+function _rsMoveQuality__p1_q0(S,parsed,evalData){
+_rsMoveQuality__p1_q0_q0(S,parsed,evalData);
+}
+
+function _rsMoveQuality__p1_q0_q0(S,parsed,evalData){
+_rsMoveQuality__p1_q0_q0_q0(S,parsed,evalData);
+}
+
+function _rsMoveQuality__p1_q0_q0_q0(S,parsed,evalData){
+for(let i=0;i<S.moves.length;i++){
+        const pair=_statsMoveEvalPair(parsed,evalData,i);
+        if(!pair||!pair.before||!pair.after)continue;
+        const prevEv=_statsEvalWhiteValue(pair.before);
+        const curEv=_statsEvalWhiteValue(pair.after);
+        if(prevEv===null||curEv===null)continue;
+        // Mate sentinels are used ONLY for internal mover-POV classification.
+        // They never enter a CPL average or a displayed numeric cp delta.
+        const delta=curEv-prevEv;
+        const isWhite=moverIsWhite(i,parsed);
+        // v1.2.4 round-124 (B10-08): see _statsPairHasNoCpClass — no classification for a
+        //   draw terminal (the main app shows none).
+        if(!_statsPairHasNoCpClass(pair)){
+          const cls=classifyMove(delta,isWhite);
+          S.classifications[cls.cls]++;
+        }
+        const cpDelta=_statsEvalOrdinaryDelta(pair);
+        if(cpDelta===null)continue;
+        if(isWhite)S.wCPL.push(Math.max(0,-cpDelta));
+        else S.bCPL.push(Math.max(0,cpDelta));
       }
-      const cpDelta=_statsEvalOrdinaryDelta(pair);
-      if(cpDelta===null)continue;
-      if(isWhite)wCPL.push(Math.max(0,-cpDelta));
-      else bCPL.push(Math.max(0,cpDelta));
-    }
-    const avgW=wCPL.length?wCPL.reduce((a,b)=>a+b,0)/wCPL.length:0;
-    const avgB=bCPL.length?bCPL.reduce((a,b)=>a+b,0)/bCPL.length:0;
-    h+='<div class="stats-grid">';
-    // v1.0.3 FIX: when there are no White/Black moves in the selection (e.g. a
-    // variation selection that only has White moves), show "—" instead of a
-    // misleading "100.0%". calcAccuracy(0) returns "100.0" which is wrong when
-    // there are zero moves to average over.
-    h+='<div class="stat-item"><div class="label">'+T('white_accuracy')+'</div><div class="value white">'+(wCPL.length?(calcAccuracy(avgW)+'%'):'—')+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+T('black_accuracy')+'</div><div class="value black">'+(bCPL.length?(calcAccuracy(avgB)+'%'):'—')+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+T('avg_cpl')+' W</div><div class="value">'+avgW.toFixed(0)+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+T('avg_cpl')+' B</div><div class="value">'+avgB.toFixed(0)+'</div></div>';
-    h+='</div>';
-    // Classification counts
-    h+='<div style="margin-top:12px">';
-    for(const cls of ['brilliant','great','good','book','inaccuracy','mistake','blunder']){
-      h+='<span class="classification '+cls+'">'+T(cls)+': '+classifications[cls]+'</span> ';
-    }
-    h+='</div>';
-    h+='<div class="mq-pov-note" style="font-size:.72rem;color:var(--muted);margin-top:8px">'+_escFEN(T('mq_pov_note'))+'</div>';
-    h+='</div>';
-  }
+}
 
-  // Eval trend chart (SVG)
-  if(evalData&&evalData.some(e=>e)){
-    h+='<div class="section"><h2>'+T('eval_trend')+'</h2>';
-    h+=renderEvalChart(_statsEvalDataForMoves(parsed,evalData));
-    h+='<div class="stats-trend-player-summary" data-player-report-summary="1" style="font-size:.76rem;color:var(--muted);margin-top:4px">'+_escFEN(T('trend_pov_hint')||'Eval trend (White perspective): positive above 0 = White advantage, negative below 0 = Black advantage')+'</div>';
-    h+='</div>';
-  }
-
-  // Material balance chart
-  if(moves.length>0){
-    h+='<div class="section"><h2>'+T('material_balance')+'</h2>';
-    h+=renderMaterialChart(moves);
-    h+='</div>';
-  }
-
-  // v1.0.2: Additional statistics based on the research report
-  // Piece activity statistics
-  if(moves.length>0){
-    h+='<div class="section"><h2>'+(T('piece_activity')||'Piece Activity')+'</h2>';
-    const pieceMoves={white:{pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0},
-                      black:{pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0}};
-    let captures={white:0,black:0};
-    let checks=0,checkmates=0,castles={white:0,black:0},promotions=0;
-    for(let i=0;i<moves.length;i++){
-      const m=moves[i];
-      if(m.piece&&pieceMoves[m.piece.color]){
-        pieceMoves[m.piece.color][m.piece.type]++;
+function _rsMoveQuality__p2(S,parsed,evalData){
+  S.avgW=S.wCPL.length?S.wCPL.reduce((a,b)=>a+b,0)/S.wCPL.length:0;
+  S.avgB=S.bCPL.length?S.bCPL.reduce((a,b)=>a+b,0)/S.bCPL.length:0;
+  S.h+='<div class="stats-grid">';
+  S.h+='<div class="stat-item"><div class="label">'+T('white_accuracy')+'</div><div class="value white">'+(S.wCPL.length?(calcAccuracy(S.avgW)+'%'):'—')+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+T('black_accuracy')+'</div><div class="value black">'+(S.bCPL.length?(calcAccuracy(S.avgB)+'%'):'—')+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+T('avg_cpl')+' W</div><div class="value">'+S.avgW.toFixed(0)+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+T('avg_cpl')+' B</div><div class="value">'+S.avgB.toFixed(0)+'</div></div>';
+  S.h+='</div>';
+  S.h+='<div style="margin-top:12px">';
+  for(const cls of ['brilliant','great','good','book','inaccuracy','mistake','blunder']){
+        S.h+='<span class="classification '+cls+'">'+T(cls)+': '+S.classifications[cls]+'</span> ';
       }
-      if(m.captured){
-        if(moverIsWhite(i,parsed))captures.white++;else captures.black++;
-      }
-      // R-24: SAN '#' is also a check. Count it in the overall check total
-      // while retaining a separate checkmate total for the visible breakdown.
-      if(m.notation&&(m.notation.includes('+')||m.notation.includes('#')))checks++;
-      if(m.notation&&m.notation.includes('#'))checkmates++;
-      if(m.notation&&(m.notation.includes('O-O')||m.notation.includes('0-0'))){
-        if(moverIsWhite(i,parsed))castles.white++;else castles.black++;
-      }
-      if(m.notation&&m.notation.includes('='))promotions++;
-    }
-    h+='<div class="stats-grid">';
-    h+='<div class="stat-item"><div class="label">'+(T('captures')||'Captures')+'</div><div class="value">'+(captures.white+captures.black)+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('checks')||'Checks')+'</div><div class="value">'+checks+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('checkmates')||'Checkmates')+'</div><div class="value">'+checkmates+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('castles')||'Castles')+'</div><div class="value">'+(castles.white+castles.black)+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('promotions')||'Promotions')+'</div><div class="value">'+promotions+'</div></div>';
-    h+='</div>';
-    // Piece movement table
-    h+='<table style="margin-top:10px"><tr><th>'+(T('piece_type')||'Piece')+'</th><th>'+(T('white')||'White')+'</th><th>'+(T('black')||'Black')+'</th><th>'+(T('total')||'Total')+'</th></tr>';
-    const pieceNames={pawn:(T('pawn')||'Pawn'),knight:(T('knight')||'Knight'),bishop:(T('bishop')||'Bishop'),rook:(T('rook')||'Rook'),queen:(T('queen')||'Queen'),king:(T('king')||'King')};
-    for(const pt of ['pawn','knight','bishop','rook','queen','king']){
-      const w=pieceMoves.white[pt],b=pieceMoves.black[pt];
-      h+='<tr><td>'+pieceNames[pt]+'</td><td>'+w+'</td><td>'+b+'</td><td>'+(w+b)+'</td></tr>';
-    }
-    h+='</table>';
-    h+='</div>';
-  }
+  S.h+='</div>';
+  S.h+='<div class="mq-pov-note" style="font-size:.72rem;color:var(--muted);margin-top:8px">'+_escFEN(T('mq_pov_note'))+'</div>';
+  S.h+='</div>';
+}
 
-  // Phase analysis (opening/midgame/endgame)
-  // v1.0.5 Round-6 Rev49: REWRITTEN per 国际象棋三阶段精确区分.md.
-  //
-  // The previous implementation used a crude piece-count threshold (>8 pieces
-  // = opening, 4-8 = midgame, <4 = endgame). This is inaccurate because:
-  //   1. It ignores the King's position (the #1 midgame→endgame signal per
-  //      the guide: "王转化为进攻子" — king becomes an attacking piece).
-  //   2. It ignores whether minor pieces have been developed (the #1
-  //      opening→midgame signal: "出子完成度" — development completion).
-  //   3. It ignores queen presence (a key midgame→endgame signal: "后被交换").
-  //   4. It treats phase as a per-ply label, but the guide emphasizes that
-  //      phases are continuous and can even reverse (e.g., a queen promotion
-  //      transitions endgame back to midgame-like density).
-  //
-  // New multi-criteria detection (per the guide's flowchart in section 九):
-  //   For each position (after each move), evaluate in order:
-  //     1. OPENING if either side has an undeveloped minor piece on its
-  //        starting square (knights on b1/g1/b8/g8, bishops on c1/f1/c8/f8).
-  //        This is the guide's "判据一：出子完成度".
-  //     2. Else, if BOTH kings are still on their starting squares (e1/e8)
-  //        OR castling hasn't happened (kings on e1/e8 with no king-side
-  //        move), the position is still opening-like — the guide's
-  //        "判据：王已完成易位且仍处于易位位置" is the midgame signal, so
-  //        its negation means opening.
-  //     3. Else, if queens are present AND total non-pawn-non-king material
-  //        >= 13 (≈ both sides have a queen + a rook + a minor, or similar),
-  //        the position is MIDDLEGAME.
-  //     4. Else, if queens have been exchanged (no queens on board) OR
-  //        total non-pawn-non-king material < 13, AND at least one king has
-  //        left its starting/castled square, the position is ENDGAME.
-  //     5. Else (queens present but material low, kings not advanced) →
-  //        MIDDLEGAME (default for transitional positions, per the guide's
-  //        "中残过渡" gray zone guidance).
-  //
-  // We also track the "king advancement" metric: a king is "advanced" if it
-  // has left the back two ranks (rows 0-1 for black, rows 6-7 for white).
-  // This implements the guide's "王活跃度" metric (王活跃度=2 = endgame).
-  //
-  // The result is a per-ply phase label, and we also report:
-  //   - Opening ply count, midgame ply count, endgame ply count
-  //   - The ply at which each phase transition occurred (opening→midgame,
-  //     midgame→endgame)
-  //   - Whether the game reached each phase at all
-  if(moves.length>0){
-    h+='<div class="section"><h2>'+T('phase_analysis')+'</h2>';
-    // v1.0.5 Rev49: Multi-criteria phase detection per 国际象棋三阶段精确区分.md
-    // Helper: detect phase for a single position
-    function _detectPhase(state){
-      const board=state.board;
-      // 1. Count non-pawn-non-king pieces and check queen presence
-      let nonPawnNonKing=0;
-      let queensOnBoard=0;
-      let wKingPos=null, bKingPos=null;
-      // 2. Check for undeveloped minor pieces on starting squares
-      //    White: knights b1/g1, bishops c1/f1. Black: knights b8/g8, bishops c8/f8.
-      //    Row indices: white back rank = row 7, black back rank = row 0.
-      const _startSquares=[
-        {r:7,c:1,type:'knight',color:'white'}, // b1
-        {r:7,c:6,type:'knight',color:'white'}, // g1
-        {r:7,c:2,type:'bishop',color:'white'}, // c1
-        {r:7,c:5,type:'bishop',color:'white'}, // f1
-        {r:0,c:1,type:'knight',color:'black'}, // b8
-        {r:0,c:6,type:'knight',color:'black'}, // g8
-        {r:0,c:2,type:'bishop',color:'black'}, // c8
-        {r:0,c:5,type:'bishop',color:'black'}, // f8
-      ];
-      let undevelopedMinors=0;
-      for(const ss of _startSquares){
-        const p=board[ss.r][ss.c];
-        if(p&&p.type===ss.type&&p.color===ss.color){
-          undevelopedMinors++;
+function _rsMoveQuality(moves,parsed,evalData){
+  if(!(evalData&&evalData.some(e=>e)))return '';
+  const S={h:'',moves:moves};
+    _rsMoveQuality__p0(S,parsed,evalData);
+  _rsMoveQuality__p1(S,parsed,evalData);
+  _rsMoveQuality__p2(S,parsed,evalData);
+  return S.h;
+}
+
+function _rsEvalTrend__p0(S,parsed,evalData){
+  S.h+='<div class="section"><h2>'+T('eval_trend')+'</h2>';
+  S.h+=renderEvalChart(_statsEvalDataForMoves(parsed,evalData));
+  S.h+='<div class="stats-trend-player-summary" data-player-report-summary="1" style="font-size:.76rem;color:var(--muted);margin-top:4px">'+_escFEN(T('trend_pov_hint')||'Eval trend (White perspective): positive above 0 = White advantage, negative below 0 = Black advantage')+'</div>';
+  S.h+='</div>';
+}
+
+function _rsEvalTrend(moves,parsed,evalData){
+  if(!(evalData&&evalData.some(e=>e)))return '';
+  const S={h:'',moves:moves};
+    _rsEvalTrend__p0(S,parsed,evalData);
+  return S.h;
+}
+
+function _rsMaterialBalance__p0(S){
+  S.h+='<div class="section"><h2>'+T('material_balance')+'</h2>';
+  S.h+=renderMaterialChart(S.moves);
+  S.h+='</div>';
+}
+
+function _rsMaterialBalance(moves){
+  if(!(moves.length>0))return '';
+  const S={h:'',moves:moves};
+    _rsMaterialBalance__p0(S);
+  return S.h;
+}
+
+function _rsPieceActivity__p0(S,parsed){
+  S.h+='<div class="section"><h2>'+(T('piece_activity')||'Piece Activity')+'</h2>';
+  S.pieceMoves={white:{pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0},
+                        black:{pawn:0,knight:0,bishop:0,rook:0,queen:0,king:0}};
+  S.captures={white:0,black:0};
+  S.checks=0; S.checkmates=0; S.castles={white:0,black:0}; S.promotions=0;
+}
+
+function _rsPieceActivity__p1(S,parsed){
+_rsPieceActivity__p1_q0(S,parsed);
+}
+
+function _rsPieceActivity__p1_q0(S,parsed){
+_rsPieceActivity__p1_q0_q0(S,parsed);
+}
+
+function _rsPieceActivity__p1_q0_q0(S,parsed){
+_rsPieceActivity__p1_q0_q0_q0(S,parsed);
+}
+
+function _rsPieceActivity__p1_q0_q0_q0(S,parsed){
+for(let i=0;i<S.moves.length;i++){
+        const m=S.moves[i];
+        if(m.piece&&S.pieceMoves[m.piece.color]){
+          S.pieceMoves[m.piece.color][m.piece.type]++;
+        }
+        if(m.captured){
+          if(moverIsWhite(i,parsed))S.captures.white++;else S.captures.black++;
+        }
+        // R-24: SAN '#' is also a check. Count it in the overall check total
+        // while retaining a separate checkmate total for the visible breakdown.
+        if(m.notation&&(m.notation.includes('+')||m.notation.includes('#')))S.checks++;
+        if(m.notation&&m.notation.includes('#'))S.checkmates++;
+        if(m.notation&&(m.notation.includes('O-O')||m.notation.includes('0-0'))){
+          if(moverIsWhite(i,parsed))S.castles.white++;else S.castles.black++;
+        }
+        if(m.notation&&m.notation.includes('='))S.promotions++;
+      }
+}
+
+function _rsPieceActivity__p2(S,parsed){
+  S.h+='<div class="stats-grid">';
+  S.h+='<div class="stat-item"><div class="label">'+(T('captures')||'Captures')+'</div><div class="value">'+(S.captures.white+S.captures.black)+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+(T('checks')||'Checks')+'</div><div class="value">'+S.checks+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+(T('checkmates')||'Checkmates')+'</div><div class="value">'+S.checkmates+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+(T('castles')||'Castles')+'</div><div class="value">'+(S.castles.white+S.castles.black)+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+(T('promotions')||'Promotions')+'</div><div class="value">'+S.promotions+'</div></div>';
+  S.h+='</div>';
+  S.h+='<table style="margin-top:10px"><tr><th>'+(T('piece_type')||'Piece')+'</th><th>'+(T('white')||'White')+'</th><th>'+(T('black')||'Black')+'</th><th>'+(T('total')||'Total')+'</th></tr>';
+}
+
+function _rsPieceActivity__p3(S,parsed){
+  S.pieceNames={pawn:(T('pawn')||'Pawn'),knight:(T('knight')||'Knight'),bishop:(T('bishop')||'Bishop'),rook:(T('rook')||'Rook'),queen:(T('queen')||'Queen'),king:(T('king')||'King')};
+  for(const pt of ['pawn','knight','bishop','rook','queen','king']){
+        const w=S.pieceMoves.white[pt],b=S.pieceMoves.black[pt];
+        S.h+='<tr><td>'+S.pieceNames[pt]+'</td><td>'+w+'</td><td>'+b+'</td><td>'+(w+b)+'</td></tr>';
+      }
+  S.h+='</table>';
+  S.h+='</div>';
+}
+
+function _rsPieceActivity(moves,parsed){
+  if(!(moves.length>0))return '';
+  const S={h:'',moves:moves};
+    _rsPieceActivity__p0(S,parsed);
+  _rsPieceActivity__p1(S,parsed);
+  _rsPieceActivity__p2(S,parsed);
+  _rsPieceActivity__p3(S,parsed);
+  return S.h;
+}
+
+function _rsOpeningRepertoire__p0(S,parsed,evalData){
+  S.h+='<div class="section"><h2>'+(T('opening_repertoire')||'Opening Repertoire')+'</h2>';
+  S.openingPlies=Math.min(8,S.moves.length);
+  S.firstMoves='';
+  for(let i=0;i<S.openingPlies;i++){
+        const m=S.moves[i];
+        const moveNum=_statsMoveNumber(parsed,i);
+        if(moverIsWhite(i,parsed))S.firstMoves+=moveNum+'. ';
+        // v1.1.2 PHASE 71 (security): escape notation before HTML insertion
+        // (defense-in-depth — notation is engine-generated, but the CSP switch
+        // to 'unsafe-inline' means any unescaped payload would execute).
+        S.firstMoves+=_escFEN(m.notation)+' ';
+      }
+  S.h+='<p style="font-size:.85rem;color:var(--text);margin-bottom:8px">'+S.firstMoves.trim()+'</p>';
+  S.wDev=0; S.bDev=0;
+}
+
+function _rsOpeningRepertoire__p1(S,parsed,evalData){
+  for(let i=0;i<S.moves.length;i++){
+        const m=S.moves[i];
+        if(m.piece&&(m.piece.type==='knight'||m.piece.type==='bishop')){
+          if(m.piece.color==='white')S.wDev++;
+          else S.bDev++;
+        }
+        if(i>=15)break; // Only count opening phase
+      }
+  S.h+='<div class="stats-grid">';
+}
+
+function _rsOpeningRepertoire__p2(S,parsed,evalData){
+  S.h+='<div class="stat-item"><div class="label">'+(T('white_development')||'W Development')+'</div><div class="value white">'+S.wDev+' '+(T('minor_moves')||'minor')+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+(T('black_development')||'B Development')+'</div><div class="value black">'+S.bDev+' '+(T('minor_moves')||'minor')+'</div></div>';
+  S.h+='</div>';
+  S.h+='</div>';
+}
+
+function _rsOpeningRepertoire(moves,parsed,evalData){
+  if(!(moves.length>=2))return '';
+  const S={h:'',moves:moves};
+    _rsOpeningRepertoire__p0(S,parsed,evalData);
+  _rsOpeningRepertoire__p1(S,parsed,evalData);
+  _rsOpeningRepertoire__p2(S,parsed,evalData);
+  return S.h;
+}
+
+function _rsPawnStructure__p0(S,parsed){
+  S.h+='<div class="section"><h2>'+(T('pawn_structure')||'Pawn Structure')+'</h2>';
+  S.finalBoard=S.moves[S.moves.length-1].state.board;
+  S.wDoubled=0; S.bDoubled=0; S.wIsolated=0; S.bIsolated=0; S.wPassed=0; S.bPassed=0;
+  S.wPawns=[]; S.bPawns=[];
+}
+
+function _rsPawnStructure__p1(S,parsed){
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+        const p=S.finalBoard[r][c];
+        if(p&&p.type==='pawn'){
+          if(p.color==='white')S.wPawns.push({r,c});else S.bPawns.push({r,c});
         }
       }
-      // Walk the board for material/king/queen info
-      for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-        const p=board[r][c];
-        if(!p)continue;
-        if(p.type==='king'){
-          if(p.color==='white')wKingPos={r,c};
-          else bKingPos={r,c};
-        }else if(p.type==='queen'){
-          queensOnBoard++;
-          nonPawnNonKing++;
-        }else if(p.type==='rook'||p.type==='bishop'||p.type==='knight'){
-          nonPawnNonKing++;
+}
+
+function _rsPawnStructure__p2(S,parsed){
+  for(let c=0;c<8;c++){
+        const wInFile=S.wPawns.filter(p=>p.c===c);
+        const bInFile=S.bPawns.filter(p=>p.c===c);
+        if(wInFile.length>1)S.wDoubled+=wInFile.length-1;
+        if(bInFile.length>1)S.bDoubled+=bInFile.length-1;
+      }
+  for(const p of S.wPawns){
+        const hasAdjacent=S.wPawns.some(p2=>p2.c!==p.c&&Math.abs(p2.c-p.c)===1);
+        if(!hasAdjacent)S.wIsolated++;
+      }
+  for(const p of S.bPawns){
+        const hasAdjacent=S.bPawns.some(p2=>p2.c!==p.c&&Math.abs(p2.c-p.c)===1);
+        if(!hasAdjacent)S.bIsolated++;
+      }
+}
+
+function _rsPawnStructure__p3(S,parsed){
+  for(const p of S.wPawns){
+        const isPassed=!S.bPawns.some(bp=>bp.c>=p.c-1&&bp.c<=p.c+1&&bp.r<p.r);
+        if(isPassed)S.wPassed++;
+      }
+  for(const p of S.bPawns){
+        const isPassed=!S.wPawns.some(wp=>wp.c>=p.c-1&&wp.c<=p.c+1&&wp.r>p.r);
+        if(isPassed)S.bPassed++;
+      }
+  S.h+='<div class="stats-grid">';
+  S.h+='<div class="stat-item"><div class="label">'+(T('doubled')||'Doubled')+'</div><div class="value">W:'+S.wDoubled+' B:'+S.bDoubled+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+(T('isolated')||'Isolated')+'</div><div class="value">W:'+S.wIsolated+' B:'+S.bIsolated+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+(T('passed')||'Passed')+'</div><div class="value">W:'+S.wPassed+' B:'+S.bPassed+'</div></div>';
+  S.h+='</div>';
+  S.h+='</div>';
+}
+
+function _rsPawnStructure(moves,parsed){
+  if(!(moves.length>0))return '';
+  const S={h:'',moves:moves};
+    _rsPawnStructure__p0(S,parsed);
+  _rsPawnStructure__p1(S,parsed);
+  _rsPawnStructure__p2(S,parsed);
+  _rsPawnStructure__p3(S,parsed);
+  return S.h;
+}
+
+function _rsCenterControl__p0(S,parsed){
+  S.h+='<div class="section"><h2>'+(T('center_control')||'Center Control')+'</h2>';
+  S.wCenter=0; S.bCenter=0;
+}
+
+function _rsCenterControl__p1(S,parsed){
+_rsCenterControl__p1_q0(S,parsed);
+}
+
+function _rsCenterControl__p1_q0(S,parsed){
+_rsCenterControl__p1_q0_q0(S,parsed);
+}
+
+function _rsCenterControl__p1_q0_q0(S,parsed){
+_rsCenterControl__p1_q0_q0_q0(S,parsed);
+}
+
+function _rsCenterControl__p1_q0_q0_q0(S,parsed){
+for(let i=0;i<S.moves.length;i++){
+        const m=S.moves[i];
+        if(m.to){
+          // m.to is {row, col} — center squares: d4(4,3), e4(4,4), d5(3,3), e5(3,4)
+          const r=m.to.row,c=m.to.col;
+          if((r===4&&c===3)||(r===4&&c===4)||(r===3&&c===3)||(r===3&&c===4)){
+            if(moverIsWhite(i,parsed))S.wCenter++;else S.bCenter++;
+          }
         }
       }
-      // 3. King advancement: king is "advanced" if it has left the back 2 ranks
-      //    White back 2 ranks = rows 6,7. Black back 2 ranks = rows 0,1.
-      let wKingAdvanced=wKingPos?(wKingPos.r<6):false; // white advanced if row < 6
-      let bKingAdvanced=bKingPos?(bKingPos.r>1):false; // black advanced if row > 1
-      // 4. King on starting square (e1/e8)? Castled king is on g1/c1/g8/c8.
-      let wKingOnStart=wKingPos&&(wKingPos.r===7&&wKingPos.c===4);
-      let bKingOnStart=bKingPos&&(bKingPos.r===0&&bKingPos.c===4);
-      let bothKingsOnStart=wKingOnStart&&bKingOnStart;
-      // Phase decision (per guide flowchart):
-      // 1. If undeveloped minors exist → OPENING
-      if(undevelopedMinors>0)return 'opening';
-      // 2. If both kings on starting square → still OPENING (no castling done)
-      //    (Per guide: "王是否已完成易位且仍处于易位位置？否 → 中局（或开局末期）"
-      //     — but with undeveloped minors = 0 AND no castling, it's "opening末期".
-      //     We classify as opening to be conservative.)
-      if(bothKingsOnStart)return 'opening';
-      // 3. If queens present AND material >= 13 → MIDDLEGAME
-      //    (13 ≈ queen(9) + rook(5) - 1, or queen + 2 bishops + knight, etc.)
-      if(queensOnBoard>0&&nonPawnNonKing>=13)return 'midgame';
-      // 4. If queens absent OR material < 13, AND a king has advanced → ENDGAME
-      if((queensOnBoard===0||nonPawnNonKing<13)&&(wKingAdvanced||bKingAdvanced))return 'endgame';
-      // 5. Default: MIDDLEGAME (transitional per guide's "中残过渡" guidance)
-      return 'midgame';
-    }
-    // Walk all positions and label each
-    let openingPly=0,midgamePly=0,endgamePly=0;
-    let openingEndPly=-1, midgameEndPly=-1; // ply at which each phase ended
-    let lastPhase='opening';
-    for(let i=0;i<moves.length;i++){
-      const ph=_detectPhase(moves[i].state);
-      if(ph==='opening')openingPly++;
-      else if(ph==='midgame')midgamePly++;
-      else endgamePly++;
-      // Track phase transitions
-      if(ph!==lastPhase){
-        if(lastPhase==='opening'&&ph==='midgame')openingEndPly=i;
-        if(lastPhase==='midgame'&&ph==='endgame')midgameEndPly=i;
-        lastPhase=ph;
-      }
-    }
-    h+='<div class="stats-grid">';
-    if(openingPly>0){
-      h+='<div class="stat-item"><div class="label">'+T('opening')+'</div><div class="value">'+openingPly+' '+T('ply')+'</div></div>';
-    }
-    if(midgamePly>0){
-      h+='<div class="stat-item"><div class="label">'+T('midgame')+'</div><div class="value">'+midgamePly+' '+T('ply')+'</div></div>';
-    }
-    if(endgamePly>0){
-      h+='<div class="stat-item"><div class="label">'+T('endgame')+'</div><div class="value">'+endgamePly+' '+T('ply')+'</div></div>';
-    }
-    h+='</div>';
-    // v1.0.5 Rev49: Show phase transition points (move numbers)
-    if(openingEndPly>=0||midgameEndPly>=0){
-      h+='<div class="stats-grid" style="margin-top:8px">';
-      if(openingEndPly>=0){
-        const moveNum=Math.floor(openingEndPly/2)+1;
-        h+='<div class="stat-item"><div class="label">'+(T('opening_to_midgame')||'Opening→Midgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
-      }
-      if(midgameEndPly>=0){
-        const moveNum=Math.floor(midgameEndPly/2)+1;
-        h+='<div class="stat-item"><div class="label">'+(T('midgame_to_endgame')||'Midgame→Endgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
-      }
-      h+='</div>';
-    }
-    // Final position material
-    if(moves.length>0){
-      const finalBoard=moves[moves.length-1].state.board;
-      let wPieces=0,bPieces=0;
-      for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-        const p=finalBoard[r][c];
-        if(p){if(p.color==='white')wPieces++;else bPieces++;}
-      }
-      h+='<div class="stats-grid" style="margin-top:10px">';
-      h+='<div class="stat-item"><div class="label">'+(T('final_material')||'Final Material')+'</div><div class="value">W:'+wPieces+' B:'+bPieces+'</div></div>';
-      const finalMat=calcMaterial(finalBoard);
-      h+='<div class="stat-item"><div class="label">'+(T('material_diff')||'Material Diff')+'</div><div class="value">'+(finalMat>0?'+':'')+finalMat+'</div></div>';
-      h+='</div>';
-    }
-    h+='</div>';
-  }
+}
 
-  // Key moments (biggest eval swings)
-  if(evalData&&evalData.some(e=>e)){
-    h+='<div class="section"><h2>'+(T('key_moments')||'Key Moments')+'</h2>';
-    const swings=[];
-    for(let i=0;i<moves.length;i++){
-      const pair=_statsMoveEvalPair(parsed,evalData,i);
-      if(!pair||!pair.before||!pair.after)continue;
-      const prev=_statsEvalWhiteValue(pair.before);
-      const curr=_statsEvalWhiteValue(pair.after);
-      if(prev===null||curr===null)continue;
-      const delta=Math.abs(curr-prev);
-      // v1.2.4 round-124 (B10-08): a draw terminal is not a swing — no turning row.
-      if(delta>=100&&!_statsPairHasNoCpClass(pair)){
-        swings.push({move:i,delta:delta,prev:prev,curr:curr,pair:pair});
-      }
-    }
-    swings.sort((a,b)=>b.delta-a.delta);
-    if(swings.length>0){
-      h+='<table><tr><th>#</th><th>'+(T('move')||'Move')+'</th><th>'+(T('eval_change')||'Eval Change')+'</th><th>'+(T('classification')||'Classification')+'</th><th>'+_escFEN(T('player_eval'))+'</th></tr>';
-      for(let i=0;i<Math.min(10,swings.length);i++){
-        const s=swings[i];
-        // s.move is the REAL moves[] index; pair.tokenIdx is its original
-        // moveRecords/evalData index. They differ after a Black-start placeholder.
-        const moveIdx=s.move;
-        const isWhite=moverIsWhite(moveIdx,parsed);
-        const cls=classifyMove(s.curr-s.prev,isWhite);
-        const cpDelta=_statsEvalOrdinaryDelta(s.pair);
-        let changeText;
-        if(cpDelta===null){
-          // A mate transition is shown as mate labels, never as ±90000 cp.
-          changeText=_statsEvalLabel(s.pair.before)+' → '+_statsEvalLabel(s.pair.after);
-        }else{
-          changeText=(cpDelta>0?'+':cpDelta<0?'−':'')+(Math.abs(cpDelta)/100).toFixed(2);
+function _rsCenterControl__p2(S,parsed){
+  S.h+='<div class="stats-grid">';
+  S.h+='<div class="stat-item"><div class="label">'+(T('white_center')||'W Center Moves')+'</div><div class="value white">'+S.wCenter+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+(T('black_center')||'B Center Moves')+'</div><div class="value black">'+S.bCenter+'</div></div>';
+  S.h+='</div>';
+  S.h+='</div>';
+}
+
+function _rsCenterControl(moves,parsed){
+  if(!(moves.length>0))return '';
+  const S={h:'',moves:moves};
+    _rsCenterControl__p0(S,parsed);
+  _rsCenterControl__p1(S,parsed);
+  _rsCenterControl__p2(S,parsed);
+  return S.h;
+}
+
+function _rsKingSafety__p0(S,parsed){
+  S.h+='<div class="section"><h2>'+(T('king_safety')||'King Safety')+'</h2>';
+  S.wChecks=0; S.bChecks=0; S.wKingMoves=0; S.bKingMoves=0;
+}
+
+function _rsKingSafety__p1(S,parsed){
+_rsKingSafety__p1_q0(S,parsed);
+}
+
+function _rsKingSafety__p1_q0(S,parsed){
+_rsKingSafety__p1_q0_q0(S,parsed);
+}
+
+function _rsKingSafety__p1_q0_q0(S,parsed){
+_rsKingSafety__p1_q0_q0_q0(S,parsed);
+}
+
+function _rsKingSafety__p1_q0_q0_q0(S,parsed){
+for(let i=0;i<S.moves.length;i++){
+        const m=S.moves[i];
+        // v1.2.4 round-125: same judgement as the total-check counter — '#' is a check
+        //   too, so the per-side split must not disagree with the total.
+        if(m.notation&&(m.notation.includes('+')||m.notation.includes('#'))){
+          if(moverIsWhite(i,parsed))S.wChecks++;else S.bChecks++;
         }
-        const _kmPc=(typeof _statsPlayerViewColor==='function')?_statsPlayerViewColor():((_payload&&_payload.playerColor)==='black'?'black':'white');
-        const _kmRep=_statsPlayerEntryRep(s.pair.after,_kmPc);
-        const _kmTxt=_kmRep?(_kmRep.emoji+' '+T(_kmRep.descKey)):'—';
-        h+='<tr><td>'+(i+1)+'</td><td>'+moveNumDisplay(moveIdx,parsed)+'</td><td>'+changeText+'</td><td><span class="classification '+cls.cls+'">'+cls.label+'</span></td><td data-player-report="1" title="'+_escFEN(T('player_eval'))+'">'+_escFEN(_kmTxt)+'</td></tr>';
-      }
-      h+='</table>';
-    }else{
-      h+='<div class="loading">'+T('no_data')+'</div>';
-    }
-    h+='</div>';
-  }
-
-  // v1.0.3: Time management — comprehensive analysis using per-move thinking
-  // times extracted from PGN comments. Supports two formats:
-  //   1. Direct {1.0s ...} format (v1.0.3 native)
-  //   2. [%clk HH:MM:SS] format with [TimeControl "BASE+INC"] header —
-  //      used time is derived via increment calculation.
-  // We extract times from the ORIGINAL PGN text (_payload.pgn) so that
-  // imported PGNs with custom time annotations also work — not just the
-  // current game's PGN built by the main app.
-  // v1.0.3 FIX: When a variation or mainline move is selected, the time
-  // management section must show times that correspond to the SAME move
-  // sequence as the rest of the stats (effectiveParsed.moves). We slice
-  // the times array to match the effective move count.
-  if(_payload&&_payload.pgn){
-    // v1.2.4 round-169 (#47): only the first game's own [TimeControl] applies to its moves.
-    const tm=_getMoveTimes(_statsFirstGameText(_payload.pgn)); // round-108 (P-04): 走缓存
-    let times=tm.usedTimes;
-    // v1.0.3 FIX: Slice times to match the effective parsed moves length.
-    // When a variation is selected, _variationMoves may have a different
-    // length than the mainline. When a mainline move is selected, the
-    // moves are sliced. We must align the times array to the same length
-    // as effectiveParsed.moves to avoid showing times for moves that aren't
-    // in the current selection.
-    const effMoveCount=moves.length; // moves = effectiveParsed.moves
-    // v1.2.4 round-108 (B-08/C-10): 对位用时。times 按 SAN 记号序编号
-    //   （extractMoveTimes 独立扫描 PGN 文本），moves 按解析结果序编号；
-    //   掉招（applySANMove 返回 null）时两者错位，而原 slice 只对齐长度
-    //   不对齐语义 —— 掉招后每一步的用时都会整体错位一格。
-    //   move.tokenIdx 已是正确的 SAN 记号序（实测：黑先掉招样本 tokenIdx=
-    //   [1,2,3,4] 而 usedTimes 长度 5，精确跳过被吞记号），故用它取用时。
-    //   若任一 tokenIdx 越界（例如 moveRecords 路径的序号与 PGN 记号不同源），
-    //   退回原 slice 行为 —— 要么更准、要么维持现状，不会给出更差的结果。
-    // v1.2.4 round-120 (R120-20): usedTimes is indexed by SAN TOKEN order
-    //   (extractMoveTimes scans the PGN text) — NOT by tokenIdx, which is the
-    //   record/ply index that aligns evalData and therefore counts the
-    //   Black-to-move null placeholder. A move built from moveRecords carries
-    //   the dedicated timeIdx; the text-parsed path has no timeIdx because its
-    //   tokenIdx already IS the SAN token order.
-    // v1.2.4 round-125: a VARIATION move has no SAN-token index of its own — its time
-    //   stays EMPTY instead of falling back to the mainline slice, which showed the
-    //   time of the mainline move the variation replaced. The matched mainline prefix
-    //   keeps its own times.
-    const _aligned=new Array(effMoveCount);
-    for(let i=0;i<effMoveCount;i++){
-      const _mv=moves[i];
-      const ti=(_mv&&typeof _mv.timeIdx==='number')?_mv.timeIdx:(_mv&&_mv.tokenIdx);
-      _aligned[i]=(typeof ti==='number'&&ti>=0&&ti<tm.usedTimes.length)?tm.usedTimes[ti]:null;
-    }
-    times=_aligned;
-    // v1.2.4 round-124 (T09): the aligned array is indexed by moves[] order,
-    //   so colour/number may read parsed.moves[i].
-    const _timeIsWhite=moverIsWhite;
-    const _timeMoveNum=(i)=>_statsMoveNumber(parsed,i);
-    const hasAnyTime=times.some(t=>t!=null);
-    h+='<div class="section"><h2>'+T('time_management')+'</h2>';
-    if(!hasAnyTime){
-      h+='<div class="loading">'+T('time_no_data')+'</div>';
-    }else{
-      // v1.0.3: If a [TimeControl] header was found, show the time-control
-      // info (base time + increment) at the top of the section.
-      if(tm.hasTimeControl&&tm.baseTime!=null){
-        h+='<div style="background:rgba(126,184,218,.08);border:1px solid rgba(126,184,218,.3);border-radius:6px;padding:8px 12px;margin-bottom:12px;font-size:.82rem">';
-        h+='<span style="color:var(--accent2);font-weight:600">'+T('time_control_header')+': </span>';
-        h+='<span style="color:var(--text)">'+T('time_base_time')+' = <strong>'+formatTime(tm.baseTime)+'</strong>';
-        if(tm.increment>0){
-          h+='；'+T('time_increment')+' = <strong>+'+tm.increment+T('time_sec_short')+'</strong>';
-        }else{
-          h+='；'+T('time_increment')+' = <strong>'+T('time_no_increment')+'</strong>';
-        }
-        h+='</span></div>';
-      }
-      // Compute aggregates — only over moves that have a time.
-      // v1.2.4 round-152 (D20): colour is determined by _timeIsWhite(i,parsed), which
-      //   handles Black-to-move-start games (parity is inverted). The old fixed-parity
-      //   comment was outdated.
-      let total=0,whiteTotal=0,blackTotal=0;
-      let whiteCount=0,blackCount=0;
-      let maxT=-1,maxIdx=-1,minT=Number.MAX_SAFE_INTEGER,minIdx=-1;
-      // v1.0.5 Round-6 Rev49: Phase buckets now use the SAME multi-criteria phase
-      // detection as the Phase Analysis section (per 国际象棋三阶段精确区分.md),
-      // instead of the old fixed-ply heuristic (first 20 = opening, 21-60 = midgame,
-      // 61+ = endgame). This ensures the time-per-phase breakdown is consistent
-      // with the phase-ply counts shown above.
-      // We re-detect the phase for each move's post-state (same _detectPhase
-      // function defined in the Phase Analysis section — it's in scope here
-      // because both are in the same render function).
-      let openT=0,midT=0,endT=0,openN=0,midN=0,endN=0;
-      let longMoves=0,fastMoves=0;
-      const allVals=[];
-      for(let i=0;i<times.length;i++){
-        const t=times[i];
-        if(t==null)continue;
-        total+=t;allVals.push(t);
-        if(_timeIsWhite(i,parsed)){whiteTotal+=t;whiteCount++;}
-        else{blackTotal+=t;blackCount++;}
-        if(t>maxT){maxT=t;maxIdx=i;}
-        if(t<minT){minT=t;minIdx=i;}
-        // v1.0.5 Rev49: use position-based phase detection
-        if(moves&&moves[i]&&moves[i].state&&typeof _detectPhase==='function'){
-          const ph=_detectPhase(moves[i].state);
-          if(ph==='opening'){openT+=t;openN++;}
-          else if(ph==='midgame'){midT+=t;midN++;}
-          else{endT+=t;endN++;}
-        }else{
-          // Fallback (no moves/state available): use old fixed-ply heuristic
-          if(i<20){openT+=t;openN++;}
-          else if(i<60){midT+=t;midN++;}
-          else{endT+=t;endN++;}
-        }
-        if(t>10)longMoves++;
-        if(t<1)fastMoves++;
-      }
-      // Standard deviation (volatility)
-      let stdDev=0;
-      if(allVals.length>1){
-        const mean=total/allVals.length;
-        const variance=allVals.reduce((a,b)=>a+(b-mean)*(b-mean),0)/allVals.length;
-        stdDev=Math.sqrt(variance);
-      }
-      // Summary stats grid
-      const wAvg=whiteCount>0?whiteTotal/whiteCount:0;
-      const bAvg=blackCount>0?blackTotal/blackCount:0;
-      const overallAvg=allVals.length>0?total/allVals.length:0;
-      h+='<div class="stats-grid">';
-      h+='<div class="stat-item"><div class="label">'+T('time_total_used')+'</div><div class="value">'+formatTime(total)+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+T('time_white_used')+'</div><div class="value white">'+formatTime(whiteTotal)+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+T('time_black_used')+'</div><div class="value black">'+formatTime(blackTotal)+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+T('time_avg_per_move')+'</div><div class="value">'+formatTime(overallAvg)+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+T('time_white_avg')+'</div><div class="value white">'+formatTime(wAvg)+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+T('time_black_avg')+'</div><div class="value black">'+formatTime(bAvg)+'</div></div>';
-      h+='</div>';
-      h+='<div class="time-coverage-hint" data-time-coverage="'+allVals.length+'/'+moves.length+'" style="font-size:.75rem;color:var(--muted);margin-top:6px">'+_escFEN(_lang==='zh'?('已识别 '+allVals.length+'/'+moves.length+' 步用时'):('Time recorded for '+allVals.length+'/'+moves.length+' moves'))+'</div>';
-      // Slowest / fastest move
-      h+='<div class="stats-grid" style="margin-top:10px">';
-      if(maxIdx>=0){
-        const maxMoveNum=_timeMoveNum(maxIdx);
-        const maxIsWhite=_timeIsWhite(maxIdx,parsed);
-        h+='<div class="stat-item"><div class="label">'+T('time_max_move')+'</div><div class="value">'+maxMoveNum+(maxIsWhite?'.':'...')+'<br><span style="font-size:.85rem">'+formatTime(maxT)+'</span></div></div>';
-      }
-      if(minIdx>=0){
-        const minMoveNum=_timeMoveNum(minIdx);
-        const minIsWhite=_timeIsWhite(minIdx,parsed);
-        h+='<div class="stat-item"><div class="label">'+T('time_min_move')+'</div><div class="value">'+minMoveNum+(minIsWhite?'.':'...')+'<br><span style="font-size:.85rem">'+formatTime(minT)+'</span></div></div>';
-      }
-      h+='<div class="stat-item"><div class="label">'+T('time_volatility')+'</div><div class="value">'+T('time_stddev')+': '+formatTime(stdDev)+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+T('time_long_moves')+'</div><div class="value">'+longMoves+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+T('time_fast_moves')+'</div><div class="value">'+fastMoves+'</div></div>';
-      h+='</div>';
-      // Phase distribution
-      h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+T('time_phase_dist')+'</h3>';
-      h+='<div class="stats-grid">';
-      if(openN>0){
-        const pct=total>0?Math.round(openT/total*100):0;
-        h+='<div class="stat-item"><div class="label">'+T('opening')+' ('+openN+' '+T('ply')+')</div><div class="value">'+formatTime(openT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
-      }
-      if(midN>0){
-        const pct=total>0?Math.round(midT/total*100):0;
-        h+='<div class="stat-item"><div class="label">'+T('midgame')+' ('+midN+' '+T('ply')+')</div><div class="value">'+formatTime(midT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
-      }
-      if(endN>0){
-        const pct=total>0?Math.round(endT/total*100):0;
-        h+='<div class="stat-item"><div class="label">'+T('endgame')+' ('+endN+' '+T('ply')+')</div><div class="value">'+formatTime(endT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
-      }
-      h+='</div></div>';
-      // Per-move time bar chart
-      h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+T('time_chart_title')+'</h3>';
-      // v1.2.4 round-136: `times` is aligned to moves[] order (the _aligned array above), so
-      //   colour/number must come from parsed.moves. Passing the undefined _timesByMove threw a
-      //   ReferenceError that aborted render() before the page updated.
-      h+=renderTimeChart(times,parsed,true);
-      h+='</div>';
-      // Format hint — choose the appropriate one based on which format was used
-      const hint=tm.hasTimeControl?T('time_format_hint_clk'):T('time_format_hint');
-      h+='<p style="color:var(--muted);font-size:.78rem;margin-top:10px">'+hint+'</p>';
-    }
-    h+='</div>';
-  }
-
-  // v1.0.2: Advanced statistics — extract hidden information from PGN
-  // Opening repertoire analysis
-  if(moves.length>=2){
-    h+='<div class="section"><h2>'+(T('opening_repertoire')||'Opening Repertoire')+'</h2>';
-    // Determine opening phase (first 8 plies)
-    const openingPlies=Math.min(8,moves.length);
-    let firstMoves='';
-    for(let i=0;i<openingPlies;i++){
-      const m=moves[i];
-      const moveNum=_statsMoveNumber(parsed,i);
-      if(moverIsWhite(i,parsed))firstMoves+=moveNum+'. ';
-      // v1.1.2 PHASE 71 (security): escape notation before HTML insertion
-      // (defense-in-depth — notation is engine-generated, but the CSP switch
-      // to 'unsafe-inline' means any unescaped payload would execute).
-      firstMoves+=_escFEN(m.notation)+' ';
-    }
-    h+='<p style="font-size:.85rem;color:var(--text);margin-bottom:8px">'+firstMoves.trim()+'</p>';
-    // Piece development speed
-    let wDev=0,bDev=0;
-    for(let i=0;i<moves.length;i++){
-      const m=moves[i];
-      if(m.piece&&(m.piece.type==='knight'||m.piece.type==='bishop')){
-        if(m.piece.color==='white')wDev++;
-        else bDev++;
-      }
-      if(i>=15)break; // Only count opening phase
-    }
-    h+='<div class="stats-grid">';
-    h+='<div class="stat-item"><div class="label">'+(T('white_development')||'W Development')+'</div><div class="value white">'+wDev+' '+(T('minor_moves')||'minor')+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('black_development')||'B Development')+'</div><div class="value black">'+bDev+' '+(T('minor_moves')||'minor')+'</div></div>';
-    h+='</div>';
-    h+='</div>';
-  }
-
-  // Pawn structure analysis
-  if(moves.length>0){
-    h+='<div class="section"><h2>'+(T('pawn_structure')||'Pawn Structure')+'</h2>';
-    const finalBoard=moves[moves.length-1].state.board;
-    // Count pawn structure features
-    let wDoubled=0,bDoubled=0,wIsolated=0,bIsolated=0,wPassed=0,bPassed=0;
-    const wPawns=[],bPawns=[];
-    for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-      const p=finalBoard[r][c];
-      if(p&&p.type==='pawn'){
-        if(p.color==='white')wPawns.push({r,c});else bPawns.push({r,c});
-      }
-    }
-    // Doubled pawns: same file, same color
-    for(let c=0;c<8;c++){
-      const wInFile=wPawns.filter(p=>p.c===c);
-      const bInFile=bPawns.filter(p=>p.c===c);
-      if(wInFile.length>1)wDoubled+=wInFile.length-1;
-      if(bInFile.length>1)bDoubled+=bInFile.length-1;
-    }
-    // Isolated pawns: no friendly pawns on adjacent files
-    for(const p of wPawns){
-      const hasAdjacent=wPawns.some(p2=>p2.c!==p.c&&Math.abs(p2.c-p.c)===1);
-      if(!hasAdjacent)wIsolated++;
-    }
-    for(const p of bPawns){
-      const hasAdjacent=bPawns.some(p2=>p2.c!==p.c&&Math.abs(p2.c-p.c)===1);
-      if(!hasAdjacent)bIsolated++;
-    }
-    // Passed pawns: no enemy pawns ahead on same or adjacent files
-    for(const p of wPawns){
-      const isPassed=!bPawns.some(bp=>bp.c>=p.c-1&&bp.c<=p.c+1&&bp.r<p.r);
-      if(isPassed)wPassed++;
-    }
-    for(const p of bPawns){
-      const isPassed=!wPawns.some(wp=>wp.c>=p.c-1&&wp.c<=p.c+1&&wp.r>p.r);
-      if(isPassed)bPassed++;
-    }
-    h+='<div class="stats-grid">';
-    h+='<div class="stat-item"><div class="label">'+(T('doubled')||'Doubled')+'</div><div class="value">W:'+wDoubled+' B:'+bDoubled+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('isolated')||'Isolated')+'</div><div class="value">W:'+wIsolated+' B:'+bIsolated+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('passed')||'Passed')+'</div><div class="value">W:'+wPassed+' B:'+bPassed+'</div></div>';
-    h+='</div>';
-    h+='</div>';
-  }
-
-  // Center control analysis
-  if(moves.length>0){
-    h+='<div class="section"><h2>'+(T('center_control')||'Center Control')+'</h2>';
-    // Count how many moves targeted center squares (d4, e4, d5, e5)
-    let wCenter=0,bCenter=0;
-    for(let i=0;i<moves.length;i++){
-      const m=moves[i];
-      if(m.to){
-        // m.to is {row, col} — center squares: d4(4,3), e4(4,4), d5(3,3), e5(3,4)
-        const r=m.to.row,c=m.to.col;
-        if((r===4&&c===3)||(r===4&&c===4)||(r===3&&c===3)||(r===3&&c===4)){
-          if(moverIsWhite(i,parsed))wCenter++;else bCenter++;
+        if(m.piece&&m.piece.type==='king'){
+          if(moverIsWhite(i,parsed))S.wKingMoves++;else S.bKingMoves++;
         }
       }
-    }
-    h+='<div class="stats-grid">';
-    h+='<div class="stat-item"><div class="label">'+(T('white_center')||'W Center Moves')+'</div><div class="value white">'+wCenter+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('black_center')||'B Center Moves')+'</div><div class="value black">'+bCenter+'</div></div>';
-    h+='</div>';
-    h+='</div>';
-  }
+}
 
-  // King safety analysis
-  if(moves.length>0){
-    h+='<div class="section"><h2>'+(T('king_safety')||'King Safety')+'</h2>';
-    // Count checks delivered and king moves
-    let wChecks=0,bChecks=0,wKingMoves=0,bKingMoves=0;
-    for(let i=0;i<moves.length;i++){
-      const m=moves[i];
-      // v1.2.4 round-125: same judgement as the total-check counter — '#' is a check
-      //   too, so the per-side split must not disagree with the total.
-      if(m.notation&&(m.notation.includes('+')||m.notation.includes('#'))){
-        if(moverIsWhite(i,parsed))wChecks++;else bChecks++;
-      }
-      if(m.piece&&m.piece.type==='king'){
-        if(moverIsWhite(i,parsed))wKingMoves++;else bKingMoves++;
-      }
-    }
-    h+='<div class="stats-grid">';
-    h+='<div class="stat-item"><div class="label">'+(T('checks_given')||'Checks Given')+'</div><div class="value">W:'+wChecks+' B:'+bChecks+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('king_moves')||'King Moves')+'</div><div class="value">W:'+wKingMoves+' B:'+bKingMoves+'</div></div>';
-    h+='</div>';
-    h+='</div>';
-  }
+function _rsKingSafety__p2(S,parsed){
+  S.h+='<div class="stats-grid">';
+  S.h+='<div class="stat-item"><div class="label">'+(T('checks_given')||'Checks Given')+'</div><div class="value">W:'+S.wChecks+' B:'+S.bChecks+'</div></div>';
+  S.h+='<div class="stat-item"><div class="label">'+(T('king_moves')||'King Moves')+'</div><div class="value">W:'+S.wKingMoves+' B:'+S.bKingMoves+'</div></div>';
+  S.h+='</div>';
+  S.h+='</div>';
+}
 
-  // Game complexity (eval volatility)
-  if(evalData&&evalData.some(e=>e)){
-    h+='<div class="section"><h2>'+(T('game_complexity')||'Game Complexity')+'</h2>';
-    const validEvals=evalData.filter(e=>e&&!_statsEvalIsTerminal(e)&&!_statsEvalIsMate(e)).map(e=>_statsEvalWhiteValue(e)).filter(v=>v!==null);
-    // v1.0.4 Rev27 (Kimi stats.html P1 fix): Changed >=3 to >=2. With 2 evals,
-    // `changes` has 1 element — avgChange and variance are both well-defined
-    // (variance=0 for a single sample). The previous >=3 check skipped the
-    // entire complexity section for 2-eval games, which is too aggressive.
-    if(validEvals.length>=2){
-      // Volatility: standard deviation of eval changes
-      const changes=[];
-      for(let i=1;i<validEvals.length;i++){
-        changes.push(Math.abs(validEvals[i]-validEvals[i-1]));
-      }
-      const avgChange=changes.reduce((a,b)=>a+b,0)/changes.length;
-      const variance=changes.reduce((a,b)=>a+(b-avgChange)*(b-avgChange),0)/changes.length;
-      const stdDev=Math.sqrt(variance);
-      // Lead swings: number of times the eval crosses zero
-      let swings=0;
-      for(let i=1;i<validEvals.length;i++){
-        if((validEvals[i-1]>50&&validEvals[i]<-50)||(validEvals[i-1]<-50&&validEvals[i]>50))swings++;
-      }
-      // Advantage duration: how many plies one side was ahead
-      let wAhead=0,bAhead=0;
-      for(const e of validEvals){
-        if(e>50)wAhead++;else if(e<-50)bAhead++;
-      }
-      h+='<div class="stats-grid">';
-      h+='<div class="stat-item"><div class="label">'+(T('volatility')||'Volatility')+'</div><div class="value">'+stdDev.toFixed(0)+' cp</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('lead_swings')||'Lead Swings')+'</div><div class="value">'+swings+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('white_advantage')||'W Advantage Ply')+'</div><div class="value white">'+wAhead+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('black_advantage')||'B Advantage Ply')+'</div><div class="value black">'+bAhead+'</div></div>';
-      h+='</div>';
-    }
-    h+='</div>';
-  }
+function _rsKingSafety(moves,parsed){
+  if(!(moves.length>0))return '';
+  const S={h:'',moves:moves};
+    _rsKingSafety__p0(S,parsed);
+  _rsKingSafety__p1(S,parsed);
+  _rsKingSafety__p2(S,parsed);
+  return S.h;
+}
 
-  // v1.0.4 NEW: Heatmap-based control statistics
-  // v1.0.8 PHASE 25: Offloaded to a Web Worker to avoid UI freeze on long
-  //   games (1-2s for 100+ moves). The worker computes per-square control
-  //   counts; the main thread renders the heatmap from the cached result.
-  //   On first render (cache miss), a loading placeholder is shown and the
-  //   worker computes in the background; the page re-renders when done.
-  //   Falls back to synchronous computation if Worker is unavailable.
-  if(moves.length>0){
-    // Collect all board states to send to the worker
-    const _boards=[];
-    let _st0=parsed.startFEN?fenToState(parsed.startFEN):initState();
-    if(_st0)_boards.push(_st0.board);
-    for(let i=0;i<moves.length;i++){
-      const m=moves[i];
-      if(m&&m.state&&m.state.board)_boards.push(m.state.board);
-    }
-    // v1.0.8 PHASE 49: strengthened cache key. The old key
-    //   (boards.length + ':' + firstBoard JSON length) collided between a
-    //   variation and a mainline selection that happened to share the same
-    //   first board and move count — yielding a stale heatmap.
-    // v1.2.3 round-48 (BUG-17): the length+first+last JSON key still collided
-    //   for TRANSPOSITION sequences (same start & end position, different
-    //   middle moves — e.g. two move orders of the same opening). Fold the
-    //   ENTIRE board sequence into a rolling hash so any mid-sequence
-    //   difference changes the key. Cells are visited in a fixed order; each
-    //   contributes a small code (0 = empty, else piece-letter charCode*2 +
-    //   color bit — all six piece letters have distinct first charCodes).
-    var _hmHash=_boards.length|0;
-    for(var _bi=0;_bi<_boards.length;_bi++){
-      var _bd=_boards[_bi];
-      for(var _hr=0;_hr<8;_hr++)for(var _hc=0;_hc<8;_hc++){
-        var _hp=(_bd&&_bd[_hr])?_bd[_hr][_hc]:null;
-        var _code=_hp?(_hp.type.charCodeAt(0)*2+(_hp.color==='white'?0:1)):0;
-        _hmHash=((_hmHash*31)+_code)|0;
-      }
-    }
-    var _hmKey=_boards.length+':'+_hmHash+':'+
-      (_boards[0]?JSON.stringify(_boards[0]):'')+':'+
-      (_boards[_boards.length-1]?JSON.stringify(_boards[_boards.length-1]):'');
-    var _hmRequestedGeneration=_heatmapGeneration;
-    _heatmapRequestedKey=_hmKey;
-    var _hmCached=(_heatmapCacheKey===_hmKey&&_heatmapCacheResult);
-    var _ctrlW,_ctrlB,_posCount;
-    if(_hmCached){
-      _heatmapLatestRequest=null;
-      _ctrlW=_heatmapCacheResult.ctrlW;
-      _ctrlB=_heatmapCacheResult.ctrlB;
-      _posCount=_heatmapCacheResult.posCount;
-    }else if(_heatmapFailedKey===_hmKey){
-      _heatmapLatestRequest=null;
-      // v1.2.3 round-48 (ROB-3): the computation for THIS exact key already
-      // failed (worker crash/timeout). Show a user-visible notice instead of
-      // silently omitting the whole heatmap section, and do NOT retrigger
-      // the failing computation on every render.
-      h+='<div class="section"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2>';
-      h+='<div class="loading">'+T('heatmap_failed')+'</div>';
-      h+='</div>';
-      _posCount=0;
-    }else{
-      // A re-render while this exact request is pending must not enqueue a
-      // duplicate worker task. A different key gets a new identity; older
-      // completions then become harmless no-ops, including A→B→A ordering.
-      var _hmRequest=_heatmapLatestRequest;
-      if(!_hmRequest||_hmRequest.key!==_hmKey||_hmRequest.generation!==_hmRequestedGeneration){
-        _hmRequest={key:_hmKey,generation:_hmRequestedGeneration};
-        _heatmapLatestRequest=_hmRequest;
-        _computeHeatmapStatsAsync(_boards).then(function(res){
-          if(_heatmapLatestRequest!==_hmRequest)return;
-          _heatmapLatestRequest=null;
-          if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
-          _heatmapCacheKey=_hmRequest.key;
-          _heatmapCacheResult=res.result;
-          _heatmapFailedKey=null;
-          // Re-render only the selection that owns this completion.
-          try{render();}catch(e){console.warn('Heatmap re-render failed:',e);}
-        }).catch(function(e){
-          if(_heatmapLatestRequest!==_hmRequest)return;
-          _heatmapLatestRequest=null;
-          if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
-          console.warn('Heatmap worker failed:',e);
-          _heatmapFailedKey=_hmRequest.key;
-          try{render();}catch(_e){console.warn('Heatmap failure re-render failed:',_e);}
-        });
-      }
-      // Show placeholder for this render
-      h+='<div class="section" data-heatmap-pending="1" role="status"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2><div class="loading">'+_escFEN(T('computing_heatmap'))+'</div></div>';
-      _posCount=0;
-    }
-    if(_posCount>0){
-    h+='<div class="section"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2>';
-    h+='<div style="font-size:.78rem;color:var(--muted);margin-bottom:10px">'+(T('heatmap_stats_desc')||'Aggregated per-square control across all positions in the game. Each square shows (White avg, Black avg) attackers.')+'</div>';
-      // Find strongest/weakest squares for each side
-      let wBest={r:-1,c:-1,v:-1},wWorst={r:-1,c:-1,v:Infinity};
-      let bBest={r:-1,c:-1,v:-1},bWorst={r:-1,c:-1,v:Infinity};
-      for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-        const wv=_ctrlW[r][c]/_posCount;
-        const bv=_ctrlB[r][c]/_posCount;
-        if(wv>wBest.v)wBest={r,c,v:wv};
-        if(wv<wWorst.v)wWorst={r,c,v:wv};
-        if(bv>bBest.v)bBest={r,c,v:bv};
-        if(bv<bWorst.v)bWorst={r,c,v:bv};
-      }
-      const sqName=(r,c)=>String.fromCharCode(97+c)+(8-r);
-      // Render the average control heatmap as an 8x8 grid
-      h+='<div style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:8px;margin-bottom:10px">';
-      h+='<div style="font-size:.7rem;color:var(--muted);margin-bottom:6px">'+(T('avg_control_heatmap')||'Average Control Heatmap (W vs B)')+'</div>';
-      h+='<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:1px;background:#3a2a1a;padding:2px;border-radius:4px;font-size:.55rem;text-align:center">';
-      for(let r=0;r<8;r++)for(let c=0;c<8;c++){
-        const wv=_ctrlW[r][c]/_posCount;
-        const bv=_ctrlB[r][c]/_posCount;
-        const total=wv+bv;
-        const net=wv-bv; // positive = white-leaning
-        // Color: HSL with hue 280 (purple) at neutral, blue-ish for white-leaning, red-ish for black-leaning
-        let bg;
-        if(total<0.05){bg='#f5e6c8';}
-        else{
-          const intensity=Math.min(1,total/4); // up to 4 attackers avg → full saturation
-          // Hue: 200 (blue) for strong white, 0 (red) for strong black, 280 (purple) at neutral
-          // v1.2.4 round-180 (D09): bright tiles with dark text (>=4.5:1 on every cell).
-          const hue=net>=0?(200-30*net):(360+30*net);
-          const sat=45+intensity*40;
-          const lit=86-intensity*10;
-          bg='hsl('+Math.round(hue)+','+Math.round(sat)+'%,'+Math.round(lit)+'%)';
+function _rsGameComplexity__p0(S,parsed,evalData){
+  S.h+='<div class="section"><h2>'+(T('game_complexity')||'Game Complexity')+'</h2>';
+  S.validEvals=evalData.filter(e=>e&&!_statsEvalIsTerminal(e)&&!_statsEvalIsMate(e)).map(e=>_statsEvalWhiteValue(e)).filter(v=>v!==null);
+}
+
+function _rsGameComplexity__p1(S,parsed,evalData){
+_rsGameComplexity__p1_q0(S,parsed,evalData);
+}
+
+function _rsGameComplexity__p1_q0(S,parsed,evalData){
+_rsGameComplexity__p1_q0_q0(S,parsed,evalData);
+}
+
+function _rsGameComplexity__p1_q0_q0(S,parsed,evalData){
+_rsGameComplexity__p1_q0_q0_q0(S,parsed,evalData);
+}
+
+function _rsGameComplexity__p1_q0_q0_q0(S,parsed,evalData){
+if(S.validEvals.length>=2){
+        // Volatility: standard deviation of eval changes
+        const changes=[];
+        for(let i=1;i<S.validEvals.length;i++){
+          changes.push(Math.abs(S.validEvals[i]-S.validEvals[i-1]));
         }
-        // v1.0.4 Rev34: Add coordinate label (e.g. "a8", "e4") at top of each cell, centered.
-        const coord=String.fromCharCode(97+c)+(8-r);
-        h+='<div class="heat-cell" style="background:'+bg+';padding:2px 1px;font-weight:600;min-height:32px;display:flex;flex-direction:column;justify-content:center;align-items:center;position:relative">'+
-          '<span class="heat-coord" style="font-size:.45rem;font-weight:700;line-height:1;margin-bottom:1px">'+coord+'</span>'+
-          '<span>'+wv.toFixed(1)+'<span style="opacity:.5">/</span>'+bv.toFixed(1)+'</span>'+
-          '</div>';
+        const avgChange=changes.reduce((a,b)=>a+b,0)/changes.length;
+        const variance=changes.reduce((a,b)=>a+(b-avgChange)*(b-avgChange),0)/changes.length;
+        const stdDev=Math.sqrt(variance);
+        // Lead swings: number of times the eval crosses zero
+        let swings=0;
+        for(let i=1;i<S.validEvals.length;i++){
+          if((S.validEvals[i-1]>50&&S.validEvals[i]<-50)||(S.validEvals[i-1]<-50&&S.validEvals[i]>50))swings++;
+        }
+        // Advantage duration: how many plies one side was ahead
+        let wAhead=0,bAhead=0;
+        for(const e of S.validEvals){
+          if(e>50)wAhead++;else if(e<-50)bAhead++;
+        }
+        S.h+='<div class="stats-grid">';
+        S.h+='<div class="stat-item"><div class="label">'+(T('volatility')||'Volatility')+'</div><div class="value">'+stdDev.toFixed(0)+' cp</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('lead_swings')||'Lead Swings')+'</div><div class="value">'+swings+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('white_advantage')||'W Advantage Ply')+'</div><div class="value white">'+wAhead+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('black_advantage')||'B Advantage Ply')+'</div><div class="value black">'+bAhead+'</div></div>';
+        S.h+='</div>';
       }
-      h+='</div></div>';
-      // Summary stats
-      h+='<div class="stats-grid">';
-      h+='<div class="stat-item"><div class="label">'+(T('positions_analyzed')||'Positions Analyzed')+'</div><div class="value">'+_posCount+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('white_strongest_sq')||'W Strongest Sq')+'</div><div class="value white">'+sqName(wBest.r,wBest.c)+' ('+wBest.v.toFixed(2)+')</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('black_strongest_sq')||'B Strongest Sq')+'</div><div class="value black">'+sqName(bBest.r,bBest.c)+' ('+bBest.v.toFixed(2)+')</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('white_weakest_sq')||'W Weakest Sq')+'</div><div class="value">'+sqName(wWorst.r,wWorst.c)+' ('+wWorst.v.toFixed(2)+')</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('black_weakest_sq')||'B Weakest Sq')+'</div><div class="value">'+sqName(bWorst.r,bWorst.c)+' ('+bWorst.v.toFixed(2)+')</div></div>';
-      h+='</div>';
-      // Center control trend (avg over all positions for d4,e4,d5,e5)
-      const centerSqs=[[4,3],[4,4],[3,3],[3,4]];
-      let wCenterAvg=0,bCenterAvg=0;
-      for(const[r,c] of centerSqs){wCenterAvg+=_ctrlW[r][c]/_posCount;bCenterAvg+=_ctrlB[r][c]/_posCount;}
-      wCenterAvg/=4;bCenterAvg/=4;
-      h+='<div class="stats-grid" style="margin-top:8px">';
-      h+='<div class="stat-item"><div class="label">'+(T('center_w_avg')||'Center W Avg')+'</div><div class="value white">'+wCenterAvg.toFixed(2)+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('center_b_avg')||'Center B Avg')+'</div><div class="value black">'+bCenterAvg.toFixed(2)+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('center_net')||'Center Net (W-B)')+'</div><div class="value">'+(wCenterAvg-bCenterAvg>=0?'+':'')+(wCenterAvg-bCenterAvg).toFixed(2)+'</div></div>';
-      h+='</div>';
-    h+='</div>';
-    } // end _posCount>0
-  }else{
-    // No heatmap belongs to an empty selection; any previous completion is stale.
-    _heatmapRequestedKey=null;
-    _heatmapLatestRequest=null;
-  }
+}
 
-  // v1.1.0 Phase 53: Helper that truncates a PGN text after the Nth mainline move
-  // (including any trailing {...} comment / NAG on that move). Used by the visual
-  // annotations stats block to respect the selected-move cutoff.
-  //
-  // Walks the raw PGN text directly (no preprocessing), tracking:
-  //   - tag pairs [TagName "value"] → skipped without counting as moves
-  //   - brace comments {...} → skipped (preserved if part of a move block)
-  //   - semicolon comments ;... → skipped (rest-of-line)
-  //   - parentheses (...) → variation depth tracked; content at depth>0 is skipped
-  //   - NAGs $N → skipped (preserved if part of a move block)
-  //   - move numbers (e.g., 1., 2...) → skipped
-  //   - SAN move tokens → counted as mainline moves when at variation depth 0
-  //
-  // After the Nth mainline move token, the function includes any immediately
-  // following trailing {...} comment and/or $N NAG (the "move block"), then
-  // truncates the text at the end of that block.
-  //
-  // This is consistent with how the main app's PGN exporter groups annotations
-  // with the move they decorate, and matches the per-move scoping used by the
-  // other stats blocks (which use effectiveParsed.moves, sliced at the same
-  // boundary).
-  //
-  // Chess960 note: castling is written as O-O / O-O-O in PGN, which contains
-  // letters, so it's correctly identified as a SAN move token.
-  function _slicePGNAtMove(pgnText, moveCount){
+function _rsGameComplexity__p2(S,parsed,evalData){
+  S.h+='</div>';
+}
+
+function _rsGameComplexity(moves,parsed,evalData){
+  if(!(evalData&&evalData.some(e=>e)))return '';
+  const S={h:'',moves:moves};
+    _rsGameComplexity__p0(S,parsed,evalData);
+  _rsGameComplexity__p1(S,parsed,evalData);
+  _rsGameComplexity__p2(S,parsed,evalData);
+  return S.h;
+}
+
+function _rsHeatmapSection__p0(S,parsed){
+  S._boards=[];
+  S._st0=parsed.startFEN?fenToState(parsed.startFEN):initState();
+  if(S._st0)S._boards.push(S._st0.board);
+  for(let i=0;i<S.moves.length;i++){
+        const m=S.moves[i];
+        if(m&&m.state&&m.state.board)S._boards.push(m.state.board);
+      }
+  S._hmHash=S._boards.length|0;
+}
+
+function _rsHeatmapSection__p1(S,parsed){
+_rsHeatmapSection__p1_q0(S,parsed);
+}
+
+function _rsHeatmapSection__p1_q0(S,parsed){
+_rsHeatmapSection__p1_q0_q0(S,parsed);
+}
+
+function _rsHeatmapSection__p1_q0_q0(S,parsed){
+_rsHeatmapSection__p1_q0_q0_q0(S,parsed);
+}
+
+function _rsHeatmapSection__p1_q0_q0_q0(S,parsed){
+for(var _bi=0;_bi<S._boards.length;_bi++){
+        var _bd=S._boards[_bi];
+        for(var _hr=0;_hr<8;_hr++)for(var _hc=0;_hc<8;_hc++){
+          var _hp=(_bd&&_bd[_hr])?_bd[_hr][_hc]:null;
+          var _code=_hp?(_hp.type.charCodeAt(0)*2+(_hp.color==='white'?0:1)):0;
+          S._hmHash=((S._hmHash*31)+_code)|0;
+        }
+      }
+}
+
+function _rsHeatmapSection__p2(S,parsed){
+  S._hmKey=S._boards.length+':'+S._hmHash+':'+
+        (S._boards[0]?JSON.stringify(S._boards[0]):'')+':'+
+        (S._boards[S._boards.length-1]?JSON.stringify(S._boards[S._boards.length-1]):'');
+  S._hmRequestedGeneration=_heatmapGeneration;
+  _heatmapRequestedKey=S._hmKey;
+  S._hmCached=_heatmapCacheKey===S._hmKey&&_heatmapCacheResult;
+  S._ctrlW=undefined; S._ctrlB=undefined; S._posCount=undefined;
+  if(S._hmCached){
+        _heatmapLatestRequest=null;
+        S._ctrlW=_heatmapCacheResult.ctrlW;
+        S._ctrlB=_heatmapCacheResult.ctrlB;
+        S._posCount=_heatmapCacheResult.posCount;
+      }else if(_heatmapFailedKey===S._hmKey){
+        _heatmapLatestRequest=null;
+        // v1.2.3 round-48 (ROB-3): the computation for THIS exact key already
+        // failed (worker crash/timeout). Show a user-visible notice instead of
+        // silently omitting the whole heatmap section, and do NOT retrigger
+        // the failing computation on every render.
+        S.h+='<div class="section"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2>';
+        S.h+='<div class="loading">'+T('heatmap_failed')+'</div>';
+        S.h+='</div>';
+        S._posCount=0;
+      }else{
+        // A re-render while this exact request is pending must not enqueue a
+        // duplicate worker task. A different key gets a new identity; older
+        // completions then become harmless no-ops, including A→B→A ordering.
+        var _hmRequest=_heatmapLatestRequest;
+        if(!_hmRequest||_hmRequest.key!==S._hmKey||_hmRequest.generation!==S._hmRequestedGeneration){
+          _hmRequest={key:S._hmKey,generation:S._hmRequestedGeneration};
+          _heatmapLatestRequest=_hmRequest;
+          _computeHeatmapStatsAsync(S._boards).then(function(res){
+            if(_heatmapLatestRequest!==_hmRequest)return;
+            _heatmapLatestRequest=null;
+            if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
+            _heatmapCacheKey=_hmRequest.key;
+            _heatmapCacheResult=res.result;
+            _heatmapFailedKey=null;
+            // Re-render only the selection that owns this completion.
+            try{render();}catch(e){console.warn('Heatmap re-render failed:',e);}
+          }).catch(function(e){
+            if(_heatmapLatestRequest!==_hmRequest)return;
+            _heatmapLatestRequest=null;
+            if(_hmRequest.generation!==_heatmapGeneration||_heatmapRequestedKey!==_hmRequest.key)return;
+            console.warn('Heatmap worker failed:',e);
+            _heatmapFailedKey=_hmRequest.key;
+            try{render();}catch(_e){console.warn('Heatmap failure re-render failed:',_e);}
+          });
+        }
+        // Show placeholder for this render
+        S.h+='<div class="section" data-heatmap-pending="1" role="status"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2><div class="loading">'+_escFEN(T('computing_heatmap'))+'</div></div>';
+        S._posCount=0;
+      }
+}
+
+function _rsHeatmapSection__p3(S,parsed){
+_rsHeatmapSection__p3_q0(S,parsed);
+}
+
+function _rsHeatmapSection__p3_q0(S,parsed){
+_rsHeatmapSection__p3_q0_q0(S,parsed);
+}
+
+function _rsHeatmapSection__p3_q0_q0(S,parsed){
+_rsHeatmapSection__p3_q0_q0_q0(S,parsed);
+}
+
+function _rsHeatmapSection__p3_q0_q0_q0(S,parsed){
+if(S._posCount>0){
+      S.h+='<div class="section"><h2>'+(T('heatmap_stats')||'Heatmap Control Statistics')+'</h2>';
+      S.h+='<div style="font-size:.78rem;color:var(--muted);margin-bottom:10px">'+(T('heatmap_stats_desc')||'Aggregated per-square control across all positions in the game. Each square shows (White avg, Black avg) attackers.')+'</div>';
+        // Find strongest/weakest squares for each side
+        let wBest={r:-1,c:-1,v:-1},wWorst={r:-1,c:-1,v:Infinity};
+        let bBest={r:-1,c:-1,v:-1},bWorst={r:-1,c:-1,v:Infinity};
+        for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+          const wv=S._ctrlW[r][c]/S._posCount;
+          const bv=S._ctrlB[r][c]/S._posCount;
+          if(wv>wBest.v)wBest={r,c,v:wv};
+          if(wv<wWorst.v)wWorst={r,c,v:wv};
+          if(bv>bBest.v)bBest={r,c,v:bv};
+          if(bv<bWorst.v)bWorst={r,c,v:bv};
+        }
+        const sqName=(r,c)=>String.fromCharCode(97+c)+(8-r);
+        // Render the average control heatmap as an 8x8 grid
+        S.h+='<div style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:8px;margin-bottom:10px">';
+        S.h+='<div style="font-size:.7rem;color:var(--muted);margin-bottom:6px">'+(T('avg_control_heatmap')||'Average Control Heatmap (W vs B)')+'</div>';
+        S.h+='<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:1px;background:#3a2a1a;padding:2px;border-radius:4px;font-size:.55rem;text-align:center">';
+        for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+          const wv=S._ctrlW[r][c]/S._posCount;
+          const bv=S._ctrlB[r][c]/S._posCount;
+          const total=wv+bv;
+          const net=wv-bv; // positive = white-leaning
+          // Color: HSL with hue 280 (purple) at neutral, blue-ish for white-leaning, red-ish for black-leaning
+          let bg;
+          if(total<0.05){bg='#f5e6c8';}
+          else{
+            const intensity=Math.min(1,total/4); // up to 4 attackers avg → full saturation
+            // Hue: 200 (blue) for strong white, 0 (red) for strong black, 280 (purple) at neutral
+            // v1.2.4 round-180 (D09): bright tiles with dark text (>=4.5:1 on every cell).
+            const hue=net>=0?(200-30*net):(360+30*net);
+            const sat=45+intensity*40;
+            const lit=86-intensity*10;
+            bg='hsl('+Math.round(hue)+','+Math.round(sat)+'%,'+Math.round(lit)+'%)';
+          }
+          // v1.0.4 Rev34: Add coordinate label (e.g. "a8", "e4") at top of each cell, centered.
+          const coord=String.fromCharCode(97+c)+(8-r);
+          S.h+='<div class="heat-cell" style="background:'+bg+';padding:2px 1px;font-weight:600;min-height:32px;display:flex;flex-direction:column;justify-content:center;align-items:center;position:relative">'+
+            '<span class="heat-coord" style="font-size:.45rem;font-weight:700;line-height:1;margin-bottom:1px">'+coord+'</span>'+
+            '<span>'+wv.toFixed(1)+'<span style="opacity:.5">/</span>'+bv.toFixed(1)+'</span>'+
+            '</div>';
+        }
+        S.h+='</div></div>';
+        // Summary stats
+        S.h+='<div class="stats-grid">';
+        S.h+='<div class="stat-item"><div class="label">'+(T('positions_analyzed')||'Positions Analyzed')+'</div><div class="value">'+S._posCount+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('white_strongest_sq')||'W Strongest Sq')+'</div><div class="value white">'+sqName(wBest.r,wBest.c)+' ('+wBest.v.toFixed(2)+')</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('black_strongest_sq')||'B Strongest Sq')+'</div><div class="value black">'+sqName(bBest.r,bBest.c)+' ('+bBest.v.toFixed(2)+')</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('white_weakest_sq')||'W Weakest Sq')+'</div><div class="value">'+sqName(wWorst.r,wWorst.c)+' ('+wWorst.v.toFixed(2)+')</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('black_weakest_sq')||'B Weakest Sq')+'</div><div class="value">'+sqName(bWorst.r,bWorst.c)+' ('+bWorst.v.toFixed(2)+')</div></div>';
+        S.h+='</div>';
+        // Center control trend (avg over all positions for d4,e4,d5,e5)
+        const centerSqs=[[4,3],[4,4],[3,3],[3,4]];
+        let wCenterAvg=0,bCenterAvg=0;
+        for(const[r,c] of centerSqs){wCenterAvg+=S._ctrlW[r][c]/S._posCount;bCenterAvg+=S._ctrlB[r][c]/S._posCount;}
+        wCenterAvg/=4;bCenterAvg/=4;
+        S.h+='<div class="stats-grid" style="margin-top:8px">';
+        S.h+='<div class="stat-item"><div class="label">'+(T('center_w_avg')||'Center W Avg')+'</div><div class="value white">'+wCenterAvg.toFixed(2)+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('center_b_avg')||'Center B Avg')+'</div><div class="value black">'+bCenterAvg.toFixed(2)+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('center_net')||'Center Net (W-B)')+'</div><div class="value">'+(wCenterAvg-bCenterAvg>=0?'+':'')+(wCenterAvg-bCenterAvg).toFixed(2)+'</div></div>';
+        S.h+='</div>';
+      S.h+='</div>';
+      }
+}
+
+function _rsHeatmapSection(moves,parsed){
+  if(!(moves.length>0)){
+_heatmapRequestedKey=null;
+_heatmapLatestRequest=null;
+    return '';
+  }
+  const S={h:'',moves:moves};
+    _rsHeatmapSection__p0(S,parsed);
+  _rsHeatmapSection__p1(S,parsed);
+  _rsHeatmapSection__p2(S,parsed);
+  _rsHeatmapSection__p3(S,parsed);
+  return S.h;
+}
+
+function _rsVisualAnnotations__p0(S,parsed){
+  S.pgnText='';
+  if(typeof _payload!=='undefined'&&_payload&&_payload.pgn){S.pgnText+=_payload.pgn;}
+  if(typeof window!=='undefined'&&window._statsPGNText){S.pgnText+='\n'+window._statsPGNText;}
+  S._effectivePgnText=S.pgnText;
+  try{
+        if(typeof _selectedMoveIdx!=='undefined'&&_selectedMoveIdx>=0
+           &&!(typeof _variationMoves!=='undefined'&&_variationMoves)
+           &&!(typeof _fenSelected!=='undefined'&&_fenSelected)){
+          S._effectivePgnText=_slicePGNAtMove(S.pgnText,_selectedMoveIdx+1);
+        }
+      }catch(e){S._effectivePgnText=S.pgnText;}
+  S._vaPayload=(typeof _payload!=='undefined'&&_payload&&_payload.visualAnnotations)?_payload.visualAnnotations:null;
+}
+
+function _rsVisualAnnotations__p1(S,parsed){
+  S._cutoffIdx=(typeof _selectedMoveIdx!=='undefined'&&_selectedMoveIdx>=0
+           &&!(typeof _variationMoves!=='undefined'&&_variationMoves)
+           &&!(typeof _fenSelected!=='undefined'&&_fenSelected))?_selectedMoveIdx:-1;
+  S._hasVaFromPayload=false;
+}
+
+function _rsVisualAnnotations__p2(S,parsed){
+_rsVisualAnnotations__p2_q0(S,parsed);
+}
+
+function _rsVisualAnnotations__p2_q0(S,parsed){
+_rsVisualAnnotations__p2_q0_q0(S,parsed);
+}
+
+function _rsVisualAnnotations__p2_q0_q0(S,parsed){
+_rsVisualAnnotations__p2_q0_q0_q0(S,parsed);
+}
+
+function _rsVisualAnnotations__p2_q0_q0_q0(S,parsed){
+if(S._vaPayload){
+        for(const k in S._vaPayload){
+          const idx=Number.parseInt(k,10);
+          if(Number.isNaN(idx))continue;
+          if(S._cutoffIdx>=0&&idx>S._cutoffIdx)continue;
+          const e=S._vaPayload[k];
+          if(e&&((e.csl&&e.csl.length>0)||(e.cal&&e.cal.length>0))){S._hasVaFromPayload=true;break;}
+        }
+      }
+}
+
+function _rsVisualAnnotations__p3(S,parsed){
+  S.hasVisualAnnotations=S._hasVaFromPayload
+        ||(/\[%csl\s+/i.test(S._effectivePgnText)||/\[%cal\s+/i.test(S._effectivePgnText));
+}
+
+function _rsVisualAnnotations__p4(S,parsed){
+_rsVisualAnnotations__p4_q0(S,parsed);
+}
+
+function _rsVisualAnnotations__p4_q0(S,parsed){
+_rsVisualAnnotations__p4_q0_q0(S,parsed);
+}
+
+function _rsVisualAnnotations__p4_q0_q0(S,parsed){
+_rsVisualAnnotations__p4_q0_q0_q0(S,parsed);
+}
+
+function _rsVisualAnnotations__p4_q0_q0_q0(S,parsed){
+if(S.hasVisualAnnotations){
+      S.h+='<div class="section"><h2>'+(T('visual_annotations')||'Visual Annotations ([%csl]/[%cal])')+'</h2>';
+      S.h+='<div style="font-size:.78rem;color:var(--muted);margin-bottom:10px">'+(T('visual_annotations_desc')||'Visual annotation counts in this game\'s PGN comments.')+'</div>';
+      // v1.0.4 LATEST: full color semantics —
+      //   [%csl]: B=player net control, R=AI net control, Y=high total control, G=neutral center
+      //   [%cal]: B=multi-threat, R=check path, Y=queen threat, G=check-response (king escape or capture the checker)
+      let blueSquares=0,redSquares=0,yellowSquares=0,greenSquaresNeutral=0;
+      let blueArrowsThreats=0,redArrowsCheck=0,yellowArrowsQueen=0,greenArrowsEscape=0;
+      let nagCount=0;
+      const nagDist={1:0,2:0,3:0,4:0,5:0,6:0}; // !, ?, !!, ??, !?, ?!
+      // v1.2.1 (round-6 bugfix): Count from the payload field first (primary source).
+      if(S._vaPayload){
+        for(const k in S._vaPayload){
+          const idx=Number.parseInt(k,10);
+          if(Number.isNaN(idx))continue;
+          if(S._cutoffIdx>=0&&idx>S._cutoffIdx)continue;
+          const e=S._vaPayload[k];
+          if(!e)continue;
+          if(e.csl){
+            for(const c of e.csl){
+              if(!c||!c.color||!c.square)continue;
+              if(c.color==='B')blueSquares++;
+              else if(c.color==='R')redSquares++;
+              else if(c.color==='Y')yellowSquares++;
+              else if(c.color==='G')greenSquaresNeutral++;
+            }
+          }
+          if(e.cal){
+            for(const a of e.cal){
+              if(!a||!a.color||!a.from||!a.to)continue;
+              if(a.color==='B')blueArrowsThreats++;
+              else if(a.color==='R')redArrowsCheck++;
+              else if(a.color==='Y')yellowArrowsQueen++;
+              else if(a.color==='G')greenArrowsEscape++;
+            }
+          }
+        }
+      }
+      // v1.2.1 (round-6 bugfix): Also scan PGN text for NAGs ($N) — NAGs are not
+      //   in the visualAnnotations payload (they're PGN-only). The PGN text scan
+      //   for [%csl]/[%cal] is kept as a fallback for callers that don't send
+      //   the payload field, but when the payload is present, the payload counts
+      //   are authoritative (the PGN text may have imported-only annotations
+      //   that the payload already includes — scanning both would double-count).
+      if(!S._vaPayload&&S._effectivePgnText){
+        // Match all [%csl ...] tags (square highlights)
+        const cslRe=/\[%csl\s+([^\]]+)\]/g;
+        let cm;
+        while((cm=cslRe.exec(S._effectivePgnText))!==null){
+          const parts=cm[1].split(',');
+          for(const p of parts){
+            const pm=p.trim().match(/^([GRBY])([a-h][1-8])$/);
+            if(pm){
+              if(pm[1]==='B')blueSquares++;
+              else if(pm[1]==='R')redSquares++;
+              else if(pm[1]==='Y')yellowSquares++;
+              else if(pm[1]==='G')greenSquaresNeutral++;
+            }
+          }
+        }
+        // Match all [%cal ...] tags (arrows)
+        const calRe=/\[%cal\s+([^\]]+)\]/g;
+        while((cm=calRe.exec(S._effectivePgnText))!==null){
+          const parts=cm[1].split(',');
+          for(const p of parts){
+            const pm=p.trim().match(/^([GRBY])([a-h][1-8])([a-h][1-8])$/);
+            if(pm){
+              if(pm[1]==='B')blueArrowsThreats++;
+              else if(pm[1]==='R')redArrowsCheck++;
+              else if(pm[1]==='Y')yellowArrowsQueen++;
+              else if(pm[1]==='G')greenArrowsEscape++;
+            }
+          }
+        }
+      }
+      // NAGs are always scanned from PGN text (they're not in the visualAnnotations payload).
+      if(S._effectivePgnText){
+        const nagRe=/\$(\d+)/g;
+        let cm;
+        while((cm=nagRe.exec(S._effectivePgnText))!==null){
+          const n=Number.parseInt(cm[1],10);
+          if(n>=1&&n<=6){nagDist[n]++;nagCount++;}
+        }
+      }
+      // Square highlights grid — order: Blue, Red, Yellow, Green
+      S.h+='<div class="stats-grid">';
+      S.h+='<div class="stat-item"><div class="label">'+(T('blue_squares')||'Blue Squares (Player Net)')+'</div><div class="value" style="color:#4a90d9">'+blueSquares+'</div></div>';
+      S.h+='<div class="stat-item"><div class="label">'+(T('red_squares')||'Red Squares (AI Net)')+'</div><div class="value" style="color:#e74c3c">'+redSquares+'</div></div>';
+      S.h+='<div class="stat-item"><div class="label">'+(T('yellow_squares')||'Yellow Squares (High Total)')+'</div><div class="value" style="color:#f1c40f">'+yellowSquares+'</div></div>';
+      S.h+='<div class="stat-item"><div class="label">'+(T('green_squares_neutral')||'Green Squares (Neutral Center)')+'</div><div class="value" style="color:#27ae60">'+greenSquaresNeutral+'</div></div>';
+      S.h+='</div>';
+      // Arrows grid — order: Blue, Red, Yellow, Green (vertically aligned with squares above)
+      S.h+='<div class="stats-grid" style="margin-top:8px">';
+      S.h+='<div class="stat-item"><div class="label">'+(T('blue_arrows_threats')||'Blue Arrows (Multi-Threat)')+'</div><div class="value" style="color:#4a90d9">'+blueArrowsThreats+'</div></div>';
+      S.h+='<div class="stat-item"><div class="label">'+(T('red_arrows_check')||'Red Arrows (Check Path)')+'</div><div class="value" style="color:#e74c3c">'+redArrowsCheck+'</div></div>';
+      S.h+='<div class="stat-item"><div class="label">'+(T('yellow_arrows_queen')||'Yellow Arrows (Queen Threat)')+'</div><div class="value" style="color:#f1c40f">'+yellowArrowsQueen+'</div></div>';
+      S.h+='<div class="stat-item"><div class="label">'+(T('green_arrows_escape')||'Green Arrows (Escape Path)')+'</div><div class="value" style="color:#27ae60">'+greenArrowsEscape+'</div></div>';
+      S.h+='</div>';
+      // NAG distribution
+      if(nagCount>0){
+        S.h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+(T('nag_quality_dist')||'Move Quality Distribution')+'</h3>';
+        S.h+='<div class="stats-grid">';
+        S.h+='<div class="stat-item"><div class="label">'+(T('nag_brilliant')||'Brilliant')+'</div><div class="value" style="color:#27ae60">'+nagDist[3]+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('nag_good')||'Good')+'</div><div class="value" style="color:#7eb8da">'+nagDist[1]+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('nag_interesting')||'Interesting')+'</div><div class="value" style="color:#f1c40f">'+nagDist[5]+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('nag_dubious')||'Dubious')+'</div><div class="value" style="color:#e67e22">'+nagDist[6]+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('nag_mistake')||'Mistake')+'</div><div class="value" style="color:#e74c3c">'+nagDist[2]+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+(T('nag_blunder')||'Blunder')+'</div><div class="value" style="color:#c0392b">'+nagDist[4]+'</div></div>';
+        S.h+='</div>';
+        S.h+='</div>';
+      }
+      S.h+='</div>';
+      }
+}
+
+function _rsVisualAnnotations(moves,parsed){
+  if(!(moves.length>0))return '';
+  const S={h:'',moves:moves};
+    _rsVisualAnnotations__p0(S,parsed);
+  _rsVisualAnnotations__p1(S,parsed);
+  _rsVisualAnnotations__p2(S,parsed);
+  _rsVisualAnnotations__p3(S,parsed);
+  _rsVisualAnnotations__p4(S,parsed);
+  return S.h;
+}
+
+function _rsPhaseBoardScan(board){
+  let nonPawnNonKing=0;
+  let queensOnBoard=0;
+  let wKingPos=null, bKingPos=null;
+  const _startSquares=[
+          {r:7,c:1,type:'knight',color:'white'}, // b1
+          {r:7,c:6,type:'knight',color:'white'}, // g1
+          {r:7,c:2,type:'bishop',color:'white'}, // c1
+          {r:7,c:5,type:'bishop',color:'white'}, // f1
+          {r:0,c:1,type:'knight',color:'black'}, // b8
+          {r:0,c:6,type:'knight',color:'black'}, // g8
+          {r:0,c:2,type:'bishop',color:'black'}, // c8
+          {r:0,c:5,type:'bishop',color:'black'}, // f8
+        ];
+  let undevelopedMinors=0;
+  for(const ss of _startSquares){
+          const p=board[ss.r][ss.c];
+          if(p&&p.type===ss.type&&p.color===ss.color){
+            undevelopedMinors++;
+          }
+        }
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+          const p=board[r][c];
+          if(!p)continue;
+          if(p.type==='king'){
+            if(p.color==='white')wKingPos={r,c};
+            else bKingPos={r,c};
+          }else if(p.type==='queen'){
+            queensOnBoard++;
+            nonPawnNonKing++;
+          }else if(p.type==='rook'||p.type==='bishop'||p.type==='knight'){
+            nonPawnNonKing++;
+          }
+        }
+  return {nonPawnNonKing:nonPawnNonKing,queensOnBoard:queensOnBoard,wKingPos:wKingPos,bKingPos:bKingPos,undevelopedMinors:undevelopedMinors};
+}
+
+function _detectPhase(state){
+  const board=state.board;
+  const {nonPawnNonKing,queensOnBoard,wKingPos,bKingPos,undevelopedMinors}=_rsPhaseBoardScan(board);
+  let wKingAdvanced=wKingPos?(wKingPos.r<6):false;
+  let bKingAdvanced=bKingPos?(bKingPos.r>1):false;
+  let wKingOnStart=wKingPos&&(wKingPos.r===7&&wKingPos.c===4);
+  let bKingOnStart=bKingPos&&(bKingPos.r===0&&bKingPos.c===4);
+  let bothKingsOnStart=wKingOnStart&&bKingOnStart;
+  if(undevelopedMinors>0)return 'opening';
+  if(bothKingsOnStart)return 'opening';
+  if(queensOnBoard>0&&nonPawnNonKing>=13)return 'midgame';
+  if((queensOnBoard===0||nonPawnNonKing<13)&&(wKingAdvanced||bKingAdvanced))return 'endgame';
+  return 'midgame';
+}
+
+function _rsPhasePart0(S,moves){
+  S.h+='<div class="section"><h2>'+T('phase_analysis')+'</h2>';
+  S.openingPly=0; S.midgamePly=0; S.endgamePly=0;
+  S.openingEndPly=-1; S.midgameEndPly=-1;
+  S.lastPhase='opening';
+}
+
+function _rsPhasePart1(S,moves){
+_rsPhasePart1_q0(S,moves);
+}
+
+function _rsPhasePart1_q0(S,moves){
+_rsPhasePart1_q0_q0(S,moves);
+}
+
+function _rsPhasePart1_q0_q0(S,moves){
+_rsPhasePart1_q0_q0_q0(S,moves);
+}
+
+function _rsPhasePart1_q0_q0_q0(S,moves){
+for(let i=0;i<S.moves.length;i++){
+        const ph=_detectPhase(S.moves[i].state);
+        if(ph==='opening')S.openingPly++;
+        else if(ph==='midgame')S.midgamePly++;
+        else S.endgamePly++;
+        // Track phase transitions
+        if(ph!==S.lastPhase){
+          if(S.lastPhase==='opening'&&ph==='midgame')S.openingEndPly=i;
+          if(S.lastPhase==='midgame'&&ph==='endgame')S.midgameEndPly=i;
+          S.lastPhase=ph;
+        }
+      }
+}
+
+function _rsPhasePart2(S,moves){
+  S.h+='<div class="stats-grid">';
+  if(S.openingPly>0){
+        S.h+='<div class="stat-item"><div class="label">'+T('opening')+'</div><div class="value">'+S.openingPly+' '+T('ply')+'</div></div>';
+      }
+  if(S.midgamePly>0){
+        S.h+='<div class="stat-item"><div class="label">'+T('midgame')+'</div><div class="value">'+S.midgamePly+' '+T('ply')+'</div></div>';
+      }
+  if(S.endgamePly>0){
+        S.h+='<div class="stat-item"><div class="label">'+T('endgame')+'</div><div class="value">'+S.endgamePly+' '+T('ply')+'</div></div>';
+      }
+  S.h+='</div>';
+  if(S.openingEndPly>=0||S.midgameEndPly>=0){
+        S.h+='<div class="stats-grid" style="margin-top:8px">';
+        if(S.openingEndPly>=0){
+          const moveNum=Math.floor(S.openingEndPly/2)+1;
+          S.h+='<div class="stat-item"><div class="label">'+(T('opening_to_midgame')||'Opening→Midgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
+        }
+        if(S.midgameEndPly>=0){
+          const moveNum=Math.floor(S.midgameEndPly/2)+1;
+          S.h+='<div class="stat-item"><div class="label">'+(T('midgame_to_endgame')||'Midgame→Endgame')+'</div><div class="value">'+T('move')+' '+moveNum+'</div></div>';
+        }
+        S.h+='</div>';
+      }
+}
+
+function _rsPhasePart3(S,moves){
+_rsPhasePart3_q0(S,moves);
+}
+
+function _rsPhasePart3_q0(S,moves){
+_rsPhasePart3_q0_q0(S,moves);
+}
+
+function _rsPhasePart3_q0_q0(S,moves){
+_rsPhasePart3_q0_q0_q0(S,moves);
+}
+
+function _rsPhasePart3_q0_q0_q0(S,moves){
+if(S.moves.length>0){
+        const finalBoard=S.moves[S.moves.length-1].state.board;
+        let wPieces=0,bPieces=0;
+        for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+          const p=finalBoard[r][c];
+          if(p){if(p.color==='white')wPieces++;else bPieces++;}
+        }
+        S.h+='<div class="stats-grid" style="margin-top:10px">';
+        S.h+='<div class="stat-item"><div class="label">'+(T('final_material')||'Final Material')+'</div><div class="value">W:'+wPieces+' B:'+bPieces+'</div></div>';
+        const finalMat=calcMaterial(finalBoard);
+        S.h+='<div class="stat-item"><div class="label">'+(T('material_diff')||'Material Diff')+'</div><div class="value">'+(finalMat>0?'+':'')+finalMat+'</div></div>';
+        S.h+='</div>';
+      }
+}
+
+function _rsPhasePart4(S,moves){
+  S.h+='</div>';
+}
+
+function _rsPhaseHtml(moves){
+  if(!(moves.length>0))return '';
+  const S={h:'',moves:moves};
+  _rsPhasePart0(S,moves);
+  _rsPhasePart1(S,moves);
+  _rsPhasePart2(S,moves);
+  _rsPhasePart3(S,moves);
+  _rsPhasePart4(S,moves);
+  return S.h;
+}
+
+function _rsKeyMoments__p0(S,parsed,evalData){
+  S.h+='<div class="section"><h2>'+(T('key_moments')||'Key Moments')+'</h2>';
+  S.swings=[];
+  for(let i=0;i<S.moves.length;i++){
+        const pair=_statsMoveEvalPair(parsed,evalData,i);
+        if(!pair||!pair.before||!pair.after)continue;
+        const prev=_statsEvalWhiteValue(pair.before);
+        const curr=_statsEvalWhiteValue(pair.after);
+        if(prev===null||curr===null)continue;
+        const delta=Math.abs(curr-prev);
+        // v1.2.4 round-124 (B10-08): a draw terminal is not a swing — no turning row.
+        if(delta>=100&&!_statsPairHasNoCpClass(pair)){
+          S.swings.push({move:i,delta:delta,prev:prev,curr:curr,pair:pair});
+        }
+      }
+  S.swings.sort((a,b)=>b.delta-a.delta);
+}
+
+function _rsKeyMoments__p1(S,parsed,evalData){
+_rsKeyMoments__p1_q0(S,parsed,evalData);
+}
+
+function _rsKeyMoments__p1_q0(S,parsed,evalData){
+_rsKeyMoments__p1_q0_q0(S,parsed,evalData);
+}
+
+function _rsKeyMoments__p1_q0_q0(S,parsed,evalData){
+_rsKeyMoments__p1_q0_q0_q0(S,parsed,evalData);
+}
+
+function _rsKeyMoments__p1_q0_q0_q0(S,parsed,evalData){
+if(S.swings.length>0){
+        S.h+='<table><tr><th>#</th><th>'+(T('move')||'Move')+'</th><th>'+(T('eval_change')||'Eval Change')+'</th><th>'+(T('classification')||'Classification')+'</th><th>'+_escFEN(T('player_eval'))+'</th></tr>';
+        for(let i=0;i<Math.min(10,S.swings.length);i++){
+          const s=S.swings[i];
+          // s.move is the REAL moves[] index; pair.tokenIdx is its original
+          // moveRecords/evalData index. They differ after a Black-start placeholder.
+          const moveIdx=s.move;
+          const isWhite=moverIsWhite(moveIdx,parsed);
+          const cls=classifyMove(s.curr-s.prev,isWhite);
+          const cpDelta=_statsEvalOrdinaryDelta(s.pair);
+          let changeText;
+          if(cpDelta===null){
+            // A mate transition is shown as mate labels, never as ±90000 cp.
+            changeText=_statsEvalLabel(s.pair.before)+' → '+_statsEvalLabel(s.pair.after);
+          }else{
+            changeText=(cpDelta>0?'+':cpDelta<0?'−':'')+(Math.abs(cpDelta)/100).toFixed(2);
+          }
+          const _kmPc=(typeof _statsPlayerViewColor==='function')?_statsPlayerViewColor():((_payload&&_payload.playerColor)==='black'?'black':'white');
+          const _kmRep=_statsPlayerEntryRep(s.pair.after,_kmPc);
+          const _kmTxt=_kmRep?(_kmRep.emoji+' '+T(_kmRep.descKey)):'—';
+          S.h+='<tr><td>'+(i+1)+'</td><td>'+moveNumDisplay(moveIdx,parsed)+'</td><td>'+changeText+'</td><td><span class="classification '+cls.cls+'">'+cls.label+'</span></td><td data-player-report="1" title="'+_escFEN(T('player_eval'))+'">'+_escFEN(_kmTxt)+'</td></tr>';
+        }
+        S.h+='</table>';
+      }else{
+        S.h+='<div class="loading">'+T('no_data')+'</div>';
+      }
+}
+
+function _rsKeyMoments__p2(S,parsed,evalData){
+  S.h+='</div>';
+}
+
+function _rsKeyMoments(moves,parsed,evalData){
+  if(!(evalData&&evalData.some(e=>e)))return '';
+  const S={h:'',moves:moves};
+    _rsKeyMoments__p0(S,parsed,evalData);
+  _rsKeyMoments__p1(S,parsed,evalData);
+  _rsKeyMoments__p2(S,parsed,evalData);
+  return S.h;
+}
+
+function _rsTimeManagement__p0(S,parsed){
+  S.tm=_getMoveTimes(_statsFirstGameText(_payload.pgn));
+  S.times=S.tm.usedTimes;
+  S.effMoveCount=S.moves.length;
+  S._aligned=new Array(S.effMoveCount);
+  for(let i=0;i<S.effMoveCount;i++){
+        const _mv=S.moves[i];
+        const ti=(_mv&&typeof _mv.timeIdx==='number')?_mv.timeIdx:(_mv&&_mv.tokenIdx);
+        S._aligned[i]=(typeof ti==='number'&&ti>=0&&ti<S.tm.usedTimes.length)?S.tm.usedTimes[ti]:null;
+      }
+  S.times=S._aligned;
+  S._timeIsWhite=moverIsWhite;
+  S._timeMoveNum=(i)=>_statsMoveNumber(parsed,i);
+  S.hasAnyTime=S.times.some(t=>t!=null);
+  S.h+='<div class="section"><h2>'+T('time_management')+'</h2>';
+}
+
+function _rsTimeManagement__p1(S,parsed){
+_rsTimeManagement__p1_q0(S,parsed);
+}
+
+function _rsTimeManagement__p1_q0(S,parsed){
+_rsTimeManagement__p1_q0_q0(S,parsed);
+}
+
+function _rsTimeManagement__p1_q0_q0(S,parsed){
+_rsTimeManagement__p1_q0_q0_q0(S,parsed);
+}
+
+function _rsTimeManagement__p1_q0_q0_q0(S,parsed){
+if(!S.hasAnyTime){
+        S.h+='<div class="loading">'+T('time_no_data')+'</div>';
+      }else{
+        // v1.0.3: If a [TimeControl] header was found, show the time-control
+        // info (base time + increment) at the top of the section.
+        if(S.tm.hasTimeControl&&S.tm.baseTime!=null){
+          S.h+='<div style="background:rgba(126,184,218,.08);border:1px solid rgba(126,184,218,.3);border-radius:6px;padding:8px 12px;margin-bottom:12px;font-size:.82rem">';
+          S.h+='<span style="color:var(--accent2);font-weight:600">'+T('time_control_header')+': </span>';
+          S.h+='<span style="color:var(--text)">'+T('time_base_time')+' = <strong>'+formatTime(S.tm.baseTime)+'</strong>';
+          if(S.tm.increment>0){
+            S.h+='；'+T('time_increment')+' = <strong>+'+S.tm.increment+T('time_sec_short')+'</strong>';
+          }else{
+            S.h+='；'+T('time_increment')+' = <strong>'+T('time_no_increment')+'</strong>';
+          }
+          S.h+='</span></div>';
+        }
+        // Compute aggregates — only over moves that have a time.
+        // v1.2.4 round-152 (D20): colour is determined by _timeIsWhite(i,parsed), which
+        //   handles Black-to-move-start games (parity is inverted). The old fixed-parity
+        //   comment was outdated.
+        let total=0,whiteTotal=0,blackTotal=0;
+        let whiteCount=0,blackCount=0;
+        let maxT=-1,maxIdx=-1,minT=Number.MAX_SAFE_INTEGER,minIdx=-1;
+        // v1.0.5 Round-6 Rev49: Phase buckets now use the SAME multi-criteria phase
+        // detection as the Phase Analysis section (per 国际象棋三阶段精确区分.md),
+        // instead of the old fixed-ply heuristic (first 20 = opening, 21-60 = midgame,
+        // 61+ = endgame). This ensures the time-per-phase breakdown is consistent
+        // with the phase-ply counts shown above.
+        // We re-detect the phase for each move's post-state (same _detectPhase
+        // function defined in the Phase Analysis section — it's in scope here
+        // because both are in the same render function).
+        let openT=0,midT=0,endT=0,openN=0,midN=0,endN=0;
+        let longMoves=0,fastMoves=0;
+        const allVals=[];
+        for(let i=0;i<S.times.length;i++){
+          const t=S.times[i];
+          if(t==null)continue;
+          total+=t;allVals.push(t);
+          if(S._timeIsWhite(i,parsed)){whiteTotal+=t;whiteCount++;}
+          else{blackTotal+=t;blackCount++;}
+          if(t>maxT){maxT=t;maxIdx=i;}
+          if(t<minT){minT=t;minIdx=i;}
+          // v1.0.5 Rev49: use position-based phase detection
+          if(S.moves&&S.moves[i]&&S.moves[i].state&&typeof _detectPhase==='function'){
+            const ph=_detectPhase(S.moves[i].state);
+            if(ph==='opening'){openT+=t;openN++;}
+            else if(ph==='midgame'){midT+=t;midN++;}
+            else{endT+=t;endN++;}
+          }else{
+            // Fallback (no moves/state available): use old fixed-ply heuristic
+            if(i<20){openT+=t;openN++;}
+            else if(i<60){midT+=t;midN++;}
+            else{endT+=t;endN++;}
+          }
+          if(t>10)longMoves++;
+          if(t<1)fastMoves++;
+        }
+        // Standard deviation (volatility)
+        let stdDev=0;
+        if(allVals.length>1){
+          const mean=total/allVals.length;
+          const variance=allVals.reduce((a,b)=>a+(b-mean)*(b-mean),0)/allVals.length;
+          stdDev=Math.sqrt(variance);
+        }
+        // Summary stats grid
+        const wAvg=whiteCount>0?whiteTotal/whiteCount:0;
+        const bAvg=blackCount>0?blackTotal/blackCount:0;
+        const overallAvg=allVals.length>0?total/allVals.length:0;
+        S.h+='<div class="stats-grid">';
+        S.h+='<div class="stat-item"><div class="label">'+T('time_total_used')+'</div><div class="value">'+formatTime(total)+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+T('time_white_used')+'</div><div class="value white">'+formatTime(whiteTotal)+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+T('time_black_used')+'</div><div class="value black">'+formatTime(blackTotal)+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+T('time_avg_per_move')+'</div><div class="value">'+formatTime(overallAvg)+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+T('time_white_avg')+'</div><div class="value white">'+formatTime(wAvg)+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+T('time_black_avg')+'</div><div class="value black">'+formatTime(bAvg)+'</div></div>';
+        S.h+='</div>';
+        S.h+='<div class="time-coverage-hint" data-time-coverage="'+allVals.length+'/'+S.moves.length+'" style="font-size:.75rem;color:var(--muted);margin-top:6px">'+_escFEN(_lang==='zh'?('已识别 '+allVals.length+'/'+S.moves.length+' 步用时'):('Time recorded for '+allVals.length+'/'+S.moves.length+' moves'))+'</div>';
+        // Slowest / fastest move
+        S.h+='<div class="stats-grid" style="margin-top:10px">';
+        if(maxIdx>=0){
+          const maxMoveNum=S._timeMoveNum(maxIdx);
+          const maxIsWhite=S._timeIsWhite(maxIdx,parsed);
+          S.h+='<div class="stat-item"><div class="label">'+T('time_max_move')+'</div><div class="value">'+maxMoveNum+(maxIsWhite?'.':'...')+'<br><span style="font-size:.85rem">'+formatTime(maxT)+'</span></div></div>';
+        }
+        if(minIdx>=0){
+          const minMoveNum=S._timeMoveNum(minIdx);
+          const minIsWhite=S._timeIsWhite(minIdx,parsed);
+          S.h+='<div class="stat-item"><div class="label">'+T('time_min_move')+'</div><div class="value">'+minMoveNum+(minIsWhite?'.':'...')+'<br><span style="font-size:.85rem">'+formatTime(minT)+'</span></div></div>';
+        }
+        S.h+='<div class="stat-item"><div class="label">'+T('time_volatility')+'</div><div class="value">'+T('time_stddev')+': '+formatTime(stdDev)+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+T('time_long_moves')+'</div><div class="value">'+longMoves+'</div></div>';
+        S.h+='<div class="stat-item"><div class="label">'+T('time_fast_moves')+'</div><div class="value">'+fastMoves+'</div></div>';
+        S.h+='</div>';
+        // Phase distribution
+        S.h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+T('time_phase_dist')+'</h3>';
+        S.h+='<div class="stats-grid">';
+        if(openN>0){
+          const pct=total>0?Math.round(openT/total*100):0;
+          S.h+='<div class="stat-item"><div class="label">'+T('opening')+' ('+openN+' '+T('ply')+')</div><div class="value">'+formatTime(openT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
+        }
+        if(midN>0){
+          const pct=total>0?Math.round(midT/total*100):0;
+          S.h+='<div class="stat-item"><div class="label">'+T('midgame')+' ('+midN+' '+T('ply')+')</div><div class="value">'+formatTime(midT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
+        }
+        if(endN>0){
+          const pct=total>0?Math.round(endT/total*100):0;
+          S.h+='<div class="stat-item"><div class="label">'+T('endgame')+' ('+endN+' '+T('ply')+')</div><div class="value">'+formatTime(endT)+'<br><span style="font-size:.8rem">'+pct+T('time_pct')+'</span></div></div>';
+        }
+        S.h+='</div></div>';
+        // Per-move time bar chart
+        S.h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+T('time_chart_title')+'</h3>';
+        // v1.2.4 round-136: `times` is aligned to moves[] order (the _aligned array above), so
+        //   colour/number must come from parsed.moves. Passing the undefined _timesByMove threw a
+        //   ReferenceError that aborted render() before the page updated.
+        S.h+=renderTimeChart(S.times,parsed,true);
+        S.h+='</div>';
+        // Format hint — choose the appropriate one based on which format was used
+        const hint=S.tm.hasTimeControl?T('time_format_hint_clk'):T('time_format_hint');
+        S.h+='<p style="color:var(--muted);font-size:.78rem;margin-top:10px">'+hint+'</p>';
+      }
+}
+
+function _rsTimeManagement__p2(S,parsed){
+  S.h+='</div>';
+}
+
+function _rsTimeManagement(moves,parsed){
+  if(!(_payload&&_payload.pgn))return '';
+  const S={h:'',moves:moves};
+    _rsTimeManagement__p0(S,parsed);
+  _rsTimeManagement__p1(S,parsed);
+  _rsTimeManagement__p2(S,parsed);
+  return S.h;
+}
+
+function _slicePGNAtMove(pgnText, moveCount){
     if(moveCount<=0||!pgnText)return pgnText;
     const len=pgnText.length;
     let i=0;
@@ -4456,185 +4894,33 @@ function renderStats(parsed,evalData,selection){
     return pgnText;
   }
 
-  // v1.0.4 EXPANSION (this round): Visual annotations statistics
-  // Scans the PGN movetext for [%csl ...] and [%cal ...] tags and tallies
-  // them by color (B/G/R/Y). Also extracts NAGs ($N) from movetext and
-  // reports their distribution.
-  // v1.0.4 Round-5 Rev48: Added Blue arrows (multi-threat) and Yellow arrows
-  // (queen threat) counts. Display order is Blue → Red → Yellow → Green for
-  // BOTH squares and arrows, so same colors align vertically (per user spec).
-  // v1.0.4 Round-5 Rev48: Conditional display — the visual annotations section
-  // is ONLY shown if the PGN actually contains [%csl] or [%cal] tags. A PGN
-  // with no visual annotations (e.g., a quick casual game) doesn't show this
-  // section, avoiding an all-zero grid.
-  if(moves.length>0){
-    // First pass: scan PGN for ANY [%csl] or [%cal] tags — if none, skip the
-    // entire section (per user spec: "不含 [%csl]/[%cal] 的 PGN → 不显示视觉注解区块").
-    let pgnText='';
-    if(typeof _payload!=='undefined'&&_payload&&_payload.pgn){pgnText+=_payload.pgn;}
-    if(typeof window!=='undefined'&&window._statsPGNText){pgnText+='\n'+window._statsPGNText;}
-    // v1.1.0 Phase 53: Respect selected-move cutoff. When a mainline move is
-    // selected (_selectedMoveIdx >= 0, no variation/FEN selected), slice pgnText
-    // at the (selectedIdx+1)th mainline move so only annotations up to and
-    // including the selected move are counted. This makes the visual-annotation
-    // stats block consistent with the other stat blocks (which use
-    // effectiveParsed.moves, already sliced to the same boundary).
-    // Variation/FEN selections are left unchanged (variations' annotations are
-    // inside (...) blocks that the slicer intentionally skips; FEN selection
-    // means no mainline moves to scope to).
-    let _effectivePgnText=pgnText;
-    try{
-      if(typeof _selectedMoveIdx!=='undefined'&&_selectedMoveIdx>=0
-         &&!(typeof _variationMoves!=='undefined'&&_variationMoves)
-         &&!(typeof _fenSelected!=='undefined'&&_fenSelected)){
-        _effectivePgnText=_slicePGNAtMove(pgnText,_selectedMoveIdx+1);
-      }
-    }catch(e){_effectivePgnText=pgnText;}
-    // v1.2.1 (round-6 bugfix): Use the visualAnnotations payload field (sent by
-    //   openStatsPage) as the PRIMARY data source. This field contains ALL
-    //   annotation entries (both imported=true and imported=false), so
-    //   auto-generated annotations from newly-played games are included.
-    //   Previously, the stats page only scanned the PGN text, which contains
-    //   only imported=true entries (per Phase 62 design) — auto-generated
-    //   annotations were silently missing, and the entire section was hidden
-    //   for all newly-played games.
-    //   The payload field is keyed by moveIdx (0-based). When a selected-move
-    //   cutoff is active, only count entries with moveIdx <= _selectedMoveIdx.
-    //   Fall back to PGN-text scan if the payload field is absent (older caller
-    //   or stats page opened directly without going through openStatsPage).
-    const _vaPayload=(typeof _payload!=='undefined'&&_payload&&_payload.visualAnnotations)?_payload.visualAnnotations:null;
-    const _cutoffIdx=(typeof _selectedMoveIdx!=='undefined'&&_selectedMoveIdx>=0
-         &&!(typeof _variationMoves!=='undefined'&&_variationMoves)
-         &&!(typeof _fenSelected!=='undefined'&&_fenSelected))?_selectedMoveIdx:-1;
-    let _hasVaFromPayload=false;
-    if(_vaPayload){
-      for(const k in _vaPayload){
-        const idx=Number.parseInt(k,10);
-        if(Number.isNaN(idx))continue;
-        if(_cutoffIdx>=0&&idx>_cutoffIdx)continue;
-        const e=_vaPayload[k];
-        if(e&&((e.csl&&e.csl.length>0)||(e.cal&&e.cal.length>0))){_hasVaFromPayload=true;break;}
-      }
-    }
-    const hasVisualAnnotations=_hasVaFromPayload
-      ||(/\[%csl\s+/i.test(_effectivePgnText)||/\[%cal\s+/i.test(_effectivePgnText));
-    if(hasVisualAnnotations){
-    h+='<div class="section"><h2>'+(T('visual_annotations')||'Visual Annotations ([%csl]/[%cal])')+'</h2>';
-    h+='<div style="font-size:.78rem;color:var(--muted);margin-bottom:10px">'+(T('visual_annotations_desc')||'Visual annotation counts in this game\'s PGN comments.')+'</div>';
-    // v1.0.4 LATEST: full color semantics —
-    //   [%csl]: B=player net control, R=AI net control, Y=high total control, G=neutral center
-    //   [%cal]: B=multi-threat, R=check path, Y=queen threat, G=check-response (king escape or capture the checker)
-    let blueSquares=0,redSquares=0,yellowSquares=0,greenSquaresNeutral=0;
-    let blueArrowsThreats=0,redArrowsCheck=0,yellowArrowsQueen=0,greenArrowsEscape=0;
-    let nagCount=0;
-    const nagDist={1:0,2:0,3:0,4:0,5:0,6:0}; // !, ?, !!, ??, !?, ?!
-    // v1.2.1 (round-6 bugfix): Count from the payload field first (primary source).
-    if(_vaPayload){
-      for(const k in _vaPayload){
-        const idx=Number.parseInt(k,10);
-        if(Number.isNaN(idx))continue;
-        if(_cutoffIdx>=0&&idx>_cutoffIdx)continue;
-        const e=_vaPayload[k];
-        if(!e)continue;
-        if(e.csl){
-          for(const c of e.csl){
-            if(!c||!c.color||!c.square)continue;
-            if(c.color==='B')blueSquares++;
-            else if(c.color==='R')redSquares++;
-            else if(c.color==='Y')yellowSquares++;
-            else if(c.color==='G')greenSquaresNeutral++;
-          }
-        }
-        if(e.cal){
-          for(const a of e.cal){
-            if(!a||!a.color||!a.from||!a.to)continue;
-            if(a.color==='B')blueArrowsThreats++;
-            else if(a.color==='R')redArrowsCheck++;
-            else if(a.color==='Y')yellowArrowsQueen++;
-            else if(a.color==='G')greenArrowsEscape++;
-          }
-        }
-      }
-    }
-    // v1.2.1 (round-6 bugfix): Also scan PGN text for NAGs ($N) — NAGs are not
-    //   in the visualAnnotations payload (they're PGN-only). The PGN text scan
-    //   for [%csl]/[%cal] is kept as a fallback for callers that don't send
-    //   the payload field, but when the payload is present, the payload counts
-    //   are authoritative (the PGN text may have imported-only annotations
-    //   that the payload already includes — scanning both would double-count).
-    if(!_vaPayload&&_effectivePgnText){
-      // Match all [%csl ...] tags (square highlights)
-      const cslRe=/\[%csl\s+([^\]]+)\]/g;
-      let cm;
-      while((cm=cslRe.exec(_effectivePgnText))!==null){
-        const parts=cm[1].split(',');
-        for(const p of parts){
-          const pm=p.trim().match(/^([GRBY])([a-h][1-8])$/);
-          if(pm){
-            if(pm[1]==='B')blueSquares++;
-            else if(pm[1]==='R')redSquares++;
-            else if(pm[1]==='Y')yellowSquares++;
-            else if(pm[1]==='G')greenSquaresNeutral++;
-          }
-        }
-      }
-      // Match all [%cal ...] tags (arrows)
-      const calRe=/\[%cal\s+([^\]]+)\]/g;
-      while((cm=calRe.exec(_effectivePgnText))!==null){
-        const parts=cm[1].split(',');
-        for(const p of parts){
-          const pm=p.trim().match(/^([GRBY])([a-h][1-8])([a-h][1-8])$/);
-          if(pm){
-            if(pm[1]==='B')blueArrowsThreats++;
-            else if(pm[1]==='R')redArrowsCheck++;
-            else if(pm[1]==='Y')yellowArrowsQueen++;
-            else if(pm[1]==='G')greenArrowsEscape++;
-          }
-        }
-      }
-    }
-    // NAGs are always scanned from PGN text (they're not in the visualAnnotations payload).
-    if(_effectivePgnText){
-      const nagRe=/\$(\d+)/g;
-      let cm;
-      while((cm=nagRe.exec(_effectivePgnText))!==null){
-        const n=Number.parseInt(cm[1],10);
-        if(n>=1&&n<=6){nagDist[n]++;nagCount++;}
-      }
-    }
-    // Square highlights grid — order: Blue, Red, Yellow, Green
-    h+='<div class="stats-grid">';
-    h+='<div class="stat-item"><div class="label">'+(T('blue_squares')||'Blue Squares (Player Net)')+'</div><div class="value" style="color:#4a90d9">'+blueSquares+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('red_squares')||'Red Squares (AI Net)')+'</div><div class="value" style="color:#e74c3c">'+redSquares+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('yellow_squares')||'Yellow Squares (High Total)')+'</div><div class="value" style="color:#f1c40f">'+yellowSquares+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('green_squares_neutral')||'Green Squares (Neutral Center)')+'</div><div class="value" style="color:#27ae60">'+greenSquaresNeutral+'</div></div>';
-    h+='</div>';
-    // Arrows grid — order: Blue, Red, Yellow, Green (vertically aligned with squares above)
-    h+='<div class="stats-grid" style="margin-top:8px">';
-    h+='<div class="stat-item"><div class="label">'+(T('blue_arrows_threats')||'Blue Arrows (Multi-Threat)')+'</div><div class="value" style="color:#4a90d9">'+blueArrowsThreats+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('red_arrows_check')||'Red Arrows (Check Path)')+'</div><div class="value" style="color:#e74c3c">'+redArrowsCheck+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('yellow_arrows_queen')||'Yellow Arrows (Queen Threat)')+'</div><div class="value" style="color:#f1c40f">'+yellowArrowsQueen+'</div></div>';
-    h+='<div class="stat-item"><div class="label">'+(T('green_arrows_escape')||'Green Arrows (Escape Path)')+'</div><div class="value" style="color:#27ae60">'+greenArrowsEscape+'</div></div>';
-    h+='</div>';
-    // NAG distribution
-    if(nagCount>0){
-      h+='<div style="margin-top:14px"><h3 style="font-size:.85rem;color:var(--accent);margin-bottom:6px">'+(T('nag_quality_dist')||'Move Quality Distribution')+'</h3>';
-      h+='<div class="stats-grid">';
-      h+='<div class="stat-item"><div class="label">'+(T('nag_brilliant')||'Brilliant')+'</div><div class="value" style="color:#27ae60">'+nagDist[3]+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('nag_good')||'Good')+'</div><div class="value" style="color:#7eb8da">'+nagDist[1]+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('nag_interesting')||'Interesting')+'</div><div class="value" style="color:#f1c40f">'+nagDist[5]+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('nag_dubious')||'Dubious')+'</div><div class="value" style="color:#e67e22">'+nagDist[6]+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('nag_mistake')||'Mistake')+'</div><div class="value" style="color:#e74c3c">'+nagDist[2]+'</div></div>';
-      h+='<div class="stat-item"><div class="label">'+(T('nag_blunder')||'Blunder')+'</div><div class="value" style="color:#c0392b">'+nagDist[4]+'</div></div>';
-      h+='</div>';
-      h+='</div>';
-    }
-    h+='</div>';
-    } // end hasVisualAnnotations
-  }
+// v1.0.4 EXPANSION
 
-  return h;
+function renderStats(parsed,evalData,selection){
+  if(!parsed)return '';
+  const moves=parsed.moves||[];
+  return _rsMetadata(parsed)
+    +_statsPlayerEvaluationHtml(parsed,evalData,selection||null)
+    +_rsRejectedSanNotice(parsed)
+    +_rsPositionStats(parsed, moves)
+    +_rsMoveQuality(moves, parsed, evalData)
+    +_rsEvalTrend(moves, parsed, evalData)
+    +_rsMaterialBalance(moves)
+    +_rsPieceActivity(moves, parsed)
+    +_rsPhaseHtml(moves)
+    +_rsKeyMoments(moves, parsed, evalData)
+    +_rsTimeManagement(moves, parsed)
+    +_rsOpeningRepertoire(moves, parsed, evalData)
+    +_rsPawnStructure(moves, parsed)
+    +_rsCenterControl(moves, parsed)
+    +_rsKingSafety(moves, parsed)
+    +_rsGameComplexity(moves, parsed, evalData)
+    +_rsHeatmapSection(moves, parsed)
+    +_rsVisualAnnotations(moves, parsed);
 }
+// round-196-hoist-end
+
+
 
 function renderEvalChart(evalData){
   const w=600,h=120,pad=20;

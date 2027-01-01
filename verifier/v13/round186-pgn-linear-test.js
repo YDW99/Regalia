@@ -158,11 +158,24 @@ function looksParseable(s){return run('_pgnLooksParseable('+JSON.stringify(s)+')
 
 // ---- stats.html:_slicePGNAtMove ----
 function extractStatsSlice(src){
-  const a=src.indexOf('  function _slicePGNAtMove(pgnText, moveCount){');
+  // round-196: _slicePGNAtMove is hoisted to top level (also keep 2-space nested fallback for older baselines).
+  const markers=['\nfunction _slicePGNAtMove(pgnText, moveCount){','  function _slicePGNAtMove(pgnText, moveCount){'];
+  let a=-1,isTop=false;
+  for(const m of markers){const idx=src.indexOf(m);if(idx>=0){a=(m[1]==='f')?idx+1:idx;isTop=(m[1]==='f');break;}}
   if(a<0)return '';
-  const b=src.indexOf('\n  // v1.0.4 EXPANSION',a);
-  if(b<0)return '';
-  return src.slice(a,b).split('\n').map(line=>line.startsWith('  ')?line.slice(2):line).join('\n');
+  // Find balanced end of function body (strings/escapes handled) so inner helpers don't break slicing.
+  const open=src.indexOf('{',a);
+  let depth=0,quote=null,esc=false,endPos=-1;
+  for(let p=open;p<src.length;p++){
+    const c=src[p];
+    if(quote){if(esc)esc=false;else if(c==='\\')esc=true;else if(c===quote)quote=null;continue;}
+    if(c==='\''||c==='"'||c==='`'){quote=c;continue;}
+    if(c==='{')depth++;
+    else if(c==='}'){depth--;if(depth===0){endPos=p+1;break;}}
+  }
+  if(endPos<0)return '';
+  const sliceSrc=src.slice(a,endPos);
+  return isTop?sliceSrc:sliceSrc.split('\n').map(line=>line.startsWith('  ')?line.slice(2):line).join('\n');
 }
 function loadSlice(code){const ctx={};vm.createContext(ctx);vm.runInContext(code+';globalThis.slicePGN=_slicePGNAtMove;',ctx);return ctx.slicePGN;}
 {
